@@ -178,7 +178,7 @@ anything in the tables below raises the major version.
 | `rig tracker pull <key> \| --query <q> \| --label <l> [--children[=<depth>]] [--limit <n>] [--state <s>] [--json] [--repo <dir>]` | 0; 1 `--state` is not an intake state, before anything is read; 2 on any error, and at the end if any issue failed (the others are still made) |
 | `rig tracker refresh [<task> \| --all] [--dry-run] [--json] [--repo <dir>]` | 0; 2 on any error, and at the end if any task failed (the others are still refreshed) |
 | `rig tracker report <task> [--status] [--comment pr\|state\|summary] [--include findings\|notes]… [--dry-run] [--actor <name>] [--json] [--repo <dir>]` | 0, also when an earlier report already sent the same (skipped); 1 the task's state has no `tracker.report.status` entry, the tracker has no transition to that status, or `--comment pr` and the task has no pull request, with nothing sent; 2 on any other error, including no tracker, an unlinked task, and a comment that failed after the status was sent (the status is recorded) |
-| `rig tracker push <task> [--tree] [--dry-run] [--actor <name>] [--json] [--repo <dir>]` | 0 pushed, or nothing to push (every selected task already linked); 1 refused before anything is created: a type outside `tracker.push.types`, a depth beyond `tracker.push.levels`, a type the tracker lacks or places not below its parent's, an unlinked parent not in the run, a tracker that cannot create; 2 on any other error, including a create that failed part way (what was made stays linked) |
+| `rig tracker push <task> [--tree] [--dry-run] [--actor <name>] [--json] [--repo <dir>]` | 0 pushed, or nothing to push (every selected task already linked, and no linked child still waits to be attached to its parent); 1 refused before anything is created: a type outside `tracker.push.types`, a depth beyond `tracker.push.levels`, a type the tracker lacks or places not below its parent's, an unlinked parent not in the run, a tracker that cannot create; 2 on any other error, including a create that failed part way (what was made stays linked) and a linked child whose parent attach is still incomplete or cannot be confirmed |
 | `rig tracker show <key> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig tracker status [--json] [--repo <dir>]` | 0, also when the login does not work (it says so); 2 on any other error |
 | `rig login` | 0; 1 a login failed; 2 on any error |
@@ -356,8 +356,16 @@ there is none) and `external` (absent when the task is not linked):
   payload?}`. `task` is the task's short id. `status` is `created`, `linked`
   (an earlier push's issue, found by its marker), `created-with-error` (the
   issue exists and is linked, but the create reported an error), `skipped`
-  (the task was already linked), `would-create` (`--dry-run`) or `not-pushed`
-  (the run stopped before it; the first has `error`). `payload` is on
+  (the task was already linked and needs nothing), `created-not-attached` (the
+  issue was made and linked but attaching it to its parent failed), `verified`
+  (a retry found the child already under its parent and recorded it),
+  `attached` (a retry attached the child and read it back), `attach-failed`
+  (a retry's attach failed, or the tracker cannot attach), `not-verified` (the
+  attach was sent but the read-back failed or did not show the parent),
+  `wrong-parent` (the child is under another parent on the tracker; rig does not
+  move it), `would-verify` (`--dry-run` of a retry), `would-create`
+  (`--dry-run`) or `not-pushed` (the run stopped before it; the first has
+  `error`). `payload` is on
   `--dry-run` only: `{type?, title, body, acceptance?, labels, parentKey?}`,
   exactly what a real run would send.
 - `rig tracker show --json` is the issue: `{key, url, title, description,
@@ -379,11 +387,22 @@ descendants, parents first, then links each task to its issue. See
 - Only the task's `type`, title, body, acceptance criteria (Jira, and only with
   `tracker.jira.acceptanceField`), a parent issue key and one marker label
   leave the machine. Nothing else of the task does.
-- A linked task is skipped, so a re-run never creates a second issue. One task
+- A linked task is never created again, so a re-run never makes a second issue.
+  It is skipped unless rig made the link and the parent attach is still
+  pending; then the push resumes that attach (read back, attach if needed,
+  record `parentKey`) and creates nothing. A link made by hand, by
+  `rig task link`, is skipped. One task
   is created at a time; the first failure stops the run and exits 2, and the
   rest are listed as `not-pushed`.
 - Before each create rig writes a `tracker-push` event
-  `{marker, kind, host?, project?}` (the marker label and the tracker). A task
+  `{marker, kind, host?, project?}` (the marker label and the tracker). After
+  the create, or after a link found by marker, rig writes a second
+  `tracker-push` record with `key` (the issue) and `parent` (the parent the
+  attach is confirmed under) or `attach` (the parent it still has to be
+  attached to). Rig owns a link only when a keyed record names its key and
+  carries the stamp of the link event (sequence one higher, same time). On
+  replay a keyed record with `parent` sets the link's `parentKey` if the link
+  has the same kind, host and key. An unkeyed record is the intent. A task
   with that event and no link may already have an issue: the next push
   searches the tracker for the marker, and links what it finds instead of
   creating. A task's lock file under the git common directory

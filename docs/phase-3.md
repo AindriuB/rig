@@ -91,7 +91,7 @@ All changes are additions. The event format version `v` stays 1.
 | Kind | Data | Meaning |
 |---|---|---|
 | `parent` | `{task}` | The task's parent: a task ULID, or `""` to clear. The last one wins. |
-| `external` | `{kind, host, project, key, url, type, owned[], parentKey}` | Links the task to an issue. `owned` lists the rig fields the tracker owns. `type` is the tracker's own level label. `parentKey` is the issue's parent when that parent has no task yet. The **clear form** has an empty `kind` and an empty `key` and removes the link (`rig task unlink` writes it). One of the two empty and the other not is not a valid event and is skipped. |
+| `external` | `{kind, host, project, key, url, type, owned[], parentKey}` | Links the task to an issue. `owned` lists the rig fields the tracker owns. `type` is the tracker's own level label. `parentKey` is the issue's parent when that parent has no task yet, and also the parent a push confirmed the issue is attached to when that parent has a task. The **clear form** has an empty `kind` and an empty `key` and removes the link (`rig task unlink` writes it). One of the two empty and the other not is not a valid event and is skipped. |
 | `tracker-sync` | `{at, rev, values{field: value}}` | A snapshot of the owned fields as the tracker last gave them, and the tracker's revision. It is what drift is measured against. |
 | `tracker-report` | `{kind, key, status?, comment?, at}` | What `rig tracker report` sent. It makes report idempotent (0.5.0). |
 

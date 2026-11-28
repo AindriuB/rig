@@ -100,7 +100,7 @@ parent of a task must be linked already, or in the same run (`--tree`).
 
 ### Idempotency
 
-1. A task that is already linked is skipped.
+1. A task that is already linked is skipped, unless rig made the link and its parent attach is still pending: then the push resumes the attach and creates nothing.
 2. Under a per-task kernel lock, before the first create, rig writes a
    `tracker-push` intent event naming the marker and the tracker.
 3. A re-run that finds an intent and no link searches the tracker for the
@@ -120,6 +120,10 @@ run with exit 2; tasks already made stay linked, and the failed task and the
 rest are `not-pushed` in `--json`. If the create call returns an issue and an
 error (for example, GitHub made the issue but could not attach it to its
 parent), the issue is linked, listed `created-with-error`, and the run stops.
+If only the attach failed, the child is listed `created-not-attached` and the next
+push resumes it: it reads the child back, attaches it if needed, and records
+the parent as `parentKey`. The resume statuses are `verified`, `attached`,
+`attach-failed`, `not-verified` and `wrong-parent`.
 If the issue is made but linking it fails, the message names it, and a re-run
 finds it by the marker.
 
