@@ -391,7 +391,7 @@ func TestTaskFinishRefusesBisectAndSequencer(t *testing.T) {
 		if gitc(t, repo, "rev-parse", "main") != mainHead || !exists(wt) {
 			t.Fatalf("%s: finish changed something", c.name)
 		}
-		os.RemoveAll(p)
+		_ = os.RemoveAll(p)
 	}
 }
 
@@ -424,7 +424,7 @@ func TestTaskFinishRefusals(t *testing.T) {
 		t.Fatalf("dirty: %+v", r)
 	}
 	unchanged(t, "dirty")
-	os.Remove(filepath.Join(wt, "dirty"))
+	_ = os.Remove(filepath.Join(wt, "dirty"))
 
 	// A sha that is not a commit.
 	for _, bad := range []string{"deadbeefdeadbeef", "--all", ""} {
@@ -650,7 +650,7 @@ func TestTaskStartRefusesAProjectRootOutsideTheCheckout(t *testing.T) {
 		}
 	}
 	// The same absolute path from the user's own global file is honoured.
-	os.Remove(filepath.Join(repo, ".rig", "config.json"))
+	_ = os.Remove(filepath.Join(repo, ".rig", "config.json"))
 	writeGlobalConfig(t, home, `{"worktrees":{"root":`+jsonString(outside)+`}}`)
 	if r := rig(t, repo, nil, nil, "task", "start", "08-bar"); r.code != 0 {
 		t.Fatalf("global absolute root: %+v", r)
@@ -811,7 +811,7 @@ func advanceOrigin(t *testing.T, repo, remote string) string {
 	t.Helper()
 	other := filepath.Join(t.TempDir(), "other")
 	gitc(t, repo, "clone", "-q", remote, other)
-	os.WriteFile(filepath.Join(other, "o.txt"), []byte("o\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(other, "o.txt"), []byte("o\n"), 0o644)
 	gitc(t, other, "add", ".")
 	gitc(t, other, "commit", "-q", "-m", "origin")
 	gitc(t, other, "push", "-q", "origin", "main")
@@ -820,7 +820,7 @@ func advanceOrigin(t *testing.T, repo, remote string) string {
 
 func localCommit(t *testing.T, repo string) string {
 	t.Helper()
-	os.WriteFile(filepath.Join(repo, "l.txt"), []byte("l\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "l.txt"), []byte("l\n"), 0o644)
 	gitc(t, repo, "add", ".")
 	gitc(t, repo, "commit", "-q", "-m", "local")
 	return gitc(t, repo, "rev-parse", "HEAD")

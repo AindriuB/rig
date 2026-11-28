@@ -42,9 +42,9 @@ var (
 	leaseTouchEvery = 30 * time.Second
 	// afterCursorSave runs after a delivered event's cursor save succeeded and
 	// before the next event is delivered.
-	afterCursorSave = func(hook string) {}
+	afterCursorSave = func(_ string) {}
 	// onLease sees every lease the runner takes.
-	onLease = func(hook string, l *hookstate.Lease) {}
+	onLease = func(_ string, _ *hookstate.Lease) {}
 )
 
 // retryWait is the wait after the n-th failed attempt (n from 1): 1 s,
@@ -210,7 +210,7 @@ func (d *deliverer) update(name, path string, fn func(*hookstate.State)) error {
 func (d *deliverer) logf(format string, args ...any) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	fmt.Fprintf(d.a.stderr, "rig hooks deliver: "+format+"\n", args...)
+	_, _ = fmt.Fprintf(d.a.stderr, "rig hooks deliver: "+format+"\n", args...)
 }
 
 // heartbeat rewrites every held lease's beat until stop closes.
@@ -228,11 +228,11 @@ func (d *deliverer) heartbeat(stop <-chan struct{}) {
 					if errors.Is(err, hookstate.ErrTakenOver) {
 						// Not ours any more: the next pass must Acquire again.
 						if d.dropLocked(name) {
-							fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
+							_, _ = fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
 						}
 						continue
 					}
-					fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
+					_, _ = fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
 				}
 			}
 			d.mu.Unlock()
@@ -245,7 +245,7 @@ func (d *deliverer) releaseAll() {
 	defer d.mu.Unlock()
 	for name, l := range d.leases {
 		if err := l.Release(); err != nil {
-			fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: release lease: %v\n", name, err)
+			_, _ = fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: release lease: %v\n", name, err)
 		}
 		delete(d.leases, name)
 	}
@@ -536,8 +536,8 @@ func (d *deliverer) deliver(ctx context.Context, i int, it store.FeedItem) outco
 	if ev.Cause != nil {
 		depth = ev.Cause.Depth
 	}
-	if max, capped := d.wf.QueuedMaxDepth(i); capped && depth > max {
-		return outcome{kind: outParked, reason: fmt.Sprintf("depth %d exceeds maxDepth %d", depth, max)}
+	if maxDepth, capped := d.wf.QueuedMaxDepth(i); capped && depth > maxDepth {
+		return outcome{kind: outParked, reason: fmt.Sprintf("depth %d exceeds maxDepth %d", depth, maxDepth)}
 	}
 	var last error
 	for n := 1; n <= deliverAttempts; n++ {

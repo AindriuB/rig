@@ -162,7 +162,7 @@ func TestLoadLockedWaitsForUpdate(t *testing.T) {
 	if s, err := LoadLocked(p); err != nil || s != nil {
 		t.Fatalf("missing = %v, %v", s, err)
 	}
-	if err := Update(p, func(s *State) error { return nil }); err != nil {
+	if err := Update(p, func(_ *State) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := lockFile(p + ".lock")

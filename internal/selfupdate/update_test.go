@@ -50,7 +50,7 @@ func opts(exe, cur, to string, rtp http.RoundTripper) Options {
 	return Options{
 		Exe: exe, Current: cur, To: to, Client: NewClient(rtp), GOOS: "linux", GOARCH: "amd64",
 		verify:     func(*Download) error { return nil },
-		RunVersion: func(ctx context.Context, p string) (string, error) { return "0.5.3\n", nil },
+		RunVersion: func(_ context.Context, _ string) (string, error) { return "0.5.3\n", nil },
 	}
 }
 
@@ -120,12 +120,12 @@ func TestUpdateOutcomeTable(t *testing.T) {
 		if err := os.Chmod(dir, 0o555); err != nil {
 			t.Fatal(err)
 		}
-		defer os.Chmod(dir, 0o755)
+		defer func() { _ = os.Chmod(dir, 0o755) }()
 		r := Update(ctx, opts(exe, "0.5.2", "", fakeRelease("v0.5.3", "new", "sig")))
 		if r.Action != ActionRefused || r.ExitCode() != 1 || !strings.Contains(r.Message, exe) {
 			t.Fatalf("%+v", r)
 		}
-		os.Chmod(dir, 0o755)
+		_ = os.Chmod(dir, 0o755)
 		unchanged(t, exe, old)
 	})
 	t.Run("network error", func(t *testing.T) {

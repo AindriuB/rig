@@ -26,7 +26,7 @@ var ctx = context.Background()
 // gitc runs git in dir with a fixed identity and no user config.
 func gitc(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
@@ -81,7 +81,7 @@ func countEvent(t *testing.T) store.Event {
 
 // AC1: the backend passes the store contract.
 func TestContract(t *testing.T) {
-	storetest.Run(t, func(t *testing.T) store.Store { return open(t, newRepo(t)) })
+	storetest.Run(t, func(t *testing.T) store.Store { t.Helper(); return open(t, newRepo(t)) })
 }
 
 // AC2: refs/rig/tasks/<ULID> and refs/rig/notes point at commits whose tree
@@ -360,7 +360,7 @@ func TestReadingManyTasksIsFewProcesses(t *testing.T) {
 		fmt.Fprintf(&stream, "commit %s%s\ncommitter rig <rig@localhost> 0 +0000\ndata 8\ncreated\nM 100644 :%d %s\n\n",
 			TasksPrefix, e.ID, i+1, LogFile)
 	}
-	cmd := exec.Command("git", "-C", repo.Dir, "fast-import", "--quiet")
+	cmd := exec.CommandContext(context.Background(), "git", "-C", repo.Dir, "fast-import", "--quiet")
 	cmd.Stdin = &stream
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("fast-import: %v\n%s", err, out)
@@ -623,6 +623,7 @@ func TestSkippedCountsOnEveryPath(t *testing.T) {
 
 func TestCause(t *testing.T) {
 	storetest.Cause(t, func(t *testing.T, o store.Options) store.Store {
+		t.Helper()
 		s, err := Open(newRepo(t), o)
 		if err != nil {
 			t.Fatal(err)
@@ -703,6 +704,7 @@ func TestUpdateCancelledHoldingLock(t *testing.T) {
 
 func TestOnce(t *testing.T) {
 	storetest.Once(t, func(t *testing.T, o store.Options) (store.Store, func(store.Options) store.Store) {
+		t.Helper()
 		repo := newRepo(t)
 		open := func(o store.Options) store.Store {
 			s, err := Open(repo, o)

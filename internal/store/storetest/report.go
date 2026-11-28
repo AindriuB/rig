@@ -11,6 +11,7 @@ import (
 // comment, and changes nothing the task shows. It is refused on an unlinked
 // task and when it carries nothing.
 func testTrackerReport(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	send := func(ref string, d store.TrackerReportData) error {
 		_, err := s.Update(ctx, ref, func(store.Task, []store.Finding) ([]store.Event, error) {

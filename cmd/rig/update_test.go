@@ -162,8 +162,8 @@ func TestUpdateHelpListsIt(t *testing.T) {
 
 func TestUpdateCleanupOldIsQuiet(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "rig")
-	os.WriteFile(exe, []byte("x"), 0o755)
-	os.WriteFile(exe+".old", []byte("x"), 0o644)
+	_ = os.WriteFile(exe, []byte("x"), 0o755)
+	_ = os.WriteFile(exe+".old", []byte("x"), 0o644)
 	cleanupOld(func() (string, error) { return exe, nil })
 	if _, err := os.Stat(exe + ".old"); !os.IsNotExist(err) {
 		t.Fatal(".old left")
@@ -177,8 +177,8 @@ func TestUpdateCleansOldOnWindowsOnly(t *testing.T) {
 		gone bool
 	}{{"windows", true}, {"linux", false}, {"darwin", false}} {
 		exe := filepath.Join(t.TempDir(), "rig")
-		os.WriteFile(exe, []byte("x"), 0o755)
-		os.WriteFile(exe+".old", []byte("x"), 0o644)
+		_ = os.WriteFile(exe, []byte("x"), 0o755)
+		_ = os.WriteFile(exe+".old", []byte("x"), 0o644)
 		a, out, _ := updApp(t, exe, selfupdate.Result{}, nil)
 		a.goos = tc.goos
 		if a.run(context.Background(), []string{"help"}) != 0 || !strings.Contains(out.String(), "rig update") {

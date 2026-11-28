@@ -46,7 +46,7 @@ func (a *app) onceFlag(fs *flagSet, cmd string, args []string) func() error {
 		if ev := strings.TrimSpace(a.getenv("RIG_HOOK_EVENT")); ev != "" {
 			h := sha256.New()
 			for _, p := range append([]string{a.getenv("RIG_HOOK_NAME"), ev, cmd}, args...) {
-				fmt.Fprintf(h, "%d:%s\n", len(p), p)
+				_, _ = fmt.Fprintf(h, "%d:%s\n", len(p), p)
 			}
 			a.onceKey = "hook-" + hex.EncodeToString(h.Sum(nil))[:24]
 		}
@@ -76,9 +76,9 @@ func (w *work) checkOnce(ctx context.Context, ref string) error {
 func (a *app) printRepeat() int {
 	if a.onceJSON {
 		k, _ := json.Marshal(a.onceKey)
-		fmt.Fprintf(a.stdout, "{\"repeat\":true,\"once\":%s}\n", k)
+		_, _ = fmt.Fprintf(a.stdout, "{\"repeat\":true,\"once\":%s}\n", k)
 		return 0
 	}
-	fmt.Fprintf(a.stdout, "repeat: --once %s already recorded\n", a.onceKey)
+	_, _ = fmt.Fprintf(a.stdout, "repeat: --once %s already recorded\n", a.onceKey)
 	return 0
 }

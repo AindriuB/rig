@@ -266,10 +266,15 @@ const trackedURL = `{"tracker":{"kind":"jira","project":"RIG","url":"https://evi
 // list or the resolver; kind and project still come through.
 func TestTrackedLocalURLNeverResolves(t *testing.T) {
 	variants := map[string]func(t *testing.T, e env){
-		"tracked": func(t *testing.T, e env) { trackFile(t, e, ".rig/config.json", trackedURL) },
-		"case":    func(t *testing.T, e env) { trackFile(t, e, ".RIG/config.json", "{}"); e.local(t, trackedURL) },
-		"other":   func(t *testing.T, e env) { trackFile(t, e, ".rig/x", "x"); e.local(t, trackedURL) },
+		"tracked": func(t *testing.T, e env) { t.Helper(); trackFile(t, e, ".rig/config.json", trackedURL) },
+		"case": func(t *testing.T, e env) {
+			t.Helper()
+			trackFile(t, e, ".RIG/config.json", "{}")
+			e.local(t, trackedURL)
+		},
+		"other": func(t *testing.T, e env) { t.Helper(); trackFile(t, e, ".rig/x", "x"); e.local(t, trackedURL) },
 		"gitlink": func(t *testing.T, e env) {
+			t.Helper()
 			e.local(t, trackedURL)
 			git(t, e.root, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",.rig")
 		},

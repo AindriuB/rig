@@ -29,7 +29,7 @@ func killTree(cmd *exec.Cmd, o Options) (afterStart func(), done func()) {
 		defer mu.Unlock()
 		cancelled = true
 		err := syscall.Kill(-pgid, syscall.SIGTERM)
-		timer = time.AfterFunc(o.Grace, func() { syscall.Kill(-pgid, syscall.SIGKILL) })
+		timer = time.AfterFunc(o.Grace, func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
 		return err
 	}
 	done = func() {
@@ -39,7 +39,7 @@ func killTree(cmd *exec.Cmd, o Options) (afterStart func(), done func()) {
 			timer.Stop()
 		}
 		if cancelled && cmd.Process != nil {
-			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}
 	return func() {}, done

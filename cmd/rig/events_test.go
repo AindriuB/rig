@@ -186,7 +186,7 @@ func TestEventsDelayedTransitionState(t *testing.T) {
 			continue
 		}
 		var d store.TransitionData
-		json.Unmarshal(l.Event.Data, &d)
+		_ = json.Unmarshal(l.Event.Data, &d)
 		if d.To != "pr_open" {
 			continue
 		}
@@ -244,11 +244,11 @@ func TestEventsHeldLog(t *testing.T) {
 		Logs map[string]struct{ Tip string }
 	}
 	raw, _ := os.ReadFile(c)
-	json.Unmarshal(raw, &cur)
+	_ = json.Unmarshal(raw, &cur)
 	var old struct {
 		Logs map[string]struct{ Tip string }
 	}
-	json.Unmarshal(before, &old)
+	_ = json.Unmarshal(before, &old)
 	if cur.Logs[ref].Tip != old.Logs[ref].Tip {
 		t.Errorf("held task's cursor entry moved")
 	}
@@ -266,7 +266,7 @@ func TestEventsFollow(t *testing.T) {
 	done := make(chan int, 1)
 	go func() {
 		done <- a.run(cctx, []string{"events", "--follow", "--cursor-file", c, "--json"})
-		pw.Close()
+		_ = pw.Close()
 	}()
 	// Let the first scan record the baseline, then write.
 	time.Sleep(300 * time.Millisecond)
@@ -307,10 +307,8 @@ func TestEventsFollowHelper(t *testing.T) {
 	if repo == "" {
 		t.Skip("helper for TestEventsFollowSIGTERM")
 	}
-	if err := os.Chdir(repo); err != nil {
-		t.Fatal(err)
-	}
-	os.Setenv("RIG_WORKFLOW", "basic")
+	t.Chdir(repo)
+	t.Setenv("RIG_WORKFLOW", "basic")
 	os.Args = []string{"rig", "events", "--follow", "--cursor-file", os.Getenv("RIG_EVENTS_CURSOR"), "--json"}
 	main()
 }
@@ -324,7 +322,7 @@ func TestEventsFollowSIGTERM(t *testing.T) {
 	e := newEventsEnv(t)
 	e.newTask("a")
 	c := filepath.Join(t.TempDir(), "c")
-	cmd := exec.Command(os.Args[0], "-test.run=^TestEventsFollowHelper$")
+	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestEventsFollowHelper$")
 	cmd.Env = append(os.Environ(), "RIG_EVENTS_HELPER="+e.repo, "RIG_EVENTS_CURSOR="+c)
 	var errOut bytes.Buffer
 	cmd.Stderr = &errOut
@@ -416,7 +414,7 @@ type scriptFeeder struct {
 	calls atomic.Int32
 }
 
-func (f *scriptFeeder) Feed(ctx context.Context, cur *store.Cursor) (store.FeedResult, error) {
+func (f *scriptFeeder) Feed(_ context.Context, _ *store.Cursor) (store.FeedResult, error) {
 	i := min(int(f.calls.Add(1))-1, len(f.held)-1)
 	return store.FeedResult{Next: store.NewCursor(), Held: f.held[i]}, nil
 }

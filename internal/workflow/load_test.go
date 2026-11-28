@@ -65,6 +65,7 @@ type harness struct {
 }
 
 func newHarness(t *testing.T, w *Workflow) *harness {
+	t.Helper()
 	return &harness{t: t, w: w, s: memstore.New(store.Options{Actor: "test"}), heads: map[string]string{}}
 }
 

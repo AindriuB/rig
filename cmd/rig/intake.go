@@ -226,7 +226,7 @@ func intake(ctx context.Context, a *app, st store.Store, tr tracker.Tracker, wf 
 // existingItem is the result for an issue that is already linked. It says so
 // on stderr, once.
 func (a *app) existingItem(t store.Task, key string, tasks []store.Task) intakeItem {
-	fmt.Fprintf(a.stderr, "rig: %s is already task %s\n", key, t.Short)
+	_, _ = fmt.Fprintf(a.stderr, "rig: %s is already task %s\n", key, t.Short)
 	item := intakeItem{Task: t, Key: key, Existing: true}
 	for _, p := range tasks {
 		if t.Parent != "" && p.ID == t.Parent {

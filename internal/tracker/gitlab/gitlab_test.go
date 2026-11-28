@@ -38,6 +38,7 @@ func TestContract(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			trackertest.Run(t, func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
+				t.Helper()
 				tr, _ := newTracker(t, hier)
 				return tr, trackertest.Seed{Key: "3", Status: "opened", NextStatus: "closed",
 					ParentKey: "1", ChildKey: "2", Label: "rig", MissingKey: "99"}
@@ -114,7 +115,7 @@ func TestHostileTextIsOneArgument(t *testing.T) {
 				switch {
 				case strings.Contains(a, h) && !strings.Contains(h, "\n"):
 					// Only as the value of a -f field.
-					if i == 0 || c.Args[i-1] != "-f" || !(strings.HasPrefix(a, "search=") || strings.HasPrefix(a, "labels=") || strings.HasPrefix(a, "body=")) {
+					if i == 0 || c.Args[i-1] != "-f" || (!strings.HasPrefix(a, "search=") && !strings.HasPrefix(a, "labels=") && !strings.HasPrefix(a, "body=")) {
 						t.Errorf("hostile %q in argv %q at %d (%q)", h, a, i, c.Args)
 					}
 					seen++

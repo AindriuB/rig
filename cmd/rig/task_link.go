@@ -64,7 +64,7 @@ func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, r
 		}
 	}
 	for _, warn := range item.Warnings {
-		fmt.Fprintf(a.stderr, "rig %s: warning: %s\n", cmd, warn)
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: warning: %s\n", cmd, warn)
 	}
 	return a.printTask(ctx, cmd, w, item.Task, asJSON)
 }
@@ -244,7 +244,7 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 		return a.storeFail(cmd, err)
 	}
 	for _, warn := range warns {
-		fmt.Fprintf(a.stderr, "rig %s: warning: %s\n", cmd, warn)
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: warning: %s\n", cmd, warn)
 	}
 	return a.printTask(ctx, cmd, w, after, *asJSON)
 }

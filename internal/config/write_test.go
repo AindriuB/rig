@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -13,7 +14,7 @@ import (
 // git runs git in dir with no user or system config and a fixed identity.
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
@@ -223,10 +224,12 @@ func TestLocalScopeNeedsRoot(t *testing.T) {
 }
 
 func status(t *testing.T, root string) string {
+	t.Helper()
 	return git(t, root, "status", "--porcelain", "--untracked-files=all")
 }
 
 func gitignore(t *testing.T, root string) string {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join(root, ".gitignore"))
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
@@ -279,15 +282,18 @@ func TestLocalSetCreatesGitignore(t *testing.T) {
 func TestLocalSetLeavesGitignore(t *testing.T) {
 	cases := map[string]func(t *testing.T, e env){
 		"already ignored": func(t *testing.T, e env) {
+			t.Helper()
 			put(t, filepath.Join(e.root, ".gitignore"), "bin/\n.rig/\n")
 		},
 		"existing .rig with the line removed": func(t *testing.T, e env) {
+			t.Helper()
 			put(t, filepath.Join(e.root, ".gitignore"), "bin/\n")
 			if err := os.Mkdir(filepath.Join(e.root, ".rig"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"tracked .rig/config.json": func(t *testing.T, e env) {
+			t.Helper()
 			put(t, filepath.Join(e.root, ".gitignore"), "bin/\n")
 			e.local(t, `{"forge":{"kind":"gitlab"}}`)
 			git(t, e.root, "add", ".rig/config.json")
@@ -318,11 +324,13 @@ func TestLocalSetLeavesGitignore(t *testing.T) {
 func TestLocalSetRefusesSymlinks(t *testing.T) {
 	cases := map[string]func(t *testing.T, e env, outside string){
 		"symlinked .gitignore": func(t *testing.T, e env, outside string) {
+			t.Helper()
 			if err := os.Symlink(outside, filepath.Join(e.root, ".gitignore")); err != nil {
 				t.Skip("symlinks unavailable:", err)
 			}
 		},
 		"symlinked .rig directory": func(t *testing.T, e env, outside string) {
+			t.Helper()
 			if err := os.Mkdir(outside, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -331,6 +339,7 @@ func TestLocalSetRefusesSymlinks(t *testing.T) {
 			}
 		},
 		"symlinked .rig/config.json": func(t *testing.T, e env, outside string) {
+			t.Helper()
 			if err := os.Mkdir(filepath.Join(e.root, ".rig"), 0o755); err != nil {
 				t.Fatal(err)
 			}

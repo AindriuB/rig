@@ -102,8 +102,8 @@ func TestConfigList(t *testing.T) {
 	}
 
 	// A global-only key in the local file is ignored with a warning on stderr.
-	os.MkdirAll(filepath.Join(repo, ".rig"), 0o755)
-	os.WriteFile(filepath.Join(repo, ".rig", "config.json"), []byte(`{"workflow":"basic"}`), 0o644)
+	_ = os.MkdirAll(filepath.Join(repo, ".rig"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, ".rig", "config.json"), []byte(`{"workflow":"basic"}`), 0o644)
 	r = rig(t, repo, nil, env, "config", "list")
 	if r.code != 0 || !strings.Contains(r.errOut, "workflow") || strings.Contains(r.out, "warning") {
 		t.Fatalf("warnings: %+v", r)
@@ -253,9 +253,9 @@ func TestConfigBareRepoWithWorktree(t *testing.T) {
 	}
 
 	// With no local value, the worktree's .claude/rig.json is read.
-	os.Remove(filepath.Join(wt, ".rig", "config.json"))
-	os.MkdirAll(filepath.Join(wt, ".claude"), 0o755)
-	os.WriteFile(filepath.Join(wt, ".claude", "rig.json"), []byte(`{"forge":"github"}`), 0o644)
+	_ = os.Remove(filepath.Join(wt, ".rig", "config.json"))
+	_ = os.MkdirAll(filepath.Join(wt, ".claude"), 0o755)
+	_ = os.WriteFile(filepath.Join(wt, ".claude", "rig.json"), []byte(`{"forge":"github"}`), 0o644)
 	if r := rig(t, wt, nil, env, "config", "get", "forge.kind"); r.code != 0 || r.out != "github\n" {
 		t.Fatalf("get: %+v", r)
 	}

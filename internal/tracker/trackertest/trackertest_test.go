@@ -11,7 +11,7 @@ import (
 )
 
 func build(caps tracker.Caps) func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
-	return func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
+	return func(_ *testing.T) (tracker.Tracker, trackertest.Seed) {
 		parent := tracker.IssueRef{Key: "P-1"}
 		f := trackertest.New(caps, []tracker.Issue{
 			{Key: "P-1", Title: "parent", Status: "todo", Labels: []string{"rig"}},

@@ -54,6 +54,7 @@ func (f *Forge) ViewPR(_ context.Context, ref string) (forge.PullRequest, error)
 	return forge.PullRequest{}, forge.ErrNotFound
 }
 
+// ListPRs lists the fake's pull requests.
 func (f *Forge) ListPRs(_ context.Context, opts forge.ListOptions) ([]forge.PullRequest, error) {
 	f.record("ListPRs %+v", opts)
 	if f.Err != nil {
@@ -76,6 +77,7 @@ func (f *Forge) ListPRs(_ context.Context, opts forge.ListOptions) ([]forge.Pull
 	return out, nil
 }
 
+// CreatePR opens a pull request on the fake.
 func (f *Forge) CreatePR(_ context.Context, in forge.CreatePRInput) (forge.PullRequest, error) {
 	f.record("CreatePR %s", in.Head)
 	if f.Err != nil {
@@ -97,7 +99,8 @@ func (f *Forge) CreatePR(_ context.Context, in forge.CreatePRInput) (forge.PullR
 	return pr, nil
 }
 
-func (f *Forge) Checks(ctx context.Context, pr int) ([]forge.Check, error) {
+// Checks returns the fake's checks for a pull request.
+func (f *Forge) Checks(_ context.Context, pr int) ([]forge.Check, error) {
 	f.record("Checks %d", pr)
 	if f.Err != nil {
 		return nil, f.Err
@@ -110,6 +113,7 @@ func (f *Forge) Checks(ctx context.Context, pr int) ([]forge.Check, error) {
 	return nil, forge.ErrNotFound
 }
 
+// WaitChecks returns the fake's wait result.
 func (f *Forge) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.WaitResult, error) {
 	f.record("WaitChecks %+v", t)
 	if f.WaitBlock {
@@ -119,7 +123,8 @@ func (f *Forge) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.WaitR
 	return f.Wait, f.WaitErr
 }
 
-func (f *Forge) FailedLogs(_ context.Context, t forge.WaitTarget, failed []forge.Check) ([]forge.LogLine, error) {
+// FailedLogs returns the fake's failed-check logs.
+func (f *Forge) FailedLogs(_ context.Context, t forge.WaitTarget, _ []forge.Check) ([]forge.LogLine, error) {
 	f.record("FailedLogs %+v", t)
 	return f.Logs, f.LogsErr
 }

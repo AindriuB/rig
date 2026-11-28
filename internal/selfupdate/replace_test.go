@@ -30,11 +30,11 @@ func TestStageSymlink(t *testing.T) {
 		t.Skip("symlinks need privileges on Windows")
 	}
 	root := t.TempDir()
-	real := filepath.Join(root, "real")
+	realDir := filepath.Join(root, "real")
 	links := filepath.Join(root, "links")
-	os.Mkdir(real, 0o755)
-	os.Mkdir(links, 0o755)
-	target := filepath.Join(real, "rig")
+	_ = os.Mkdir(realDir, 0o755)
+	_ = os.Mkdir(links, 0o755)
+	target := filepath.Join(realDir, "rig")
 	link := filepath.Join(links, "rig")
 	write(t, target, "old", 0o755)
 	if err := os.Symlink(target, link); err != nil {
@@ -44,7 +44,7 @@ func TestStageSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := filepath.EvalSymlinks(real)
+	want, _ := filepath.EvalSymlinks(realDir)
 	if got, _ := filepath.EvalSymlinks(filepath.Dir(s.Path())); got != want {
 		t.Fatalf("staged in %s, want %s", got, want)
 	}
@@ -95,8 +95,8 @@ func TestStageNotWritable(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "rig")
 	write(t, exe, "old", 0o755)
-	os.Chmod(dir, 0o555)
-	defer os.Chmod(dir, 0o755)
+	_ = os.Chmod(dir, 0o555)
+	defer func() { _ = os.Chmod(dir, 0o755) }()
 	_, err := Stage(exe, []byte("new"))
 	var nw *NotWritableError
 	if !errors.As(err, &nw) || nw.Dir == "" {

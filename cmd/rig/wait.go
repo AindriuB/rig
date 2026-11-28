@@ -28,7 +28,7 @@ const (
 // checks, or timeout (CI_WAIT_TIMEOUT seconds, default 1800).
 func (a *app) prWait(ctx context.Context, args []string) int {
 	die := func(format string, v ...any) int {
-		fmt.Fprintf(a.stderr, "ci-wait: %s\n", fmt.Sprintf(format, v...))
+		_, _ = fmt.Fprintf(a.stderr, "ci-wait: %s\n", fmt.Sprintf(format, v...))
 		return 2
 	}
 	fs := newFlags()
@@ -79,17 +79,17 @@ func (a *app) prWait(ctx context.Context, args []string) int {
 		return die("%v", err)
 	}
 	if res.Green {
-		fmt.Fprintf(a.stdout, "CI green: %s\n", what)
+		_, _ = fmt.Fprintf(a.stdout, "CI green: %s\n", what)
 		return 0
 	}
 
 	if target.Run != 0 {
-		fmt.Fprintf(a.stdout, "CI red: %s (%s)\nFailed jobs:\n", what, res.Conclusion)
+		_, _ = fmt.Fprintf(a.stdout, "CI red: %s (%s)\nFailed jobs:\n", what, res.Conclusion)
 	} else {
-		fmt.Fprintf(a.stdout, "CI red: %s\nFailed checks:\n", what)
+		_, _ = fmt.Fprintf(a.stdout, "CI red: %s\nFailed checks:\n", what)
 	}
 	for _, c := range res.Failed {
-		fmt.Fprintf(a.stdout, "  %s\n", c.Name)
+		_, _ = fmt.Fprintf(a.stdout, "  %s\n", c.Name)
 	}
 	lctx, cancel := context.WithTimeout(ctx, logTimeout)
 	defer cancel()
@@ -97,12 +97,12 @@ func (a *app) prWait(ctx context.Context, args []string) int {
 	if errors.Is(err, forge.ErrNoLogs) {
 		return 1 // checks from an outside provider: there is no log to show
 	}
-	fmt.Fprintln(a.stdout, "--- log tail ---")
+	_, _ = fmt.Fprintln(a.stdout, "--- log tail ---")
 	tail := logTail(logs)
 	if err != nil || len(tail) == 0 {
 		tail = []string{"(no failed-job log available from gh yet)"}
 	}
-	fmt.Fprintln(a.stdout, strings.Join(tail, "\n"))
+	_, _ = fmt.Fprintln(a.stdout, strings.Join(tail, "\n"))
 	return 1
 }
 

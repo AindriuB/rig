@@ -175,7 +175,7 @@ func (a *Adapter) do(ctx context.Context, method, path string, query url.Values,
 		// A url.Error holds the URL and the cause, never a header.
 		return fmt.Errorf("jira: %s %s: %w", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		return fmt.Errorf("jira: %s %s: read response: %w", method, path, err)
@@ -560,7 +560,7 @@ func (a *Adapter) acceptance(raw json.RawMessage, d dialect) ([]string, error) {
 	case '[':
 		var list []string
 		if err := json.Unmarshal(raw, &list); err != nil {
-			return []string{}, nil
+			return []string{}, nil //nolint:nilerr // a malformed list field reads as empty
 		}
 		text = strings.Join(list, "\n")
 	default:

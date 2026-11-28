@@ -112,7 +112,7 @@ func New(caps tracker.Caps, issues []tracker.Issue, statuses []string) *Tracker 
 }
 
 // Capabilities returns the configured capabilities.
-func (t *Tracker) Capabilities(ctx context.Context) (tracker.Caps, error) {
+func (t *Tracker) Capabilities(_ context.Context) (tracker.Caps, error) {
 	if t.Err != nil {
 		return tracker.Caps{}, t.Err
 	}
@@ -120,7 +120,7 @@ func (t *Tracker) Capabilities(ctx context.Context) (tracker.Caps, error) {
 }
 
 // CheckProject returns Project, or ErrUnsupported when it is nil.
-func (t *Tracker) CheckProject(ctx context.Context) (tracker.ProjectInfo, error) {
+func (t *Tracker) CheckProject(_ context.Context) (tracker.ProjectInfo, error) {
 	if t.Err != nil {
 		return tracker.ProjectInfo{}, t.Err
 	}
@@ -149,7 +149,7 @@ func (t *Tracker) get(key string) (*tracker.Issue, error) {
 }
 
 // Issue returns a copy of the issue.
-func (t *Tracker) Issue(ctx context.Context, key string) (tracker.Issue, error) {
+func (t *Tracker) Issue(_ context.Context, key string) (tracker.Issue, error) {
 	if t.Err != nil {
 		return tracker.Issue{}, t.Err
 	}
@@ -165,7 +165,7 @@ func (t *Tracker) Issue(ctx context.Context, key string) (tracker.Issue, error) 
 
 // Search returns issues carrying every label in q.Labels, up to q.Limit. The
 // fake ignores q.Text.
-func (t *Tracker) Search(ctx context.Context, q tracker.Query) ([]tracker.IssueRef, error) {
+func (t *Tracker) Search(_ context.Context, q tracker.Query) ([]tracker.IssueRef, error) {
 	if t.Err != nil {
 		return nil, t.Err
 	}
@@ -205,7 +205,7 @@ func hasAll(have, want []string) bool {
 }
 
 // Children returns the issues whose Parent is key.
-func (t *Tracker) Children(ctx context.Context, key string) ([]tracker.IssueRef, error) {
+func (t *Tracker) Children(_ context.Context, key string) ([]tracker.IssueRef, error) {
 	if t.Err != nil {
 		return nil, t.Err
 	}
@@ -228,7 +228,7 @@ func (t *Tracker) Children(ctx context.Context, key string) ([]tracker.IssueRef,
 }
 
 // Comment records the comment and returns a generated id.
-func (t *Tracker) Comment(ctx context.Context, key string, c tracker.Comment) (tracker.CommentResult, error) {
+func (t *Tracker) Comment(_ context.Context, key string, c tracker.Comment) (tracker.CommentResult, error) {
 	if t.Err != nil {
 		return tracker.CommentResult{}, t.Err
 	}
@@ -247,7 +247,7 @@ func (t *Tracker) Comment(ctx context.Context, key string, c tracker.Comment) (t
 
 // SetStatus moves the issue to status and bumps its Rev when the status
 // changes. A status the fake was not given returns ErrNoTransition.
-func (t *Tracker) SetStatus(ctx context.Context, key, status string) (tracker.StatusResult, error) {
+func (t *Tracker) SetStatus(_ context.Context, key, status string) (tracker.StatusResult, error) {
 	if t.Err != nil {
 		return tracker.StatusResult{}, t.Err
 	}
@@ -274,7 +274,7 @@ func (t *Tracker) SetStatus(ctx context.Context, key, status string) (tracker.St
 }
 
 // Create stores a new issue in memory and records ni in Created.
-func (t *Tracker) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
+func (t *Tracker) Create(_ context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
 	if t.Err != nil {
 		return tracker.Issue{}, t.Err
 	}
@@ -296,9 +296,8 @@ func (t *Tracker) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issu
 		return tracker.Issue{}, fmt.Errorf("create %d: injected failure", t.creates)
 	}
 	var parent *tracker.IssueRef
-	if ni.ParentKey != "" && t.CreateAttachFailN > 0 && t.creates == t.CreateAttachFailN {
-		// The issue is made, but not attached.
-	} else if ni.ParentKey != "" {
+	// When CreateAttachFailN hits, the issue is made but not attached.
+	if ni.ParentKey != "" && (t.CreateAttachFailN <= 0 || t.creates != t.CreateAttachFailN) {
 		p, err := t.get(ni.ParentKey)
 		if err != nil {
 			return tracker.Issue{}, err
@@ -342,7 +341,7 @@ func (t *Tracker) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issu
 
 // AttachParent records the call, then sets the issue's parent. AttachErr
 // makes it fail instead, changing nothing.
-func (t *Tracker) AttachParent(ctx context.Context, key, parent string) error {
+func (t *Tracker) AttachParent(_ context.Context, key, parent string) error {
 	if t.Err != nil {
 		return t.Err
 	}
@@ -371,7 +370,7 @@ func (t *Tracker) AttachParent(ctx context.Context, key, parent string) error {
 type Plain struct{ tracker.Tracker }
 
 // IssueTypes returns Types, or ErrUnsupported when it is empty.
-func (t *Tracker) IssueTypes(ctx context.Context) ([]tracker.IssueType, error) {
+func (t *Tracker) IssueTypes(_ context.Context) ([]tracker.IssueType, error) {
 	if t.Err != nil {
 		return nil, t.Err
 	}

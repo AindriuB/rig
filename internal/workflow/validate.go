@@ -255,16 +255,16 @@ func (w *Workflow) Validate() []Problem {
 			add(path+".mode", "is %q; want %s or %s", h.Mode, ModeInline, ModeQueued)
 		}
 		if h.Timeout != "" {
-			max := Limit
+			longest := Limit
 			if h.Mode == ModeQueued {
-				max = 30 * time.Minute
+				longest = 30 * time.Minute
 			}
 			d, err := time.ParseDuration(h.Timeout)
 			switch {
 			case err != nil || d <= 0:
 				add(path+".timeout", "is %q; want a duration above zero such as 10s", h.Timeout)
-			case d > max:
-				add(path+".timeout", "is %s; the longest for this mode is %s", h.Timeout, max)
+			case d > longest:
+				add(path+".timeout", "is %s; the longest for this mode is %s", h.Timeout, longest)
 			}
 		}
 		for _, e := range h.Env {

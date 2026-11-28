@@ -1,6 +1,6 @@
 package store
 
-import "github.com/AindriuB/rig-eventlog"
+import eventlog "github.com/AindriuB/rig-eventlog"
 
 // DefaultKey is the key two findings share when they describe the same
 // problem: severity, the path without any trailing ":line" (or ":line:col"),

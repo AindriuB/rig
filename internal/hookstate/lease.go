@@ -59,7 +59,7 @@ func readLease(path string) (*Holder, error) {
 	}
 	var h Holder
 	if err := json.Unmarshal(b, &h); err != nil {
-		return nil, nil // unreadable lease names no process: stale
+		return nil, nil //nolint:nilerr // unreadable lease names no process: stale
 	}
 	return &h, nil
 }

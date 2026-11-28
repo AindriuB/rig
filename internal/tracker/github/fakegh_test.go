@@ -97,10 +97,11 @@ func fakeGH(t *testing.T, st fakeState) (statePath string, calls func() [][]stri
 	}
 }
 
-func writeFakeState(t testing.TB, path string, st fakeState) {
+func writeFakeState(tb testing.TB, path string, st fakeState) {
+	tb.Helper()
 	b, _ := json.Marshal(st)
 	if err := os.WriteFile(path, b, 0o644); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 }
 
@@ -118,12 +119,12 @@ func runFakeGH(statePath string, args []string) int {
 	}
 	logLine, _ := json.Marshal(map[string]any{"argv": args, "stdin": stdin, "token": os.Getenv("RIG_JIRA_TOKEN")})
 	if f, err := os.OpenFile(statePath+".log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-		f.Write(append(logLine, '\n'))
-		f.Close()
+		_, _ = f.Write(append(logLine, '\n'))
+		_ = f.Close()
 	}
 	out, code := fakeCall(&st, args, stdin)
 	b, _ = json.Marshal(st)
-	os.WriteFile(statePath, b, 0o644)
+	_ = os.WriteFile(statePath, b, 0o644)
 	return code(out)
 }
 

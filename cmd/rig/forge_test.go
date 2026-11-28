@@ -196,12 +196,14 @@ func TestConfigGetAgreesWithForgeAndPush(t *testing.T) {
 	const rigj = `{"pushPrefixes":["task"],"forge":"gitlab"}`
 	layouts := map[string]func(t *testing.T) string{
 		"main checkout": func(t *testing.T) string {
+			t.Helper()
 			repo, _ := newRepo(t)
 			mustMkdir(t, filepath.Join(repo, ".claude"))
 			mustWrite(t, filepath.Join(repo, ".claude", "rig.json"), rigj)
 			return repo
 		},
 		"bare layout worktree": func(t *testing.T) string {
+			t.Helper()
 			repo, _ := newRepo(t)
 			bare := filepath.Join(filepath.Dir(repo), "bare.git")
 			gitc(t, filepath.Dir(repo), "clone", "-q", "--bare", repo, bare)

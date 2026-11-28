@@ -78,7 +78,7 @@ func TestTaskBranchPrefersTheChildsOwnTaskFile(t *testing.T) {
 
 func TestTaskBranchStopsAtTheFirstEnclosingRepo(t *testing.T) {
 	ws, child, _ := newWorkspace(t)
-	os.RemoveAll(filepath.Join(ws, "docs"))
+	_ = os.RemoveAll(filepath.Join(ws, "docs"))
 	// A repository further out still has the task file; it must not be read.
 	outer := filepath.Dir(ws)
 	gitc(t, outer, "init", "-q", "-b", "main")
@@ -91,7 +91,7 @@ func TestTaskBranchStopsAtTheFirstEnclosingRepo(t *testing.T) {
 
 func TestTaskBranchWithNoEnclosingRepoKeepsTheOldErrors(t *testing.T) {
 	repo, _ := newRepo(t)
-	os.Remove(filepath.Join(repo, "docs", "plan", "tasks", "07-foo.md"))
+	_ = os.Remove(filepath.Join(repo, "docs", "plan", "tasks", "07-foo.md"))
 	gitc(t, repo, "branch", "-D", "task/07-foo")
 	_, err := taskBranch(ctx, git.Repo{Dir: repo}, "07")
 	if err == nil || !strings.Contains(err.Error(), "no task file docs/plan/tasks/07-*.md and no branch task/07-*") {

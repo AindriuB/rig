@@ -113,9 +113,9 @@ func (e *loginEnv) stdin(text string) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	f.WriteString(text)
-	f.Seek(0, 0)
-	e.t.Cleanup(func() { f.Close() })
+	_, _ = f.WriteString(text)
+	_, _ = f.Seek(0, 0)
+	e.t.Cleanup(func() { _ = f.Close() })
 	e.a.stdin = f
 }
 
@@ -315,9 +315,9 @@ func fileSnapshot(t *testing.T, dirs ...string) string {
 	t.Helper()
 	var sb strings.Builder
 	for _, d := range dirs {
-		filepath.WalkDir(d, func(p string, de fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(d, func(p string, de fs.DirEntry, err error) error {
 			if err != nil || de.IsDir() {
-				return nil
+				return nil //nolint:nilerr // the walk skips unreadable entries on purpose
 			}
 			if strings.Contains(p, string(filepath.Separator)+".git"+string(filepath.Separator)) {
 				return nil
@@ -481,7 +481,7 @@ func TestLoginStatusJSON(t *testing.T) {
 	// RIG_JIRA_TOKEN overrides the stored token at use time; status says env.
 	e.envVars[jiraTokenEnv] = "other"
 	e.run("login", "status", "--json")
-	json.Unmarshal(e.out.Bytes(), &got)
+	_ = json.Unmarshal(e.out.Bytes(), &got)
 	if got[1].Store != "env" || !got[1].LoggedIn {
 		t.Fatalf("env: %+v", got[1])
 	}
@@ -511,7 +511,7 @@ func TestLoginJiraNamesSiteAndSourceBeforePrompt(t *testing.T) {
 
 	// A project-scoped tracker.url (a committed .rig/config.json) is named.
 	b, _ := json.Marshal(map[string]any{"tracker": map[string]any{"url": srv.URL}})
-	os.MkdirAll(filepath.Join(e.repo, ".rig"), 0o755)
+	_ = os.MkdirAll(filepath.Join(e.repo, ".rig"), 0o755)
 	if err := os.WriteFile(filepath.Join(e.repo, ".rig", "config.json"), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -878,7 +878,7 @@ func TestLoginJiraTrackedLocalFileDoesNotAffectGlobalURL(t *testing.T) {
 	e := newLoginEnv(t)
 	// A tracked local file that does not set tracker.url.
 	b, _ := json.Marshal(map[string]any{"tracker": map[string]any{"project": "RIG"}})
-	os.MkdirAll(filepath.Join(e.repo, ".rig"), 0o755)
+	_ = os.MkdirAll(filepath.Join(e.repo, ".rig"), 0o755)
 	if err := os.WriteFile(filepath.Join(e.repo, ".rig", "config.json"), b, 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -114,20 +114,20 @@ func (h *hookWriter) after(ctx context.Context, id string, evs []store.Event) {
 		for i, e := range evs {
 			ids[i] = e.ID
 		}
-		fmt.Fprintf(h.out(), "rig %s: hook depth %d reached: no hooks run for event %s\n", cmd, c.Depth, strings.Join(ids, ", "))
+		_, _ = fmt.Fprintf(h.out(), "rig %s: hook depth %d reached: no hooks run for event %s\n", cmd, c.Depth, strings.Join(ids, ", "))
 		return
 	}
 	if !h.warned {
 		h.warned = true
 		for _, m := range wf.HookWarnings() {
-			fmt.Fprintf(h.out(), "rig %s: warning: %s\n", cmd, m)
+			_, _ = fmt.Fprintf(h.out(), "rig %s: warning: %s\n", cmd, m)
 		}
 	}
 	h.warnNoRunner(ctx, cmd, evs)
 	runner := h.w.env().Runner
 	fail := func(errs []error) {
 		for _, e := range errs {
-			fmt.Fprintf(h.out(), "rig %s: hook: %v\n", cmd, e)
+			_, _ = fmt.Fprintf(h.out(), "rig %s: hook: %v\n", cmd, e)
 			h.errs = append(h.errs, e)
 		}
 	}
@@ -137,7 +137,7 @@ func (h *hookWriter) after(ctx context.Context, id string, evs []store.Event) {
 		}
 		return
 	}
-	log, err := h.Store.Events(ctx, id)
+	log, err := h.Events(ctx, id)
 	if err != nil {
 		fail([]error{fmt.Errorf("hooks: read log: %w", err)})
 		return
@@ -211,11 +211,11 @@ func (h *hookWriter) warnNoRunner(ctx context.Context, cmd string, evs []store.E
 			// first runs, so these events are not waiting for delivery. A
 			// state read error keeps the existing line.
 			if st, err := hookstate.LoadLocked(hookstate.Path(common, wf.Name, name)); err == nil && (st == nil || (st.Cursor == nil && len(st.Parked) == 0)) {
-				fmt.Fprintf(h.out(), "rig %s: warning: queued hook %s has not started and no runner, so these events will not be delivered; a runner started now begins at the newest events\n", cmd, name)
+				_, _ = fmt.Fprintf(h.out(), "rig %s: warning: queued hook %s has not started and no runner, so these events will not be delivered; a runner started now begins at the newest events\n", cmd, name)
 				continue
 			}
 		}
-		fmt.Fprintf(h.out(), "rig %s: warning: queued hook %s has undelivered events and no runner; start one with rig hooks deliver --follow\n", cmd, name)
+		_, _ = fmt.Fprintf(h.out(), "rig %s: warning: queued hook %s has undelivered events and no runner; start one with rig hooks deliver --follow\n", cmd, name)
 	}
 }
 

@@ -162,9 +162,9 @@ func (a *app) findingAdd(ctx context.Context, args []string) int {
 		return a.printJSON(findingAdded{Finding: out, Duplicate: dup != nil})
 	}
 	if dup != nil {
-		fmt.Fprintf(a.stdout, "%s already open on %s: %s\n", out.Short, task.Short, out.Summary)
+		_, _ = fmt.Fprintf(a.stdout, "%s already open on %s: %s\n", out.Short, task.Short, out.Summary)
 	} else {
-		fmt.Fprintf(a.stdout, "%s %s on %s: %s\n", out.Short, out.Severity, task.Short, out.Summary)
+		_, _ = fmt.Fprintf(a.stdout, "%s %s on %s: %s\n", out.Short, out.Severity, task.Short, out.Summary)
 	}
 	return 0
 }
@@ -202,7 +202,7 @@ func (a *app) findingList(ctx context.Context, args []string) int {
 		if !slices.Contains(statuses, f.Status) {
 			continue
 		}
-		if *blocking && !(f.Status == store.StatusOpen && w.wf.Blocking(f.Severity)) {
+		if *blocking && (f.Status != store.StatusOpen || !w.wf.Blocking(f.Severity)) {
 			continue
 		}
 		out = append(out, f)
@@ -239,7 +239,7 @@ func (a *app) findingList(ctx context.Context, args []string) int {
 		if f.Path != "" {
 			p = "  " + f.Path
 		}
-		fmt.Fprintf(a.stdout, "%s  %s  %s  %s%s\n", f.Short, f.Severity, f.Status, f.Summary, p)
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s  %s%s\n", f.Short, f.Severity, f.Status, f.Summary, p)
 	}
 	return 0
 }
@@ -305,6 +305,6 @@ func (a *app) findingSet(ctx context.Context, args []string) int {
 	if *jsonOut {
 		return a.printJSON(all[i])
 	}
-	fmt.Fprintf(a.stdout, "%s is %s\n", all[i].Short, all[i].Status)
+	_, _ = fmt.Fprintf(a.stdout, "%s is %s\n", all[i].Short, all[i].Status)
 	return 0
 }

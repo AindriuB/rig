@@ -250,14 +250,14 @@ func TestTaskNew(t *testing.T) {
 	}
 
 	bf := filepath.Join(t.TempDir(), "body.md")
-	os.WriteFile(bf, []byte("from file"), 0o644)
+	_ = os.WriteFile(bf, []byte("from file"), 0o644)
 	if g := e.newTask("second", "--body-file", bf); g["body"] != "from file" {
 		t.Fatalf("body-file: %v", g["body"])
 	}
 	big := filepath.Join(t.TempDir(), "big.md")
-	os.WriteFile(big, bytes.Repeat([]byte("x"), 64<<10+1), 0o644)
+	_ = os.WriteFile(big, bytes.Repeat([]byte("x"), 64<<10+1), 0o644)
 	ok := filepath.Join(t.TempDir(), "ok.md")
-	os.WriteFile(ok, bytes.Repeat([]byte("x"), 64<<10), 0o644)
+	_ = os.WriteFile(ok, bytes.Repeat([]byte("x"), 64<<10), 0o644)
 	if r := e.rig("task", "new", "--slug", "big", "--title", "T", "--body-file", ok); r.code != 0 {
 		t.Errorf("64 KiB file: %+v", r)
 	}

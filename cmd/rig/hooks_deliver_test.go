@@ -443,7 +443,7 @@ func TestDeliverSkipsHookHeldByLiveRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Release()
+	defer func() { _ = l.Release() }()
 	r := e.pass()
 	if got := e.fake.events(); len(got) != 0 {
 		t.Fatalf("delivered %v while the lease was held", got)
@@ -621,7 +621,7 @@ func (e *deliverEnv) takeLease() {
 		e.t.Error(err)
 		return
 	}
-	e.t.Cleanup(func() { other.Release() })
+	e.t.Cleanup(func() { _ = other.Release() })
 }
 
 // takeoverSetup is hook q with its state created and two events pending.
@@ -727,7 +727,7 @@ func breakWrites(t *testing.T, path string) {
 		if err := os.Chmod(path, 0o444); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { os.Chmod(path, 0o644) })
+		t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
 		return
 	}
 	if err := os.Remove(path); err != nil {
@@ -797,7 +797,7 @@ func TestDeliverFollowLogsLeaseErrorOnce(t *testing.T) {
 		if err := os.WriteFile(lease, []byte("{not json"), 0o444); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { os.Chmod(lease, 0o644) })
+		t.Cleanup(func() { _ = os.Chmod(lease, 0o644) })
 	} else {
 		if os.Geteuid() == 0 {
 			t.Skip("root ignores directory modes")
@@ -808,7 +808,7 @@ func TestDeliverFollowLogsLeaseErrorOnce(t *testing.T) {
 		if err := os.Chmod(dir, 0o555); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { os.Chmod(dir, 0o755) })
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	}
 	_, err1 := hookstate.Acquire(dir, "q")
 	_, err2 := hookstate.Acquire(dir, "q")
@@ -884,10 +884,10 @@ func TestDeliverFollowDeliversAndExitsOnSIGTERM(t *testing.T) {
 	a := e.newTask("a")
 	statePath := hookstate.Path(filepath.Join(e.repo, ".git"), "hk", "q")
 	bin := filepath.Join(t.TempDir(), "rig")
-	if b, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	if b, err := exec.CommandContext(context.Background(), "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, b)
 	}
-	cmd := exec.Command(bin, "hooks", "deliver", "--follow", "--repo", e.repo)
+	cmd := exec.CommandContext(context.Background(), bin, "hooks", "deliver", "--follow", "--repo", e.repo)
 	cmd.Env = append(os.Environ(), "RIG_WORKFLOW="+e.env["RIG_WORKFLOW"], "RIG_ACTOR=tester", "HOME="+t.TempDir())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -896,7 +896,7 @@ func TestDeliverFollowDeliversAndExitsOnSIGTERM(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	defer func() { cmd.Process.Kill() }()
+	defer func() { _ = cmd.Process.Kill() }()
 	lease := filepath.Join(filepath.Dir(statePath), "q.lease")
 	waitFor(t, 10*time.Second, func() bool { _, err := os.Stat(lease); return err == nil }, "lease")
 	waitFor(t, 5*time.Second, func() bool { st, _ := hookstate.Load(statePath); return st != nil && st.Cursor != nil }, "baseline")
@@ -904,7 +904,7 @@ func TestDeliverFollowDeliversAndExitsOnSIGTERM(t *testing.T) {
 	e.mustRig("note", "add", a, "--kind", "decision", "--text", "t")
 	waitFor(t, 3*time.Second, func() bool { b, _ := os.ReadFile(out); return len(b) > 0 }, "delivery")
 	t.Logf("delivered after %v", time.Since(start))
-	cmd.Process.Signal(syscall.SIGTERM)
+	_ = cmd.Process.Signal(syscall.SIGTERM)
 	select {
 	case err := <-done:
 		if err != nil {

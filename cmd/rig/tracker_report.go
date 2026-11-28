@@ -209,7 +209,7 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 		return a.storeFail(cmd, err)
 	}
 	refuse := func(format string, args ...any) int {
-		fmt.Fprintf(a.stderr, "rig %s: %s; nothing sent\n", cmd, fmt.Sprintf(format, args...))
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: %s; nothing sent\n", cmd, fmt.Sprintf(format, args...))
 		return 1
 	}
 
@@ -327,7 +327,7 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 		case errors.Is(err, tracker.ErrUnsupported):
 			warnings = append(warnings, "this tracker cannot comment")
 		case err != nil:
-			fmt.Fprintf(a.stderr, "rig %s: %s: comment: %v\n", cmd, ext.Key, err)
+			_, _ = fmt.Fprintf(a.stderr, "rig %s: %s: comment: %v\n", cmd, ext.Key, err)
 			fail = 2
 		default:
 			sent.Comment = &store.ReportComment{Kind: kind, ID: res.ID, Digest: digest(body)}
@@ -353,7 +353,7 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 			return []store.Event{ev}, err
 		})
 		if err != nil {
-			fmt.Fprintf(a.stderr, "rig %s: sent, but could not record it: %v\n", cmd, err)
+			_, _ = fmt.Fprintf(a.stderr, "rig %s: sent, but could not record it: %v\n", cmd, err)
 			fail = 2
 		}
 	}
@@ -374,14 +374,14 @@ func (a *app) reportDone(out reportOut, warnings []string, asJSON bool, msg stri
 	}
 	switch {
 	case out.Skipped:
-		fmt.Fprintf(a.stdout, "%s  %s  skipped: %s\n", out.Task, out.Key, msg)
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  skipped: %s\n", out.Task, out.Key, msg)
 	case out.DryRun:
-		fmt.Fprintf(a.stdout, "%s  %s  dry run, nothing sent\n", out.Task, out.Key)
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  dry run, nothing sent\n", out.Task, out.Key)
 		if out.Status != nil {
-			fmt.Fprintf(a.stdout, "status: %s\n", out.Status.To)
+			_, _ = fmt.Fprintf(a.stdout, "status: %s\n", out.Status.To)
 		}
 		if out.Comment != nil {
-			fmt.Fprintf(a.stdout, "comment (%s):\n%s\n", out.Comment.Kind, out.Comment.Body)
+			_, _ = fmt.Fprintf(a.stdout, "comment (%s):\n%s\n", out.Comment.Kind, out.Comment.Body)
 		}
 	default:
 		line := fmt.Sprintf("%s  %s", out.Task, out.Key)
@@ -391,10 +391,10 @@ func (a *app) reportDone(out reportOut, warnings []string, asJSON bool, msg stri
 		if c := out.Comment; c != nil {
 			line += fmt.Sprintf("  comment %s #%s", c.Kind, c.ID)
 		}
-		fmt.Fprintln(a.stdout, line)
+		_, _ = fmt.Fprintln(a.stdout, line)
 	}
 	for _, w := range out.Warnings {
-		fmt.Fprintf(a.stdout, "  warning: %s\n", w)
+		_, _ = fmt.Fprintf(a.stdout, "  warning: %s\n", w)
 	}
 	return code
 }

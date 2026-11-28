@@ -160,7 +160,7 @@ func TestUsageDescriptions(t *testing.T) {
 func TestUsageNamesSubcommands(t *testing.T) {
 	golden := readGolden(t)
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool {
+	pkgs, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool { //nolint:staticcheck // ParseDir lacks only build-tag handling, which this one-package scan does not need; the replacement is golang.org/x/tools, a new dependency
 		return !strings.HasSuffix(fi.Name(), "_test.go")
 	}, 0)
 	if err != nil {

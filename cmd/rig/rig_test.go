@@ -18,7 +18,7 @@ var ctx = context.Background()
 // gitc runs git in dir with a fixed identity and no user config.
 func gitc(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
@@ -41,8 +41,8 @@ func newRepo(t *testing.T) (repo, remote string) {
 	remote, repo = filepath.Join(root, "origin.git"), filepath.Join(root, "repo")
 	gitc(t, root, "init", "-q", "--bare", "-b", "main", remote)
 	gitc(t, root, "init", "-q", "-b", "main", repo)
-	os.MkdirAll(filepath.Join(repo, "docs", "plan", "tasks"), 0o755)
-	os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "07-foo.md"), []byte("# 07\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(repo, "docs", "plan", "tasks"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "07-foo.md"), []byte("# 07\n"), 0o644)
 	gitc(t, repo, "add", ".")
 	gitc(t, repo, "commit", "-q", "-m", "first")
 	gitc(t, repo, "remote", "add", "origin", remote)

@@ -121,7 +121,7 @@ func (t *Tracker) call(ctx context.Context, req request, pick func(*response) js
 	dec := json.NewDecoder(bytes.NewReader(res.Stdout))
 	var r response
 	if err := dec.Decode(&r); err != nil {
-		return fmt.Errorf("exec tracker %s: stdout is not one JSON object: %v%s", req.Op, err, tail(res.Stderr))
+		return fmt.Errorf("exec tracker %s: stdout is not one JSON object: %w%s", req.Op, err, tail(res.Stderr))
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("exec tracker %s: stdout has more than one JSON object%s", req.Op, tail(res.Stderr))
@@ -140,7 +140,7 @@ func (t *Tracker) call(ctx context.Context, req request, pick func(*response) js
 		return fmt.Errorf("exec tracker %s: ok response is missing its payload%s", req.Op, tail(res.Stderr))
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("exec tracker %s: bad payload: %v%s", req.Op, err, tail(res.Stderr))
+		return fmt.Errorf("exec tracker %s: bad payload: %w%s", req.Op, err, tail(res.Stderr))
 	}
 	return nil
 }

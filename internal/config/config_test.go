@@ -10,7 +10,7 @@ import (
 func write(t *testing.T, body string) string {
 	t.Helper()
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, ".claude"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, ".claude"), 0o755)
 	if err := os.WriteFile(filepath.Join(root, File), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}

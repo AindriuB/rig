@@ -23,7 +23,7 @@ type fileStore struct {
 	path string
 }
 
-func (f *fileStore) Get(ctx context.Context, account string) (Secret, error) {
+func (f *fileStore) Get(_ context.Context, account string) (Secret, error) {
 	if err := checkAccount(account); err != nil {
 		return Secret{}, err
 	}
@@ -40,7 +40,7 @@ func (f *fileStore) Get(ctx context.Context, account string) (Secret, error) {
 	return s, nil
 }
 
-func (f *fileStore) Set(ctx context.Context, account string, s Secret) error {
+func (f *fileStore) Set(_ context.Context, account string, s Secret) error {
 	if err := checkAccount(account); err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func (f *fileStore) Set(ctx context.Context, account string, s Secret) error {
 	return f.save(m)
 }
 
-func (f *fileStore) Delete(ctx context.Context, account string) error {
+func (f *fileStore) Delete(_ context.Context, account string) error {
 	if err := checkAccount(account); err != nil {
 		return err
 	}
@@ -142,8 +142,8 @@ func (f *fileStore) save(m map[string]Secret) error {
 	}
 	name := tmp.Name()
 	fail := func(err error) error {
-		tmp.Close()
-		os.Remove(name)
+		_ = tmp.Close()
+		_ = os.Remove(name)
 		return fmt.Errorf("secret: write %s: %w", f.path, err)
 	}
 	if err := tmp.Chmod(0o600); err != nil {
@@ -156,11 +156,11 @@ func (f *fileStore) save(m map[string]Secret) error {
 		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return fmt.Errorf("secret: write %s: %w", f.path, err)
 	}
 	if err := os.Rename(name, f.path); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return fmt.Errorf("secret: write %s: %w", f.path, err)
 	}
 	return nil

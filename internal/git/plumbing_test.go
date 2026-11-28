@@ -2,6 +2,7 @@ package git
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -153,7 +154,7 @@ func TestPlumbingLeavesWorktreeAlone(t *testing.T) {
 
 // AC4: works in a sha256 repository.
 func TestPlumbingSHA256(t *testing.T) {
-	if out, err := exec.Command("git", "init", "-q", "--object-format=sha256", t.TempDir()).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(context.Background(), "git", "init", "-q", "--object-format=sha256", t.TempDir()).CombinedOutput(); err != nil {
 		t.Skipf("git lacks sha256 support: %v %s", err, out)
 	}
 	r := plumbingRepo(t, "--object-format=sha256")
@@ -182,7 +183,7 @@ func TestCommitTreeIgnoresGPGSign(t *testing.T) {
 	sh(t, r.Dir, "config", "commit.gpgsign", "true")
 	sh(t, r.Dir, "config", "gpg.program", "/nonexistent/gpg")
 	_, _, c := commitData(t, r, "x\n")
-	out, err := exec.Command("git", "-C", r.Dir, "cat-file", "commit", c).CombinedOutput()
+	out, err := exec.CommandContext(context.Background(), "git", "-C", r.Dir, "cat-file", "commit", c).CombinedOutput()
 	if err != nil {
 		t.Fatal(err, string(out))
 	}

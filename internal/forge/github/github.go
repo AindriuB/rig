@@ -316,7 +316,7 @@ func (c *Client) FailedLogs(ctx context.Context, t forge.WaitTarget, failed []fo
 	if t.Run != 0 {
 		res, err := c.gh(ctx, "run", "view", strconv.FormatInt(t.Run, 10), "--log-failed")
 		if err != nil {
-			return nil, nil
+			return nil, nil //nolint:nilerr // no log for the run is an empty result, not an error
 		}
 		var out []forge.LogLine
 		for _, line := range lines(res.Stdout) {

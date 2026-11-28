@@ -17,7 +17,7 @@ func hook(t *testing.T, repo string) (ran func() bool) {
 	t.Helper()
 	marker := filepath.Join(filepath.Dir(repo), "pre-push-ran")
 	path := filepath.Join(repo, ".git", "hooks", "pre-push")
-	os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	if err := os.WriteFile(path, []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestPushFromAnotherDirectoryWithWorktree(t *testing.T) {
 
 func TestPushFallsBackToTheBranchWhenTheTaskFileIsGone(t *testing.T) {
 	repo, _ := newRepo(t)
-	os.Remove(filepath.Join(repo, "docs", "plan", "tasks", "07-foo.md"))
+	_ = os.Remove(filepath.Join(repo, "docs", "plan", "tasks", "07-foo.md"))
 	if r := rig(t, repo, nil, nil, "push", "07"); r.code != 0 {
 		t.Fatalf("push 07: %+v", r)
 	}
@@ -175,10 +175,10 @@ func TestPushOutsideARepositoryIsRefused(t *testing.T) {
 func TestPushPrefixesComeFromConfig(t *testing.T) {
 	repo, remote := newRepo(t)
 	gitc(t, repo, "branch", "codex/143")
-	os.MkdirAll(filepath.Join(repo, ".claude"), 0o755)
+	_ = os.MkdirAll(filepath.Join(repo, ".claude"), 0o755)
 	cfg := filepath.Join(repo, ".claude", "rig.json")
 
-	os.WriteFile(cfg, []byte(`{"pushPrefixes":["codex"]}`), 0o644)
+	_ = os.WriteFile(cfg, []byte(`{"pushPrefixes":["codex"]}`), 0o644)
 	if r := rig(t, repo, nil, nil, "push", "codex/143"); r.code != 0 {
 		t.Fatalf("configured prefix: %+v", r)
 	}
@@ -189,7 +189,7 @@ func TestPushPrefixesComeFromConfig(t *testing.T) {
 	mainBefore := gitc(t, remote, "rev-parse", "main")
 	gitc(t, repo, "commit", "-q", "--allow-empty", "-m", "more")
 	for _, body := range []string{`{"pushPrefixes":["main"]}`, `{"pushPrefixes":["refs"]}`, `{"pushPrefixes":[""]}`, `{"pushPrefixes":["."]}`, `{"pushPrefixes":["*"]}`} {
-		os.WriteFile(cfg, []byte(body), 0o644)
+		_ = os.WriteFile(cfg, []byte(body), 0o644)
 		for _, target := range []string{"main", "refs/heads/main", "main/", "/main", "*/main"} {
 			if r := rig(t, repo, nil, nil, "push", target); r.code != 2 {
 				t.Errorf("config %s: rig push %s: %+v", body, target, r)
@@ -269,8 +269,8 @@ func TestPushPrefixesReadFromTheMainCheckout(t *testing.T) {
 	gitc(t, repo, "branch", "release/x")
 	wt := filepath.Join(filepath.Dir(repo), "wt-root")
 	gitc(t, repo, "worktree", "add", "-q", wt, "task/07-foo")
-	os.MkdirAll(filepath.Join(wt, ".claude"), 0o755)
-	os.WriteFile(filepath.Join(wt, ".claude", "rig.json"), []byte(`{"pushPrefixes":["release"]}`), 0o644)
+	_ = os.MkdirAll(filepath.Join(wt, ".claude"), 0o755)
+	_ = os.WriteFile(filepath.Join(wt, ".claude", "rig.json"), []byte(`{"pushPrefixes":["release"]}`), 0o644)
 	before := gitc(t, remote, "for-each-ref")
 	if r := rig(t, wt, nil, nil, "push", "release/x"); r.code != 2 {
 		t.Fatalf("the worktree's rig.json was honoured: %+v", r)
@@ -336,8 +336,8 @@ func TestPushPrefixesReadThroughTheLayers(t *testing.T) {
 	}
 
 	// rig.json still wins over the global file.
-	os.MkdirAll(filepath.Join(repo, ".claude"), 0o755)
-	os.WriteFile(filepath.Join(repo, ".claude", "rig.json"), []byte(`{"pushPrefixes":["task"]}`), 0o644)
+	_ = os.MkdirAll(filepath.Join(repo, ".claude"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, ".claude", "rig.json"), []byte(`{"pushPrefixes":["task"]}`), 0o644)
 	if r := rig(t, repo, nil, env, "push", "task/x"); r.code != 0 {
 		t.Fatalf("rig.json should win: %+v", r)
 	}
@@ -348,8 +348,8 @@ func TestPushPrefixesNeverFromTheLocalFileAndDefaultStays(t *testing.T) {
 	gitc(t, repo, "branch", "record/x")
 	gitc(t, repo, "branch", "task/x")
 	env := globalHome(t, `{}`)
-	os.MkdirAll(filepath.Join(repo, ".rig"), 0o755)
-	os.WriteFile(filepath.Join(repo, ".rig", "config.json"), []byte(`{"push":{"prefixes":["codex"]}}`), 0o644)
+	_ = os.MkdirAll(filepath.Join(repo, ".rig"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, ".rig", "config.json"), []byte(`{"push":{"prefixes":["codex"]}}`), 0o644)
 	for _, b := range []string{"task/x", "record/x"} {
 		if r := rig(t, repo, nil, env, "push", b); r.code != 0 {
 			t.Fatalf("%s: %+v", b, r)

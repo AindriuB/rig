@@ -171,7 +171,7 @@ func (a *app) taskNew(ctx context.Context, args []string) int {
 			return a.fail("task new", "%v", err)
 		}
 		b, err := io.ReadAll(io.LimitReader(f, maxBodyFile+1))
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return a.fail("task new", "read %s: %v", p, err)
 		}
@@ -210,7 +210,7 @@ func (a *app) printTask(ctx context.Context, cmd string, w *work, t store.Task, 
 	if asJSON {
 		return a.printJSON(v)
 	}
-	fmt.Fprintf(a.stdout, "%s  %s  %s\n", v.Short, v.State, v.Title)
+	_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s\n", v.Short, v.State, v.Title)
 	return 0
 }
 
@@ -250,12 +250,12 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 	if format == formatMarkdown {
 		code := a.taskShowMarkdown(ctx, w, t, v, *findings, *notes, *history)
 		if code == 0 && *children {
-			fmt.Fprint(a.stdout, "\n"+renderChildrenMD(kids))
+			_, _ = fmt.Fprint(a.stdout, "\n"+renderChildrenMD(kids))
 		}
 		return code
 	}
 	out := a.stdout
-	fmt.Fprintf(out, "# %s\n\n", v.Title)
+	_, _ = fmt.Fprintf(out, "# %s\n\n", v.Title)
 	st := w.wf.States[v.State]
 	line := fmt.Sprintf("%s (%s)  state: %s", v.Short, v.Slug, v.State)
 	if st.Action != "" {
@@ -264,9 +264,9 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 	if st.Who != "" {
 		line += "  who: " + st.Who
 	}
-	fmt.Fprintln(out, line)
+	_, _ = fmt.Fprintln(out, line)
 	if v.State != v.RecordedState {
-		fmt.Fprintf(out, "recorded state: %s\n", v.RecordedState)
+		_, _ = fmt.Fprintf(out, "recorded state: %s\n", v.RecordedState)
 	}
 	meta := "branch: " + v.Branch
 	if v.PR > 0 {
@@ -278,20 +278,20 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 	if v.Reason != "" {
 		meta += "  reason: " + v.Reason
 	}
-	fmt.Fprintln(out, meta)
+	_, _ = fmt.Fprintln(out, meta)
 	if v.Body != "" {
-		fmt.Fprintf(out, "\n## Body\n\n%s\n", strings.Trim(v.Body, "\n"))
+		_, _ = fmt.Fprintf(out, "\n## Body\n\n%s\n", strings.Trim(v.Body, "\n"))
 	}
 	if len(v.Fields) > 0 {
-		fmt.Fprint(out, "\n## Fields\n\n")
+		_, _ = fmt.Fprint(out, "\n## Fields\n\n")
 		for _, n := range sortedNames(v.Fields) {
-			fmt.Fprintf(out, "- %s: %s\n", n, renderValue(v.Fields[n]))
+			_, _ = fmt.Fprintf(out, "- %s: %s\n", n, renderValue(v.Fields[n]))
 		}
 	}
 	if len(v.Counters) > 0 {
-		fmt.Fprint(out, "\n## Counters\n\n")
+		_, _ = fmt.Fprint(out, "\n## Counters\n\n")
 		for _, n := range sortedNames(v.Counters) {
-			fmt.Fprintf(out, "- %s: %d\n", n, v.Counters[n])
+			_, _ = fmt.Fprintf(out, "- %s: %d\n", n, v.Counters[n])
 		}
 	}
 	if *findings {
@@ -299,16 +299,16 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 		if err != nil {
 			return a.storeFail("task show", err)
 		}
-		fmt.Fprint(out, "\n## Findings\n\n")
+		_, _ = fmt.Fprint(out, "\n## Findings\n\n")
 		for _, f := range fl {
 			loc := ""
 			if f.Path != "" {
 				loc = " (" + f.Path + ")"
 			}
-			fmt.Fprintf(out, "- %s [%s] %s: %s%s\n", f.Short, f.Severity, f.Status, f.Summary, loc)
+			_, _ = fmt.Fprintf(out, "- %s [%s] %s: %s%s\n", f.Short, f.Severity, f.Status, f.Summary, loc)
 		}
 		if len(fl) == 0 {
-			fmt.Fprintln(out, "none")
+			_, _ = fmt.Fprintln(out, "none")
 		}
 	}
 	if *notes {
@@ -316,12 +316,12 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 		if err != nil {
 			return a.storeFail("task show", err)
 		}
-		fmt.Fprint(out, "\n## Notes\n\n")
+		_, _ = fmt.Fprint(out, "\n## Notes\n\n")
 		for _, n := range nl {
-			fmt.Fprintf(out, "- %s [%s] %s\n", n.Created.Format("2006-01-02 15:04"), n.Kind, n.Text)
+			_, _ = fmt.Fprintf(out, "- %s [%s] %s\n", n.Created.Format("2006-01-02 15:04"), n.Kind, n.Text)
 		}
 		if len(nl) == 0 {
-			fmt.Fprintln(out, "none")
+			_, _ = fmt.Fprintln(out, "none")
 		}
 	}
 	if *history {
@@ -329,7 +329,7 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 		if err != nil {
 			return a.storeFail("task show", err)
 		}
-		fmt.Fprint(out, "\n## History\n\n")
+		_, _ = fmt.Fprint(out, "\n## History\n\n")
 		n := 0
 		for _, e := range evs {
 			if e.Kind != store.KindTransition {
@@ -350,14 +350,14 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 			if d.Reason != "" {
 				extra += "  reason: " + d.Reason
 			}
-			fmt.Fprintf(out, "- %s  %s -> %s%s  (%s)\n", e.Time.Format("2006-01-02 15:04"), d.From, d.To, extra, e.Actor)
+			_, _ = fmt.Fprintf(out, "- %s  %s -> %s%s  (%s)\n", e.Time.Format("2006-01-02 15:04"), d.From, d.To, extra, e.Actor)
 		}
 		if n == 0 {
-			fmt.Fprintln(out, "none")
+			_, _ = fmt.Fprintln(out, "none")
 		}
 	}
 	if *children {
-		fmt.Fprint(out, "\n"+renderChildrenMD(kids))
+		_, _ = fmt.Fprint(out, "\n"+renderChildrenMD(kids))
 	}
 	return 0
 }
@@ -394,7 +394,7 @@ func (a *app) taskShowMarkdown(ctx context.Context, w *work, t store.Task, v wor
 			s.History = append(s.History, mdHistory{Time: e.Time, From: d.From, To: d.To, Sha: d.Sha, PR: d.PR, Reason: d.Reason, Actor: e.Actor})
 		}
 	}
-	fmt.Fprint(a.stdout, renderShowMD(s))
+	_, _ = fmt.Fprint(a.stdout, renderShowMD(s))
 	return 0
 }
 
@@ -459,14 +459,14 @@ func (a *app) taskList(ctx context.Context, args []string) int {
 		return a.printJSON(views)
 	case formatMarkdown:
 		if *shape.tree {
-			fmt.Fprint(a.stdout, renderTreeMD(views, depths))
+			_, _ = fmt.Fprint(a.stdout, renderTreeMD(views, depths))
 			return 0
 		}
 		shorts := make(map[string]string, len(tasks))
 		for _, t := range tasks {
 			shorts[t.ID] = t.Short
 		}
-		fmt.Fprint(a.stdout, renderListMD(views, shorts))
+		_, _ = fmt.Fprint(a.stdout, renderListMD(views, shorts))
 		return 0
 	}
 	for i, v := range views {
@@ -474,7 +474,7 @@ func (a *app) taskList(ctx context.Context, args []string) int {
 		if depths != nil {
 			indent = strings.Repeat("  ", depths[i])
 		}
-		fmt.Fprintf(a.stdout, "%s%s  %-10s  %s  %s\n", indent, v.Short, v.State, v.Slug, v.Title)
+		_, _ = fmt.Fprintf(a.stdout, "%s%s  %-10s  %s  %s\n", indent, v.Short, v.State, v.Slug, v.Title)
 	}
 	return 0
 }
@@ -525,7 +525,7 @@ func (a *app) taskMove(ctx context.Context, args []string) int {
 	if *asJSON {
 		return a.printJSON(moveOut{res.view, hookErrs})
 	}
-	fmt.Fprintf(a.stdout, "%s  %s\n", res.view.Short, res.view.State)
+	_, _ = fmt.Fprintf(a.stdout, "%s  %s\n", res.view.Short, res.view.State)
 	return 0
 }
 
@@ -607,7 +607,7 @@ func (a *app) taskCount(ctx context.Context, args []string) int {
 			Value   int    `json:"value"`
 		}{after.Short, counter, value})
 	}
-	fmt.Fprintf(a.stdout, "%s  %s  %d\n", after.Short, counter, value)
+	_, _ = fmt.Fprintf(a.stdout, "%s  %s  %d\n", after.Short, counter, value)
 	return 0
 }
 
@@ -655,7 +655,7 @@ func (a *app) taskLog(ctx context.Context, args []string) int {
 		return a.printJSON(evs)
 	}
 	for _, e := range evs {
-		fmt.Fprintf(a.stdout, "%d  %s  %s  %s  %s\n", e.Seq, e.Time.Format("2006-01-02T15:04:05Z07:00"), e.Actor, e.Kind, e.Data)
+		_, _ = fmt.Fprintf(a.stdout, "%d  %s  %s  %s  %s\n", e.Seq, e.Time.Format("2006-01-02T15:04:05Z07:00"), e.Actor, e.Kind, e.Data)
 	}
 	return 0
 }
@@ -756,7 +756,7 @@ func (a *app) taskEdit(ctx context.Context, args []string) int {
 		werr = cerr
 	}
 	if werr != nil {
-		os.Remove(path)
+		_ = os.Remove(path)
 		return a.fail("task edit", "write %s: %v", path, werr)
 	}
 	kept := func(format string, v ...any) int {
@@ -781,12 +781,12 @@ func (a *app) taskEdit(ctx context.Context, args []string) int {
 	if err != nil {
 		var r *refusal
 		if errors.As(err, &r) {
-			fmt.Fprintf(a.stderr, "rig task edit: %s; nothing written, your copy is at %s\n", r.reason, path)
+			_, _ = fmt.Fprintf(a.stderr, "rig task edit: %s; nothing written, your copy is at %s\n", r.reason, path)
 			return 1
 		}
 		return kept("%v", err)
 	}
-	os.Remove(path)
+	_ = os.Remove(path)
 	return a.printTask(ctx, "task edit", w, after, *asJSON)
 }
 

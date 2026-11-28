@@ -137,7 +137,7 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 	if *asJSON {
 		return a.printJSON(map[string]string{"worktree": wt, "branch": branch, "base": base, "baseSha": sha, "taskFile": marked})
 	}
-	fmt.Fprintf(a.stdout, "WORKTREE: %s\nBRANCH:   %s\nBASE:     %s @ %s (%s)\nOWNS:     enforced from %s\n", wt, branch, base, sha[:7], label, marked)
+	_, _ = fmt.Fprintf(a.stdout, "WORKTREE: %s\nBRANCH:   %s\nBASE:     %s @ %s (%s)\nOWNS:     enforced from %s\n", wt, branch, base, sha[:7], label, marked)
 	return 0
 }
 
@@ -181,7 +181,7 @@ func (a *app) mark(ctx context.Context, wt, taskFile string) error {
 
 // refuse prints a refusal and returns exit code 1.
 func (a *app) refuse(cmd, format string, v ...any) int {
-	fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, fmt.Sprintf(format, v...))
+	_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, fmt.Sprintf(format, v...))
 	return 1
 }
 
@@ -302,12 +302,12 @@ func (a *app) printFinish(out finishOut, asJSON bool, format string, v ...any) i
 	if asJSON {
 		return a.printJSON(out)
 	}
-	fmt.Fprintf(a.stdout, "MERGED: %s @ %s -> %s\n", out.Merged.Branch, short(out.Merged.Sha), out.Merged.Base)
+	_, _ = fmt.Fprintf(a.stdout, "MERGED: %s @ %s -> %s\n", out.Merged.Branch, short(out.Merged.Sha), out.Merged.Base)
 	if out.Kept != nil {
-		fmt.Fprintf(a.stdout, "KEPT:   %s (%s)\n", out.Kept.Worktree, fmt.Sprintf(format, v...))
+		_, _ = fmt.Fprintf(a.stdout, "KEPT:   %s (%s)\n", out.Kept.Worktree, fmt.Sprintf(format, v...))
 		return 0
 	}
-	fmt.Fprintf(a.stdout, "REMOVED: %s\n", out.Removed)
+	_, _ = fmt.Fprintf(a.stdout, "REMOVED: %s\n", out.Removed)
 	return 0
 }
 

@@ -39,15 +39,15 @@ func (a *app) hooks(ctx context.Context, args []string) int {
 func (a *app) hooksStart(args []string) int {
 	asJSON := false
 	for len(args) > 0 {
-		if args[0] == "--json" {
+		switch args[0] {
+		case "--json":
 			asJSON = true
 			args = args[1:]
-		} else if args[0] == "--" {
+			continue
+		case "--":
 			args = args[1:]
-			break
-		} else {
-			break
 		}
+		break
 	}
 	if len(args) == 0 {
 		return a.fail("hooks start", "no command given; %s", hooksStartUsage)
@@ -60,15 +60,15 @@ func (a *app) hooksStart(args []string) int {
 		return a.fail("hooks start", "cannot start %s: %v", args[0], err)
 	}
 	if refused {
-		fmt.Fprintln(a.stderr, "rig hooks start: warning: the hook's job forbids breakaway, so the child will not outlive the hook job")
+		_, _ = fmt.Fprintln(a.stderr, "rig hooks start: warning: the hook's job forbids breakaway, so the child will not outlive the hook job")
 	}
 	if asJSON {
 		b, _ := json.Marshal(struct {
 			Pid int `json:"pid"`
 		}{pid})
-		fmt.Fprintln(a.stdout, string(b))
+		_, _ = fmt.Fprintln(a.stdout, string(b))
 		return 0
 	}
-	fmt.Fprintln(a.stdout, pid)
+	_, _ = fmt.Fprintln(a.stdout, pid)
 	return 0
 }

@@ -222,7 +222,7 @@ func (a *app) logout(ctx context.Context, args []string) int {
 		st, err := a.secrets(kind)
 		if err != nil {
 			// A store that cannot be opened cannot be checked.
-			fmt.Fprintf(a.stderr, "rig logout: skipped the %s store: %v\n", kind, err)
+			_, _ = fmt.Fprintf(a.stderr, "rig logout: skipped the %s store: %v\n", kind, err)
 			unknown = append(unknown, kind)
 			continue
 		}
@@ -230,12 +230,12 @@ func (a *app) logout(ctx context.Context, args []string) int {
 			absent = append(absent, kind)
 			continue
 		} else if err != nil {
-			fmt.Fprintf(a.stderr, "rig logout: skipped the %s store: %v\n", kind, err)
+			_, _ = fmt.Fprintf(a.stderr, "rig logout: skipped the %s store: %v\n", kind, err)
 			unknown = append(unknown, kind)
 			continue
 		}
 		if err := st.Delete(ctx, account); err != nil {
-			fmt.Fprintf(a.stderr, "rig logout: %s: %v\n", kind, err)
+			_, _ = fmt.Fprintf(a.stderr, "rig logout: %s: %v\n", kind, err)
 			failed = true
 			continue
 		}
@@ -245,7 +245,7 @@ func (a *app) logout(ctx context.Context, args []string) int {
 		return 2
 	}
 	if len(deleted) > 0 {
-		fmt.Fprintf(a.stdout, "Logged out of %s\n", host)
+		_, _ = fmt.Fprintf(a.stdout, "Logged out of %s\n", host)
 		return 0
 	}
 	if len(unknown) > 0 {
@@ -259,12 +259,12 @@ func (a *app) logout(ctx context.Context, args []string) int {
 				continue
 			}
 			if _, err := st.Get(ctx, repoAcct); err == nil {
-				fmt.Fprintf(a.stdout, "No global login for %s, but this repository has its own; run: rig logout jira --repo\n", host)
+				_, _ = fmt.Fprintf(a.stdout, "No global login for %s, but this repository has its own; run: rig logout jira --repo\n", host)
 				return 0
 			}
 		}
 	}
-	fmt.Fprintf(a.stdout, "Not logged in to %s\n", host)
+	_, _ = fmt.Fprintf(a.stdout, "Not logged in to %s\n", host)
 	return 0
 }
 
@@ -331,7 +331,7 @@ func (a *app) loginJira(ctx context.Context, layers *config.Layers, root string,
 	// internal/config hides it, and says why here before any site is named.
 	if *o.url == "" {
 		if _, err := layers.TrackerURL(); errors.Is(err, config.ErrLocalCommitted) {
-			fmt.Fprintln(a.stderr, "rig login: tracker.url comes from .rig/config.json, which is committed to this repository; pass --url or set it with rig config set tracker.url <url> --global (or --repo)")
+			_, _ = fmt.Fprintln(a.stderr, "rig login: tracker.url comes from .rig/config.json, which is committed to this repository; pass --url or set it with rig config set tracker.url <url> --global (or --repo)")
 			return 2
 		} else if err != nil {
 			return a.fail("login", "%v", err)
@@ -345,12 +345,12 @@ func (a *app) loginJira(ctx context.Context, layers *config.Layers, root string,
 	// Name the site before any prompt: it may come from a committed project
 	// file, and the user should see where the token is about to go.
 	host, _ := jira.Host(site)
-	fmt.Fprintf(a.stderr, "Jira site: %s (from %s)\n", host, source)
+	_, _ = fmt.Fprintf(a.stderr, "Jira site: %s (from %s)\n", host, source)
 
 	user := strings.TrimSpace(*o.user)
 	if user == "" && !*o.pat {
 		if tty.IsTerminal(a.stdin) {
-			fmt.Fprint(a.stderr, "Jira user (email): ")
+			_, _ = fmt.Fprint(a.stderr, "Jira user (email): ")
 		}
 		line, err := readLine(a.stdin)
 		if err != nil {
@@ -376,7 +376,7 @@ func (a *app) loginJira(ctx context.Context, layers *config.Layers, root string,
 	}
 	switch err := check(); {
 	case errors.Is(err, jira.ErrRejected):
-		fmt.Fprintf(a.stderr, "rig login: %v; nothing stored\n", err)
+		_, _ = fmt.Fprintf(a.stderr, "rig login: %v; nothing stored\n", err)
 		return 1
 	case err != nil:
 		return a.fail("login", "%v", err)
@@ -392,10 +392,10 @@ func (a *app) loginJira(ctx context.Context, layers *config.Layers, root string,
 		return a.fail("login", "%v", err)
 	}
 	if *o.pat {
-		fmt.Fprintf(a.stdout, "Logged in to %s with a personal access token (%s)\n", strings.TrimPrefix(account, "jira:"), store)
+		_, _ = fmt.Fprintf(a.stdout, "Logged in to %s with a personal access token (%s)\n", strings.TrimPrefix(account, "jira:"), store)
 		return 0
 	}
-	fmt.Fprintf(a.stdout, "Logged in to %s as %s (%s)\n", strings.TrimPrefix(account, "jira:"), user, store)
+	_, _ = fmt.Fprintf(a.stdout, "Logged in to %s as %s (%s)\n", strings.TrimPrefix(account, "jira:"), user, store)
 	return 0
 }
 
@@ -528,27 +528,27 @@ func (a *app) loginForge(ctx context.Context, layers *config.Layers, remote, ser
 	t, source := forgeTargetSource(layers, remote, service)
 	ok, user, err := a.checkForge(ctx, t)
 	if err != nil {
-		fmt.Fprintf(a.stderr, "rig login: %s: %v\n", t.tool, err)
+		_, _ = fmt.Fprintf(a.stderr, "rig login: %s: %v\n", t.tool, err)
 		return 1
 	}
 	if ok {
 		if user != "" {
-			fmt.Fprintf(a.stdout, "Already logged in to %s as %s (%s)\n", t.host, user, t.tool)
+			_, _ = fmt.Fprintf(a.stdout, "Already logged in to %s as %s (%s)\n", t.host, user, t.tool)
 		} else {
-			fmt.Fprintf(a.stdout, "Already logged in to %s (%s)\n", t.host, t.tool)
+			_, _ = fmt.Fprintf(a.stdout, "Already logged in to %s (%s)\n", t.host, t.tool)
 		}
 		return 0
 	}
 	// Name the host before the tool runs: the origin remote of a cloned
 	// repository can steer it.
-	fmt.Fprintf(a.stderr, "%s login for %s (from %s)\n", t.tool, t.host, source)
+	_, _ = fmt.Fprintf(a.stderr, "%s login for %s (from %s)\n", t.tool, t.host, source)
 	code, err := a.interactive(ctx, proc.Options{Dir: a.cwd, ScrubTokens: true}, t.tool, "auth", "login", "--hostname", t.host)
 	if err != nil {
-		fmt.Fprintf(a.stderr, "rig login: %s: %v\n", t.tool, err)
+		_, _ = fmt.Fprintf(a.stderr, "rig login: %s: %v\n", t.tool, err)
 		return 1
 	}
 	if code != 0 {
-		fmt.Fprintf(a.stderr, "rig login: %s auth login exited %d\n", t.tool, code)
+		_, _ = fmt.Fprintf(a.stderr, "rig login: %s auth login exited %d\n", t.tool, code)
 		return 1
 	}
 	return 0
@@ -593,7 +593,7 @@ func (a *app) loginStatus(ctx context.Context, layers *config.Layers, remote str
 		if s.Error != "" {
 			line += ": " + s.Error
 		}
-		fmt.Fprintln(a.stdout, line)
+		_, _ = fmt.Fprintln(a.stdout, line)
 	}
 	return 0
 }
@@ -656,8 +656,8 @@ search:
 	if user == "" {
 		check = func() error { return jira.CheckPAT(ctx, a.httpClient, site, token) }
 	}
-	switch err := check(); {
-	case err == nil:
+	switch err := check(); err {
+	case nil:
 		s.LoggedIn = true
 	default:
 		s.Error = err.Error()

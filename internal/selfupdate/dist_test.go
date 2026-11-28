@@ -79,7 +79,7 @@ func TestVerifyDistFailures(t *testing.T) {
 	t.Run("changed asset", func(t *testing.T) {
 		dir, key := makeDist(t)
 		trust(t, key)
-		os.WriteFile(filepath.Join(dir, "rig-linux-amd64"), []byte("tampered"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "rig-linux-amd64"), []byte("tampered"), 0o644)
 		var ce *CheckError
 		if _, err := VerifyDist(dir); !errors.As(err, &ce) || ce.Check != "checksum" {
 			t.Fatalf("got %v, want checksum CheckError", err)
@@ -88,7 +88,7 @@ func TestVerifyDistFailures(t *testing.T) {
 	t.Run("missing sig", func(t *testing.T) {
 		dir, key := makeDist(t)
 		trust(t, key)
-		os.Remove(filepath.Join(dir, "SHA256SUMS.sig"))
+		_ = os.Remove(filepath.Join(dir, "SHA256SUMS.sig"))
 		if _, err := VerifyDist(dir); err == nil {
 			t.Fatal("want error")
 		}
@@ -96,7 +96,7 @@ func TestVerifyDistFailures(t *testing.T) {
 	t.Run("listed but missing file", func(t *testing.T) {
 		dir, key := makeDist(t)
 		trust(t, key)
-		os.Remove(filepath.Join(dir, "rig-darwin-arm64"))
+		_ = os.Remove(filepath.Join(dir, "rig-darwin-arm64"))
 		if _, err := VerifyDist(dir); err == nil {
 			t.Fatal("want error")
 		}

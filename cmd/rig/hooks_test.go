@@ -18,7 +18,7 @@ func startPid(t *testing.T, out string) int {
 	if err != nil {
 		t.Fatalf("pid from %q: %v", out, err)
 	}
-	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 	return pid
 }
 

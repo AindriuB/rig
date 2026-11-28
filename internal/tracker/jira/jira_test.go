@@ -39,6 +39,7 @@ func adapter(t *testing.T, s *stub, edit func(*Config)) *Adapter {
 // AC1: both dialects pass the contract against recorded responses.
 func TestContractV3(t *testing.T) {
 	trackertest.Run(t, func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
+		t.Helper()
 		s := newStub(t, 3)
 		s.pageCap = 2
 		return adapter(t, s, nil), seed()
@@ -47,6 +48,7 @@ func TestContractV3(t *testing.T) {
 
 func TestContractV2(t *testing.T) {
 	trackertest.Run(t, func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
+		t.Helper()
 		s := newStub(t, 2)
 		s.pageCap = 2
 		return adapter(t, s, nil), seed()
@@ -213,7 +215,7 @@ func TestAutoDialect(t *testing.T) {
 func TestRedirectRefused(t *testing.T) {
 	var mu sync.Mutex
 	var otherAuth []string
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		otherAuth = append(otherAuth, r.URL.Path+" "+r.Header.Get("Authorization"))
 		mu.Unlock()
@@ -294,10 +296,10 @@ func TestTokenGoesToSiteOnly(t *testing.T) {
 		if _, err := a.Capabilities(ctx); err != nil {
 			t.Fatal(err)
 		}
-		a.Issue(ctx, "RIG-2")
-		a.Children(ctx, "RIG-1")
-		a.Comment(ctx, "RIG-2", tracker.Comment{Body: "hi"})
-		a.SetStatus(ctx, "RIG-2", "Done")
+		_, _ = a.Issue(ctx, "RIG-2")
+		_, _ = a.Children(ctx, "RIG-1")
+		_, _ = a.Comment(ctx, "RIG-2", tracker.Comment{Body: "hi"})
+		_, _ = a.SetStatus(ctx, "RIG-2", "Done")
 		host := strings.TrimPrefix(s.srv.URL, "https://")
 		for _, h := range rt.hosts {
 			if h != host {
@@ -350,7 +352,7 @@ func TestAuthFailure(t *testing.T) {
 			t.Errorf("v%d: Capabilities did not reach myself: %v", version, s.paths())
 		}
 	}
-	forbidden := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(403) }))
+	forbidden := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(403) }))
 	defer forbidden.Close()
 	a, _ := New(Config{Site: forbidden.URL, Token: token, API: "v2"})
 	if _, err := a.Capabilities(ctx); !errors.Is(err, tracker.ErrAuth) {
@@ -523,26 +525,26 @@ func TestCommentBodies(t *testing.T) {
 }
 
 func TestResponseLimits(t *testing.T) {
-	big := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"key":"RIG-1","fields":{"summary":"`))
-		w.Write([]byte(strings.Repeat("a", maxBody+10)))
-		w.Write([]byte(`"}}`))
+	big := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"key":"RIG-1","fields":{"summary":"`))
+		_, _ = w.Write([]byte(strings.Repeat("a", maxBody+10)))
+		_, _ = w.Write([]byte(`"}}`))
 	}))
 	defer big.Close()
 	a, _ := New(Config{Site: big.URL, Token: token, API: "v2", EpicField: "customfield_1"})
 	if _, err := a.Issue(ctx, "RIG-1"); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("oversized response: %v", err)
 	}
-	trailing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"key":"RIG-1","fields":{}} {"x":1}`))
+	trailing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"key":"RIG-1","fields":{}} {"x":1}`))
 	}))
 	defer trailing.Close()
 	a, _ = New(Config{Site: trailing.URL, Token: token, API: "v2", EpicField: "customfield_1"})
 	if _, err := a.Issue(ctx, "RIG-1"); err == nil {
 		t.Error("data after the response accepted")
 	}
-	wrong := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"key":"RIG-7","fields":{}}`))
+	wrong := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"key":"RIG-7","fields":{}}`))
 	}))
 	defer wrong.Close()
 	a, _ = New(Config{Site: wrong.URL, Token: token, API: "v2", EpicField: "customfield_1"})

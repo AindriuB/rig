@@ -184,7 +184,7 @@ func (a *app) next(ctx context.Context, args []string) int {
 		return a.printJSON(out)
 	}
 	for _, it := range out.Items {
-		fmt.Fprintf(a.stdout, "%s  %s  %s  %s (%s)\n", it.Short, it.Slug, it.State, it.Action, it.Who)
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s  %s (%s)\n", it.Short, it.Slug, it.State, it.Action, it.Who)
 		for _, tr := range it.Transitions {
 			mark := "ok"
 			switch {
@@ -193,11 +193,11 @@ func (a *app) next(ctx context.Context, args []string) int {
 			case !*tr.OK:
 				mark = fmt.Sprintf("blocked by %v", tr.Failing)
 			}
-			fmt.Fprintf(a.stdout, "    -> %s: %s\n", tr.To, mark)
+			_, _ = fmt.Fprintf(a.stdout, "    -> %s: %s\n", tr.To, mark)
 		}
 	}
 	if len(out.Items) == 0 {
-		fmt.Fprintln(a.stdout, "nothing to do")
+		_, _ = fmt.Fprintln(a.stdout, "nothing to do")
 	}
 	return 0
 }

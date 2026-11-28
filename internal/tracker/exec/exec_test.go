@@ -31,8 +31,8 @@ func TestMain(m *testing.M) {
 func fakeProgram(dir, mode string) {
 	line, _ := bufio.NewReader(os.Stdin).ReadBytes('\n')
 	f, _ := os.OpenFile(filepath.Join(dir, "requests.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	f.Write(line)
-	f.Close()
+	_, _ = f.Write(line)
+	_ = f.Close()
 	fmt.Fprintln(os.Stderr, "first stderr line")
 	fmt.Fprintln(os.Stderr, "fake stderr tail")
 
@@ -86,7 +86,7 @@ func fakeProgram(dir, mode string) {
 			ParentKey         string
 		}
 	}
-	json.Unmarshal(line, &req)
+	_ = json.Unmarshal(line, &req)
 	reply := func(k string, v any) {
 		out, _ := json.Marshal(map[string]any{"v": 1, "ok": true, k: v})
 		fmt.Print(string(out))
@@ -105,7 +105,7 @@ func fakeProgram(dir, mode string) {
 	createdFile := filepath.Join(dir, "created.json")
 	var created []map[string]any
 	if b, err := os.ReadFile(createdFile); err == nil {
-		json.Unmarshal(b, &created)
+		_ = json.Unmarshal(b, &created)
 	}
 	for _, c := range created {
 		k := c["key"].(string)
@@ -150,7 +150,7 @@ func fakeProgram(dir, mode string) {
 		}
 		created = append(created, is)
 		b, _ := json.Marshal(created)
-		os.WriteFile(createdFile, b, 0o600)
+		_ = os.WriteFile(createdFile, b, 0o600)
 		reply("issue", is)
 	case "types":
 		if mode == "types-off-nocode" {
@@ -216,7 +216,7 @@ func fakeProgram(dir, mode string) {
 			return
 		}
 		from := status()
-		os.WriteFile(statusFile, []byte(req.Status), 0o600)
+		_ = os.WriteFile(statusFile, []byte(req.Status), 0o600)
 		reply("status", map[string]any{"from": from, "to": req.Status, "changed": from != req.Status})
 	}
 }
@@ -269,6 +269,7 @@ func TestContract(t *testing.T) {
 	for _, mode := range []string{"caps-all", "caps-off"} {
 		t.Run(mode, func(t *testing.T) {
 			trackertest.Run(t, func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
+				t.Helper()
 				tr, _ := newFake(t, mode, Options{})
 				return tr, trackertest.Seed{
 					Key: "O-1", Status: "To Do", NextStatus: "Done",
@@ -348,10 +349,10 @@ func TestProgramDoesNotSeeTokens(t *testing.T) {
 func TestMalformedKeyNeverStartsProgram(t *testing.T) {
 	tr, dir := newFake(t, "caps-all", Options{})
 	ctx := context.Background()
-	tr.Issue(ctx, "a b")
-	tr.Children(ctx, "a/b")
-	tr.Comment(ctx, "", tracker.Comment{Body: "x"})
-	tr.SetStatus(ctx, "a#b", "Done")
+	_, _ = tr.Issue(ctx, "a b")
+	_, _ = tr.Children(ctx, "a/b")
+	_, _ = tr.Comment(ctx, "", tracker.Comment{Body: "x"})
+	_, _ = tr.SetStatus(ctx, "a#b", "Done")
 	if got := requests(t, dir); len(got) != 0 {
 		t.Errorf("program ran for malformed keys: %v", got)
 	}
@@ -360,13 +361,13 @@ func TestMalformedKeyNeverStartsProgram(t *testing.T) {
 func TestRequestsAreExactlyTheOperationData(t *testing.T) {
 	tr, dir := newFake(t, "caps-all", Options{})
 	ctx := context.Background()
-	tr.Capabilities(ctx)
-	tr.Capabilities(ctx) // cached: no second caps run
-	tr.Issue(ctx, "O-1")
-	tr.Search(ctx, tracker.Query{Text: "q", Labels: []string{"l"}, Limit: 3})
-	tr.Children(ctx, "P-1")
-	tr.Comment(ctx, "O-1", tracker.Comment{Body: "hi"})
-	tr.SetStatus(ctx, "O-1", "Done")
+	_, _ = tr.Capabilities(ctx)
+	_, _ = tr.Capabilities(ctx) // cached: no second caps run
+	_, _ = tr.Issue(ctx, "O-1")
+	_, _ = tr.Search(ctx, tracker.Query{Text: "q", Labels: []string{"l"}, Limit: 3})
+	_, _ = tr.Children(ctx, "P-1")
+	_, _ = tr.Comment(ctx, "O-1", tracker.Comment{Body: "hi"})
+	_, _ = tr.SetStatus(ctx, "O-1", "Done")
 	want := []string{
 		`{"v":1,"op":"caps"}`,
 		`{"v":1,"op":"issue","key":"O-1"}`,
@@ -387,8 +388,8 @@ func TestUnsupportedDoesNotStartProgram(t *testing.T) {
 	if _, err := tr.Search(ctx, tracker.Query{}); !errors.Is(err, tracker.ErrUnsupported) {
 		t.Fatalf("Search = %v", err)
 	}
-	tr.Comment(ctx, "O-1", tracker.Comment{Body: "x"})
-	tr.SetStatus(ctx, "O-1", "Done")
+	_, _ = tr.Comment(ctx, "O-1", tracker.Comment{Body: "x"})
+	_, _ = tr.SetStatus(ctx, "O-1", "Done")
 	if got := requests(t, dir); len(got) != 1 {
 		t.Errorf("want only the caps run, got %v", got)
 	}
