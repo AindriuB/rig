@@ -35,7 +35,7 @@ func tryPushLockAt(path string) (*pushLock, error) {
 
 func pushRepoName(common string) string { return trackersync.RepoName(common) }
 
-func pushLabelPart(s string, max int) string { return trackersync.LabelPart(s, max) }
+func pushLabelPart(s string, limit int) string { return trackersync.LabelPart(s, limit) }
 
 func pushMarker(repo string, t store.Task) string { return trackersync.Marker(repo, t) }
 
@@ -88,7 +88,7 @@ func (a *app) trackerPush(ctx context.Context, args []string) int {
 		DryRun:      *dry,
 	})
 	for _, m := range res.Messages {
-		fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, m)
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, m)
 	}
 	var se *trackersync.StoreError
 	switch {

@@ -1,3 +1,5 @@
+// Package trackersync holds the tracker push algorithm: it creates and links
+// tracker issues for local tasks and resumes interrupted pushes.
 package trackersync
 
 import (
@@ -22,8 +24,8 @@ func RepoName(common string) string {
 }
 
 // LabelPart lowercases s, turns every other character into a hyphen, collapses
-// hyphen runs and cuts the result to at most max bytes.
-func LabelPart(s string, max int) string {
+// hyphen runs and cuts the result to at most limit bytes.
+func LabelPart(s string, limit int) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
@@ -37,8 +39,8 @@ func LabelPart(s string, max int) string {
 		out = strings.ReplaceAll(out, "--", "-")
 	}
 	out = strings.Trim(out, "-")
-	if len(out) > max {
-		out = strings.TrimRight(out[:max], "-")
+	if len(out) > limit {
+		out = strings.TrimRight(out[:limit], "-")
 	}
 	return out
 }
