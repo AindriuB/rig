@@ -12,6 +12,7 @@ Baseline: the kit's `go-code-style` skill. rig's own deltas:
 - Only `internal/store` imports rig-eventlog.
 - `internal/workflow` imports neither `internal/git` nor a store backend.
 - rig stays agnostic to any LLM or agent harness.
+- golangci-lint blocks new issues only (`new-from-merge-base: origin/main`); task 68 clears the existing backlog.
 
 ## Shared guards
 
