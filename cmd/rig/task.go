@@ -16,6 +16,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/proc"
 	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/task"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
@@ -123,50 +124,6 @@ func (a *app) openTask(ctx context.Context, repoFlag, ref string) (*work, store.
 	return w, t, nil
 }
 
-// fieldType returns the type of the task field name, which may also be
-// "title" or "body" when meta is set.
-func fieldType(wf *workflow.Workflow, name string, meta bool) (workflow.Field, bool) {
-	if meta && (name == "title" || name == "body") {
-		return workflow.Field{Type: workflow.TypeText}, true
-	}
-	f, ok := wf.Fields[name]
-	return f, ok
-}
-
-// parseFieldArgs reads `name=value` arguments against the workflow's fields.
-// A list field may repeat, its items joining; any other field may not. With
-// meta, "title" and "body" are fields too.
-func parseFieldArgs(wf *workflow.Workflow, raw []string, meta bool) (map[string]any, error) {
-	out := map[string]any{}
-	for _, kv := range raw {
-		name, val, ok := strings.Cut(kv, "=")
-		if !ok || name == "" {
-			return nil, fmt.Errorf("--field %q: want name=value", kv)
-		}
-		f, ok := fieldType(wf, name, meta)
-		if !ok {
-			return nil, fmt.Errorf("unknown field %q", name)
-		}
-		v, err := workflow.ParseFieldValue(f, val)
-		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", name, err)
-		}
-		if prev, dup := out[name]; dup {
-			p, pok := prev.([]string)
-			n, nok := v.([]string)
-			if !pok || !nok {
-				return nil, fmt.Errorf("field %s given more than once", name)
-			}
-			v = append(p, n...)
-		}
-		out[name] = v
-	}
-	if t, ok := out["title"].(string); ok && strings.TrimSpace(t) == "" {
-		return nil, errors.New("title must not be empty")
-	}
-	return out, nil
-}
-
 func (a *app) taskNew(ctx context.Context, args []string) int {
 	orig := args
 	args, rep, err := splitRepeated(args, []string{"--field"}, []string{"--slug", "--title", "--body", "--body-file", "--repo", "--from", "--state"})
@@ -227,7 +184,7 @@ func (a *app) taskNew(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.storeFail("task new", err)
 	}
-	fields, err := parseFieldArgs(w.wf, rep["--field"], false)
+	fields, err := task.ParseFieldArgs(w.wf, rep["--field"], false)
 	if err != nil {
 		return a.fail("task new", "%v", err)
 	}
@@ -572,100 +529,6 @@ func (a *app) taskMove(ctx context.Context, args []string) int {
 	return 0
 }
 
-// fieldEvents returns one field event per name in changes, in name order.
-func fieldEvents(changes map[string]any) ([]store.Event, error) {
-	var evs []store.Event
-	for _, n := range sortedNames(changes) {
-		ev, err := store.NewEvent(store.KindField, store.FieldData{Name: n, Value: changes[n]})
-		if err != nil {
-			return nil, err
-		}
-		evs = append(evs, ev)
-	}
-	return evs, nil
-}
-
-// changedFields returns the entries of vals that differ from t's own value.
-func changedFields(t store.Task, vals map[string]any) map[string]any {
-	changed := map[string]any{}
-	for n, v := range vals {
-		if !sameValue(currentValue(t, n), v) {
-			changed[n] = v
-		}
-	}
-	return changed
-}
-
-// currentValue is the task's value for a field name, or nil when unset.
-func currentValue(t store.Task, name string) any {
-	switch name {
-	case "title":
-		return t.Title
-	case "body":
-		return t.Body
-	}
-	return t.Fields[name]
-}
-
-// sameValue compares two field values by their JSON form, after the types
-// the command parses and the types a store reads back are made alike.
-func sameValue(a, b any) bool {
-	return canonical(a) == canonical(b)
-}
-
-func canonical(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return "null"
-	case []any:
-		s := make([]string, len(x))
-		for i, e := range x {
-			s[i], _ = e.(string)
-		}
-		v = s
-	case float64:
-		if x == float64(int(x)) {
-			v = int(x)
-		}
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return fmt.Sprintf("%v", v)
-	}
-	return string(b)
-}
-
-// updateFields writes one field event per changed value and returns the task
-// after. With nothing changed it writes nothing.
-func (w *work) updateFields(ctx context.Context, t store.Task, changed map[string]any) (store.Task, error) {
-	if len(changed) == 0 {
-		return t, nil
-	}
-	if err := ownedRefusal(t, changed); err != nil {
-		return store.Task{}, err
-	}
-	evs, err := fieldEvents(changed)
-	if err != nil {
-		return store.Task{}, err
-	}
-	return w.st.Update(ctx, t.ID, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
-		// Again on the task as it is now: a link may have landed since t was read.
-		if err := ownedRefusal(cur, changed); err != nil {
-			return nil, err
-		}
-		var moved []string
-		for _, n := range sortedNames(changed) {
-			if !sameValue(currentValue(cur, n), currentValue(t, n)) {
-				moved = append(moved, n)
-			}
-		}
-		if len(moved) > 0 {
-			return nil, &refusal{reason: "changed since it was read: " + strings.Join(moved, ", ")}
-		}
-		return evs, nil
-	})
-}
-
 func (a *app) taskSet(ctx context.Context, args []string) int {
 	orig := args
 	args, rep, err := splitRepeated(args, []string{"--field"}, []string{"--repo"})
@@ -691,11 +554,11 @@ func (a *app) taskSet(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.storeFail("task set", err)
 	}
-	vals, err := parseFieldArgs(w.wf, rep["--field"], true)
+	vals, err := task.ParseFieldArgs(w.wf, rep["--field"], true)
 	if err != nil {
 		return a.fail("task set", "%v", err)
 	}
-	after, err := w.updateFields(ctx, t, changedFields(t, vals))
+	after, err := w.updateFields(ctx, t, task.ChangedFields(t, vals))
 	if err != nil {
 		return a.storeFail("task set", err)
 	}
@@ -832,123 +695,6 @@ func renderList(items []string) string {
 	return strings.Join(items, ", ")
 }
 
-// escapeLines writes a value into the edit file: a line that starts with "#"
-// or "\" gets one extra leading "\", so no value line can read as a heading.
-// unescapeLines is its inverse: a line starting with "\" loses one.
-func escapeLines(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		if strings.HasPrefix(l, "#") || strings.HasPrefix(l, `\`) {
-			lines[i] = `\` + l
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-func unescapeLines(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		lines[i] = strings.TrimPrefix(l, `\`)
-	}
-	return strings.Join(lines, "\n")
-}
-
-// editTitle is the title as the edit file's first line holds it: one line.
-func editTitle(t store.Task) string {
-	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(t.Title)
-}
-
-// editSection is the text of one "## <name>" section as editFile writes it.
-func editSection(t store.Task, name string) string {
-	v := t.Body
-	if name != "body" {
-		v = renderValue(t.Fields[name])
-	}
-	return escapeLines(strings.Trim(v, "\n"))
-}
-
-// editFile renders the task as the Markdown the editor gets: the title, then
-// a "## body" section and one "## <field>" section per workflow field. Value
-// lines are escaped (see escapeLines), so only a heading rig wrote can split
-// the file.
-func editFile(wf *workflow.Workflow, t store.Task) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", editTitle(t))
-	for _, n := range append([]string{"body"}, sortedNames(wf.Fields)...) {
-		fmt.Fprintf(&b, "\n## %s\n\n%s\n", n, editSection(t, n))
-	}
-	return b.String()
-}
-
-// parseEdit reads an edit file back into the values that changed. A value
-// changed when its section's text differs from the text editFile wrote for
-// it, not when it differs from the stored value, so a value that does not
-// survive the round trip (trailing spaces, a newline in a title, CRLF) is left
-// alone unless the user touched it. A section that is missing leaves its field
-// alone.
-func parseEdit(wf *workflow.Workflow, t store.Task, text string) (map[string]any, error) {
-	known := map[string]bool{"body": true}
-	for n := range wf.Fields {
-		known[n] = true
-	}
-	// An editor that saves CRLF changed no value: compare in LF, as editFile
-	// writes it, and keep the stored value's own CRLFs out of the comparison.
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	title, sawTitle := "", false
-	sections := map[string][]string{}
-	cur := ""
-	for _, l := range strings.Split(text, "\n") {
-		if name, ok := strings.CutPrefix(l, "## "); ok && known[strings.TrimSpace(name)] {
-			cur = strings.TrimSpace(name)
-			if _, dup := sections[cur]; dup {
-				return nil, fmt.Errorf("section %q appears twice", cur)
-			}
-			sections[cur] = []string{}
-			continue
-		}
-		if cur == "" {
-			if h, ok := strings.CutPrefix(l, "# "); ok && !sawTitle {
-				title, sawTitle = strings.TrimRight(h, "\r"), true
-			} else if strings.TrimSpace(l) != "" && !sawTitle {
-				return nil, errors.New("the first line must be \"# <title>\"")
-			}
-			continue
-		}
-		sections[cur] = append(sections[cur], l)
-	}
-	if !sawTitle || strings.TrimSpace(title) == "" {
-		return nil, errors.New("the title line \"# <title>\" is missing or empty")
-	}
-	changed := map[string]any{}
-	if title != editTitle(t) {
-		changed["title"] = strings.TrimSpace(title)
-	}
-	for n, ls := range sections {
-		raw := strings.Trim(strings.Join(ls, "\n"), "\n")
-		// The section as editFile wrote it (with its line end), in LF.
-		if raw == strings.Trim(strings.ReplaceAll(editSection(t, n)+"\n", "\r\n", "\n"), "\n") {
-			continue
-		}
-		raw = unescapeLines(raw)
-		if n == "body" {
-			changed[n] = raw
-			continue
-		}
-		f := wf.Fields[n]
-		if f.Type != workflow.TypeText {
-			raw = strings.TrimSpace(raw)
-		}
-		v, err := workflow.ParseFieldValue(f, raw)
-		if err != nil {
-			return nil, fmt.Errorf("section %q: %w", n, err)
-		}
-		if !sameValue(currentValue(t, n), v) {
-			changed[n] = v
-		}
-	}
-	return changed, nil
-}
-
 // hasTerminal reports whether rig is attached to a terminal on both ends.
 func (a *app) hasTerminal() bool {
 	if a.getenv(envEditorNoTTY) == "1" {
@@ -1042,4 +788,23 @@ func (a *app) taskEdit(ctx context.Context, args []string) int {
 	}
 	os.Remove(path)
 	return a.printTask(ctx, "task edit", w, after, *asJSON)
+}
+
+// newRefusal makes the *refusal that internal/task's refused changes become.
+func newRefusal(reason string) error { return &refusal{reason: reason} }
+
+func fieldEvents(changes map[string]any) ([]store.Event, error) { return task.FieldEvents(changes) }
+
+func currentValue(t store.Task, name string) any { return task.CurrentValue(t, name) }
+
+func sameValue(a, b any) bool { return task.SameValue(a, b) }
+
+func (w *work) updateFields(ctx context.Context, t store.Task, changed map[string]any) (store.Task, error) {
+	return task.UpdateFields(ctx, w.st, newRefusal, t, changed)
+}
+
+func editFile(wf *workflow.Workflow, t store.Task) string { return task.EditFile(wf, t, renderValue) }
+
+func parseEdit(wf *workflow.Workflow, t store.Task, text string) (map[string]any, error) {
+	return task.ParseEdit(wf, t, text, renderValue)
 }

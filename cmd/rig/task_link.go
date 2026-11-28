@@ -8,20 +8,10 @@ import (
 	"strings"
 
 	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/task"
 	"github.com/AindriuB/rig/internal/tracker"
 	"github.com/AindriuB/rig/internal/workflow"
 )
-
-// splitRef splits `<key>` or `<kind>:<key>` into the kind and the key.
-// prefixed says whether a kind was written, so ":12" is a (bad) kind and not
-// the absence of one.
-func splitRef(ref string) (kind, key string, prefixed bool) {
-	kind, key, prefixed = strings.Cut(ref, ":")
-	if !prefixed {
-		return "", ref, false
-	}
-	return kind, key, true
-}
 
 // taskNewFrom is `rig task new --from`: a thin wrapper over intake, the
 // function `rig tracker pull` uses too.
@@ -31,7 +21,7 @@ func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, r
 	if err != nil {
 		return a.storeFail(cmd, err)
 	}
-	fields, err := parseFieldArgs(w.wf, rawFields, false)
+	fields, err := task.ParseFieldArgs(w.wf, rawFields, false)
 	if err != nil {
 		return a.fail(cmd, "%v", err)
 	}
@@ -44,7 +34,7 @@ func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, r
 	if err != nil {
 		return a.fail(cmd, "%v", err)
 	}
-	kind, key, prefixed := splitRef(from)
+	kind, key, prefixed := task.SplitRef(from)
 	if prefixed && kind != spec.Kind {
 		return a.fail(cmd, "--from %q: the tracker is %s", from, spec.Kind)
 	}
@@ -161,7 +151,7 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 	if err := onceOK(); err != nil {
 		return a.fail(cmd, "%v", err)
 	}
-	kind, key, prefixed := splitRef(pos[1])
+	kind, key, prefixed := task.SplitRef(pos[1])
 	if err := tracker.ValidateKey(key); err != nil {
 		return a.fail(cmd, "%q: %v", pos[1], err)
 	}
@@ -300,7 +290,7 @@ func (a *app) shapeViews(ctx context.Context, w *work, s listShape, views []work
 			}
 		}
 	case *s.tree:
-		out, depths := treeViews(views)
+		out, depths := task.TreeViews(views)
 		return out, depths, nil
 	default:
 		p, err := w.st.Task(ctx, *s.parent)
@@ -314,46 +304,6 @@ func (a *app) shapeViews(ctx context.Context, w *work, s listShape, views []work
 		}
 	}
 	return out, nil, nil
-}
-
-// treeViews orders views parents first, each task's children right after it,
-// and returns each one's depth.
-func treeViews(views []workflow.TaskView) ([]workflow.TaskView, []int) {
-	present := make(map[string]bool, len(views))
-	kids := map[string][]int{}
-	for _, v := range views {
-		present[v.ID] = true
-	}
-	var roots []int
-	for i, v := range views {
-		if v.Parent == "" || !present[v.Parent] {
-			roots = append(roots, i)
-		} else {
-			kids[v.Parent] = append(kids[v.Parent], i)
-		}
-	}
-	out := make([]workflow.TaskView, 0, len(views))
-	depths := make([]int, 0, len(views))
-	seen := make([]bool, len(views))
-	var walk func(i, depth int)
-	walk = func(i, depth int) {
-		if seen[i] {
-			return
-		}
-		seen[i] = true
-		out, depths = append(out, views[i]), append(depths, depth)
-		for _, c := range kids[views[i].ID] {
-			walk(c, depth+1)
-		}
-	}
-	for _, i := range roots {
-		walk(i, 0)
-	}
-	// Only a corrupt log has a parent cycle with no root: show it anyway.
-	for i := range views {
-		walk(i, 0)
-	}
-	return out, depths
 }
 
 // treeLineMD is one task as a Markdown bullet, without its parent.
@@ -418,26 +368,6 @@ func renderChildrenMD(kids []workflow.TaskView) string {
 	return b.String()
 }
 
-// ownedRefusal is the refusal for a change to a field the tracker owns on a
-// linked task, or nil when t is not linked or no owned field is in changed.
-func ownedRefusal(t store.Task, changed map[string]any) error {
-	if t.External == nil {
-		return nil
-	}
-	owned := t.External.Owned
-	var hit []string
-	for _, n := range sortedNames(changed) {
-		if slices.Contains(owned, n) {
-			hit = append(hit, n)
-		}
-	}
-	if len(hit) == 0 {
-		return nil
-	}
-	return &refusal{reason: fmt.Sprintf("%s: owned by the %s issue %s; change it there, or run `rig task unlink %s` to make it the task's own",
-		strings.Join(hit, ", "), t.External.Kind, t.External.Key, t.Short)}
-}
-
 // taskUnlink is `rig task unlink <task>`: it removes the link. The owned
 // fields keep their last values and become the task's own.
 func (a *app) taskUnlink(ctx context.Context, args []string) int {
@@ -476,3 +406,5 @@ func (a *app) taskUnlink(ctx context.Context, args []string) int {
 	}
 	return a.printTask(ctx, cmd, w, after, *asJSON)
 }
+
+func treeViews(views []workflow.TaskView) ([]workflow.TaskView, []int) { return task.TreeViews(views) }

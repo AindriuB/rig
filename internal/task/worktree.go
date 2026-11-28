@@ -1,0 +1,191 @@
+package task
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/AindriuB/rig/internal/git"
+)
+
+// BaseBranch is the branch a task starts from and merges into: origin's HEAD
+// branch, else main, master, trunk or develop, else the current branch, else
+// HEAD.
+func BaseBranch(ctx context.Context, repo git.Repo) (string, error) {
+	b, err := repo.DefaultBranch(ctx)
+	if err != nil {
+		return "", err
+	}
+	if b == "" {
+		if b, err = repo.CurrentBranch(ctx); err != nil {
+			return "", err
+		}
+	}
+	if b == "" {
+		b = "HEAD"
+	}
+	return b, nil
+}
+
+// UnderRealPath refuses a target whose nearest existing ancestor, with
+// symlinks resolved, is not under the real path of the main checkout.
+func UnderRealPath(main, target string) error {
+	realMain, err := filepath.EvalSymlinks(main)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", main, err)
+	}
+	p := target
+	for {
+		if _, err := os.Lstat(p); err == nil {
+			break
+		}
+		next := filepath.Dir(p)
+		if next == p {
+			return fmt.Errorf("no existing ancestor of %s", target)
+		}
+		p = next
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", p, err)
+	}
+	rel, err := filepath.Rel(realMain, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("worktrees.root resolves to %s, outside the checkout %s: a project file may not point outside the checkout; set it in the global config", resolved, realMain)
+	}
+	return nil
+}
+
+// ResolveStart picks the commit a task starts from: the newer of local <base>
+// and origin/<base>, local when they have diverged (said on warn).
+func ResolveStart(ctx context.Context, repo git.Repo, base string, warn io.Writer) (sha, label string, err error) {
+	if base == "HEAD" {
+		sha, ok, err := repo.ResolveRef(ctx, "HEAD^{commit}")
+		if err != nil {
+			return "", "", err
+		}
+		if !ok {
+			return "", "", fmt.Errorf("base branch %s does not exist", base)
+		}
+		return sha, "HEAD", nil
+	}
+	local, haveLocal, err := repo.ResolveRef(ctx, "refs/heads/"+base+"^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	remoteName := "origin/" + base
+	remote, haveRemote, err := repo.ResolveRef(ctx, "refs/remotes/"+remoteName+"^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	switch {
+	case !haveLocal && !haveRemote:
+		return "", "", fmt.Errorf("base branch %s does not exist", base)
+	case !haveRemote || local == remote:
+		return local, "local", nil
+	case !haveLocal:
+		return remote, remoteName, nil
+	}
+	if ok, err := repo.IsAncestor(ctx, local, remote); err != nil {
+		return "", "", err
+	} else if ok {
+		return remote, remoteName, nil
+	}
+	if ok, err := repo.IsAncestor(ctx, remote, local); err != nil {
+		return "", "", err
+	} else if !ok {
+		_, _ = fmt.Fprintf(warn, "rig: local %s and %s have diverged: started from local %s\n", base, remoteName, base)
+	}
+	return local, "local", nil
+}
+
+// RollBack removes what a failed start made: the worktree if it exists (never
+// with --force), then the branch if it exists and still points at base. It
+// takes back nothing that existed before the add (branchExisted, pathExisted),
+// and nothing at all when git says the branch or path already exists: another
+// start won the race. It returns the message to print, which states only what
+// was removed.
+func RollBack(ctx context.Context, repo git.Repo, wt, branch, base string, branchExisted, pathExisted bool, cause error) string {
+	if branchExisted || pathExisted || strings.Contains(cause.Error(), "already exists") {
+		return fmt.Sprintf("%v (another start holds %s or %s: nothing was removed)", cause, wt, branch)
+	}
+	var removed []string
+	done := func(note string) string {
+		if len(removed) == 0 {
+			return fmt.Sprintf("%v%s (nothing was removed)", cause, note)
+		}
+		return fmt.Sprintf("%v%s (removed again: %s)", cause, note, strings.Join(removed, " and "))
+	}
+	if _, err := os.Lstat(wt); err == nil {
+		if rerr := repo.WorktreeRemove(ctx, wt); rerr != nil {
+			return fmt.Sprintf("%v; and the worktree %s could not be removed again: %v", cause, wt, rerr)
+		}
+		removed = append(removed, "the worktree")
+	}
+	if ok, _ := repo.BranchExists(ctx, branch); ok {
+		tip, _, _ := repo.ResolveRef(ctx, "refs/heads/"+branch)
+		want, _, _ := repo.ResolveRef(ctx, base+"^{commit}")
+		if tip == "" || tip != want {
+			return done(fmt.Sprintf("; the branch %s was left: it is not at %s", branch, base))
+		}
+		if derr := repo.DeleteBranch(ctx, branch, true); derr != nil {
+			return done(fmt.Sprintf("; and the branch %s could not be removed again: %v", branch, derr))
+		}
+		removed = append(removed, "the branch")
+	}
+	return done("")
+}
+
+// taskIDRE is the pattern cmd/rig applies to a task id (cmd/rig/branch.go).
+var taskIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// ValidTaskName says whether name may name a task worktree and branch: the
+// rules `rig push` applies to a task id, so no "/", "\", ":" or "..".
+func ValidTaskName(name string) bool {
+	return taskIDRE.MatchString(name) && !strings.Contains(name, "..")
+}
+
+// FullCommitID reports whether s is a full commit id: exactly 40 (SHA-1) or 64
+// (SHA-256) lowercase hex characters, as git prints it.
+func FullCommitID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// MainCheckoutBusy says why finish must not touch the main checkout: an
+// operation in progress, or uncommitted changes to tracked files. Untracked
+// files do not count. It returns "" when the checkout is free.
+func MainCheckoutBusy(ctx context.Context, repo git.Repo) (string, error) {
+	for _, p := range []struct{ path, name string }{
+		{"MERGE_HEAD", "a merge"}, {"CHERRY_PICK_HEAD", "a cherry-pick"}, {"REVERT_HEAD", "a revert"},
+		{"rebase-merge", "a rebase"}, {"rebase-apply", "a rebase"},
+		{"BISECT_LOG", "a bisect"}, {"sequencer", "a cherry-pick or revert sequence"},
+	} {
+		path, err := repo.GitPath(ctx, p.path)
+		if err != nil {
+			return "", err
+		}
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Sprintf("%s has %s in progress", filepath.Base(repo.Dir), p.name), nil
+		}
+	}
+	dirty, err := repo.TrackedDirty(ctx)
+	if err != nil {
+		return "", err
+	}
+	if dirty {
+		return fmt.Sprintf("%s has uncommitted changes to tracked files", filepath.Base(repo.Dir)), nil
+	}
+	return "", nil
+}
