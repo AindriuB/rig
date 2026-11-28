@@ -1441,3 +1441,48 @@ func TestTrackerPushOwnershipSurvivesMerge(t *testing.T) {
 		t.Fatalf("B's hand link is owned after merge: %+v", merged)
 	}
 }
+
+// AC20 (f-tatz): a child found by marker search records a pending attach, so
+// the next push attaches it (or verifies it) instead of skipping it.
+func TestTrackerPushMarkerFoundChildResumesAttach(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		already bool
+	}{{"unattached", false}, {"already under the parent", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, epic, story := attachEnv(t)
+			pk := e.linkOf(epic).Key
+			e.fk.FailCreateN = 2
+			if code := e.run("tracker", "push", story); code != 2 || e.intents(story) != 1 {
+				t.Fatalf("exit %d, intents %d", code, e.intents(story))
+			}
+			e.fk.FailCreateN = 0
+			ni := tracker.NewIssue{Type: "Story", Title: "story", Labels: []string{e.marker("story")}}
+			if tc.already {
+				ni.ParentKey = pk
+			}
+			made, err := e.fk.Create(ctx, ni)
+			if err != nil {
+				t.Fatal(err)
+			}
+			creates, attached := len(e.fk.Created), len(e.fk.Attached)
+			if got := statusOf(t, e.pushJSON(t, 0, story)); got != "linked" {
+				t.Fatalf("status %q", got)
+			}
+			if recs := e.keyedRecs(story); len(recs) != 1 || recs[0].Key != made.Key || recs[0].Attach != pk || recs[0].Parent != "" {
+				t.Fatalf("keyed records %+v", recs)
+			}
+			got := statusOf(t, e.pushJSON(t, 0, story))
+			recs := e.keyedRecs(story)
+			if len(e.fk.Created) != creates || len(recs) != 2 || recs[1].Parent != pk || e.linkOf(story).ParentKey != pk {
+				t.Fatalf("status %q, creates %d, records %+v, link %+v", got, len(e.fk.Created)-creates, recs, e.linkOf(story))
+			}
+			if tc.already && (got != "verified" || len(e.fk.Attached) != attached) {
+				t.Fatalf("status %q, %d attaches", got, len(e.fk.Attached)-attached)
+			}
+			if !tc.already && (got != "attached" || len(e.fk.Attached) != attached+1) {
+				t.Fatalf("status %q, %d attaches", got, len(e.fk.Attached)-attached)
+			}
+		})
+	}
+}

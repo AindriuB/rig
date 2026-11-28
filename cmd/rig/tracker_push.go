@@ -764,7 +764,13 @@ func (a *app) trackerPush(ctx context.Context, args []string) int {
 				} else {
 					found.Rev = ""
 				}
-				if err := a.pushRecord(ctx, w, spec, s, found, found.Rev != "", "", ""); err != nil {
+				// A found issue may never have been attached: record the
+				// pending attach, so the next push resumes it.
+				attach := ""
+				if caps.Parent {
+					attach = parentKey
+				}
+				if err := a.pushRecord(ctx, w, spec, s, found, found.Rev != "", "", attach); err != nil {
 					stop(i, s, "found %s but could not link it: %v", found.Key, err)
 					break
 				}
