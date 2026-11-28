@@ -7,13 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.1] - 2026-11-28
+## [0.9.0] - 2026-11-28
+
+### Added
+
+- `rig help <group>` lists that group's subcommands, and `rig help --all` prints the full help text.
 
 ### Changed
 
 - rig needs Go 1.27 or later to build (was 1.24). Go 1.21 and later download the newer toolchain for `go install` unless `GOTOOLCHAIN=local` is set.
 - `rig task finish --sha` takes only a full commit id (40 or 64 lowercase hex), compared with the branch tip as text. `--sha HEAD`, a branch name or a short id now exits 2 naming the rule.
-- `rig help` lists the command groups, and `rig help <group>` lists that group's subcommands. The full text is `rig help --all`. A group command run bare or with an unknown subcommand prints its group's help.
+- `rig help` lists the command groups instead of the full text. A group command run bare or with an unknown subcommand prints its group's help.
 - `rig hooks deliver` delivers the other hooks past one hook's lease, state or feed error. A one-shot run exits 2 after the pass when any hook failed; `--follow` logs each failure once and keeps looping. A failed park or cursor save is fatal: the runner releases its leases and exits 2. A runner whose lease is taken over stops before the hook's next program and writes no state for it.
 - Releases are built with the latest Go 1.27 patch, and the signed assets are verified before the GitHub release is created.
 
@@ -147,8 +151,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v0.8.1...HEAD
-[0.8.1]: https://github.com/AindriuB/rig/compare/v0.8.0...v0.8.1
+[Unreleased]: https://github.com/AindriuB/rig/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/AindriuB/rig/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/AindriuB/rig/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/AindriuB/rig/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/AindriuB/rig/compare/v0.5.3...v0.6.0
