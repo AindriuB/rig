@@ -1440,6 +1440,14 @@ func TestTrackerPushOwnershipSurvivesMerge(t *testing.T) {
 	if _, ok := pendingAttach(merged, l, "NEW-3"); ok {
 		t.Fatalf("B's hand link is owned after merge: %+v", merged)
 	}
+
+	// B hand-links the same key at seq 2 a minute later; A's record keeps seq 3,
+	// right after the latest link but stamped with another Time.
+	b3 := clone(mk("0b", 2, at.Add(time.Minute), store.KindExternal, ext))
+	merged = store.Merge(a, b3)
+	if _, ok := pendingAttach(merged, l, "NEW-3"); ok {
+		t.Fatalf("record at link Seq+1 with another Time is owned: %+v", merged)
+	}
 }
 
 // AC20 (f-tatz): a child found by marker search records a pending attach, so
