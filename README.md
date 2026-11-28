@@ -23,7 +23,7 @@ It exists for two reasons:
 
 ## Install
 
-rig needs Go 1.24 or later, `git`, and `gh` (GitHub) or `glab` (GitLab).
+rig needs Go 1.27 or later, `git`, and `gh` (GitHub) or `glab` (GitLab).
 
 ```bash
 go install github.com/AindriuB/rig/cmd/rig@latest
