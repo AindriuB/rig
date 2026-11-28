@@ -49,13 +49,13 @@ func UnderRealPath(main, target string) error {
 		}
 		p = next
 	}
-	real, err := filepath.EvalSymlinks(p)
+	resolved, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		return fmt.Errorf("resolve %s: %w", p, err)
 	}
-	rel, err := filepath.Rel(realMain, real)
+	rel, err := filepath.Rel(realMain, resolved)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("worktrees.root resolves to %s, outside the checkout %s: a project file may not point outside the checkout; set it in the global config", real, realMain)
+		return fmt.Errorf("worktrees.root resolves to %s, outside the checkout %s: a project file may not point outside the checkout; set it in the global config", resolved, realMain)
 	}
 	return nil
 }
@@ -98,7 +98,7 @@ func ResolveStart(ctx context.Context, repo git.Repo, base string, warn io.Write
 	if ok, err := repo.IsAncestor(ctx, remote, local); err != nil {
 		return "", "", err
 	} else if !ok {
-		fmt.Fprintf(warn, "rig: local %s and %s have diverged: started from local %s\n", base, remoteName, base)
+		_, _ = fmt.Fprintf(warn, "rig: local %s and %s have diverged: started from local %s\n", base, remoteName, base)
 	}
 	return local, "local", nil
 }

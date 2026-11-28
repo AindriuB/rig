@@ -50,7 +50,7 @@ func ParseFieldArgs(wf *workflow.Workflow, raw []string, meta bool) (map[string]
 			if !pok || !nok {
 				return nil, fmt.Errorf("field %s given more than once", name)
 			}
-			v = append(p, n...)
+			v = append(append([]string{}, p...), n...)
 		}
 		out[name] = v
 	}
