@@ -5,4 +5,8 @@
 // A task is an append-only log of events. Everything else (state, fields,
 // counters, findings, notes) is derived by folding that log in (seq, id)
 // order. The package names no workflow and knows no git.
+//
+// The event model (events and payloads, Task, Finding, Note, the fold, merge,
+// finding dedupe and the feed cursor) lives in github.com/AindriuB/rig-eventlog;
+// this package aliases it, so the two can never disagree.
 package store
