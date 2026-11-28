@@ -98,7 +98,8 @@ type ParentData struct {
 
 // ExternalData links a task to an issue in a tracker. Owned lists the rig
 // fields the tracker owns; Type is the tracker's own level label; ParentKey is
-// the issue's parent when that parent has no task yet. An external event whose
+// the issue's parent when that parent has no task yet, or, when the parent has
+// a task, the parent key push confirmed attached. An external event whose
 // Kind and Key are both empty clears the task's link and drops its snapshot;
 // Stamp refuses it on a task that is not linked, and refuses an event with only
 // one of Kind and Key.
@@ -150,15 +151,26 @@ type ReportComment struct {
 	Digest string `json:"digest"`
 }
 
-// TrackerPushData is the intent `rig tracker push` writes before it creates an
-// issue: the marker label the issue will carry, and the tracker it goes to. A
-// task with an intent and no link may already have an issue on the tracker; a
-// retry finds it by the marker.
+// TrackerPushData is a record `rig tracker push` writes in one of two shapes.
+// Without Key it is the intent written before an issue is created: the marker
+// label the issue will carry, and the tracker it goes to. A task with an
+// intent and no link may already have an issue on the tracker; a retry finds
+// it by the marker. With Key it is written in the same update as the link
+// event it follows, and names the issue push linked: it marks that link as
+// push's own. Parent, meaningful only with Key, is the parent issue key push
+// confirmed attached; fold sets the link's ParentKey from it when the link is
+// the same kind, host and key. Attach, also only with Key, is the parent key a
+// create tried and failed to attach the issue to; it changes nothing on fold,
+// and a later record with Parent closes it. Push owns a link only when such a
+// record has the Seq after the link event and the same Time (one update).
 type TrackerPushData struct {
 	Marker  string `json:"marker"`
 	Kind    string `json:"kind"`
 	Host    string `json:"host,omitempty"`
 	Project string `json:"project,omitempty"`
+	Key     string `json:"key,omitempty"`
+	Parent  string `json:"parent,omitempty"`
+	Attach  string `json:"attach,omitempty"`
 }
 
 // TransitionData moves a task from one state to another. Sha, PR and Reason
