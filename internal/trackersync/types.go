@@ -85,6 +85,7 @@ type Out struct {
 	NotPushed []Item `json:"notPushed"`
 }
 
+// pushStep is one unlinked task a push will create an issue for.
 type pushStep struct {
 	task   store.Task
 	depth  int

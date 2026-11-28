@@ -21,6 +21,8 @@ func RepoName(common string) string {
 	return LabelPart(dir, 24)
 }
 
+// LabelPart lowercases s, turns every other character into a hyphen, collapses
+// hyphen runs and cuts the result to at most max bytes.
 func LabelPart(s string, max int) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
