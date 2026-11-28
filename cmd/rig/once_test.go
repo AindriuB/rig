@@ -13,7 +13,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
-	"github.com/AindriuB/rig/internal/tracker/fake"
+	"github.com/AindriuB/rig/internal/tracker/trackertest"
 )
 
 // onceEnv is a real repository under the test workflow, driven through the
@@ -251,7 +251,7 @@ func TestOnceFindingRepeat(t *testing.T) {
 // tracker-sync snapshot; a repeat reports repeat and writes nothing.
 func TestOnceTaskLink(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	e.tr = fake.New(allCaps, []tracker.Issue{issue("12", "Remote Title")}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Remote Title")}, nil)
 	x := e.mkTask("x")
 	if code := e.run("task", "link", x.Short, "github:12", "--once", "k"); code != 0 {
 		t.Fatalf("first run: exit %d, stderr %q", code, e.err.String())
@@ -310,7 +310,7 @@ func TestOnceTaskLinkParentInOneWrite(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
 	child := issue("12", "Child")
 	child.Parent = &tracker.IssueRef{Key: "7"}
-	e.tr = fake.New(allCaps, []tracker.Issue{child, issue("7", "Parent")}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{child, issue("7", "Parent")}, nil)
 	p, x := e.mkTask("p"), e.mkTask("x")
 	if code := e.run("task", "link", p.Short, "github:7"); code != 0 {
 		t.Fatalf("link parent: exit %d, stderr %q", code, e.err.String())

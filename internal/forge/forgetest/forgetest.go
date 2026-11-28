@@ -1,6 +1,6 @@
-// Package fake is an in-memory forge for tests. It records every call and
+// Package forgetest is an in-memory forge for tests. It records every call and
 // returns what the test set up.
-package fake
+package forgetest
 
 import (
 	"context"

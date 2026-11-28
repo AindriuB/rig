@@ -15,7 +15,7 @@ import (
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/gitref"
 	"github.com/AindriuB/rig/internal/tracker"
-	"github.com/AindriuB/rig/internal/tracker/fake"
+	"github.com/AindriuB/rig/internal/tracker/trackertest"
 )
 
 // hookEnv is a real repository under a workflow whose hooks are the test
@@ -236,7 +236,7 @@ func TestHooksTrackerRunsNone(t *testing.T) {
 	mk := func(key, title string) tracker.Issue {
 		return tracker.Issue{Key: key, URL: "https://t.example/" + key, Title: title, Description: "about " + title, Type: "Task", Status: "Open"}
 	}
-	fk := fake.New(caps, []tracker.Issue{mk("12", "First"), mk("13", "Second")}, []string{"In Progress"})
+	fk := trackertest.New(caps, []tracker.Issue{mk("12", "First"), mk("13", "Second")}, []string{"In Progress"})
 	fk.Types = []tracker.IssueType{{Name: "Epic", Level: ptr(3)}, {Name: "Story", Level: ptr(2)}, {Name: "Subtask", Level: ptr(1)}, {Name: "Bug"}}
 	e.trackerEnv(fk)
 	local := e.newTask("pushme")

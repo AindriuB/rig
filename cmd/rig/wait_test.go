@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/AindriuB/rig/internal/forge"
-	"github.com/AindriuB/rig/internal/forge/fake"
+	"github.com/AindriuB/rig/internal/forge/forgetest"
 )
 
 func TestWaitGreen(t *testing.T) {
-	f := &fake.Forge{Wait: forge.WaitResult{Green: true}}
+	f := &forgetest.Forge{Wait: forge.WaitResult{Green: true}}
 	if r := rig(t, t.TempDir(), f, nil, "pr", "wait", "12"); r.code != 0 || r.out != "CI green: PR #12\n" {
 		t.Fatalf("%+v", r)
 	}
@@ -25,7 +25,7 @@ func TestWaitGreen(t *testing.T) {
 }
 
 func TestWaitRedPR(t *testing.T) {
-	f := &fake.Forge{
+	f := &forgetest.Forge{
 		Wait: forge.WaitResult{Failed: []forge.Check{{Name: "build"}, {Name: "lint"}}},
 		Logs: []forge.LogLine{
 			{Job: "build", Text: "build\t-\t\x1b[36;1mstep\x1b[0m\r"},
@@ -47,7 +47,7 @@ func TestWaitRedPR(t *testing.T) {
 }
 
 func TestWaitRedRun(t *testing.T) {
-	f := &fake.Forge{Wait: forge.WaitResult{Conclusion: "failure", Failed: []forge.Check{{Name: "test (ubuntu)"}}}}
+	f := &forgetest.Forge{Wait: forge.WaitResult{Conclusion: "failure", Failed: []forge.Check{{Name: "test (ubuntu)"}}}}
 	r := rig(t, t.TempDir(), f, nil, "pr", "wait", "--run", "345")
 	want := "CI red: run 345 (failure)\nFailed jobs:\n  test (ubuntu)\n--- log tail ---\n(no failed-job log available from gh yet)\n"
 	if r.code != 1 || r.out != want {
@@ -56,13 +56,13 @@ func TestWaitRedRun(t *testing.T) {
 }
 
 func TestWaitErrorsExit2(t *testing.T) {
-	f := &fake.Forge{WaitErr: errors.New("gh failed: no checks reported on the 'x' branch")}
+	f := &forgetest.Forge{WaitErr: errors.New("gh failed: no checks reported on the 'x' branch")}
 	r := rig(t, t.TempDir(), f, nil, "pr", "wait", "12")
 	if r.code != 2 || r.errOut != "ci-wait: gh failed: no checks reported on the 'x' branch\n" || r.out != "" {
 		t.Fatalf("%+v", r)
 	}
 
-	f = &fake.Forge{WaitBlock: true}
+	f = &forgetest.Forge{WaitBlock: true}
 	start := time.Now()
 	r = rig(t, t.TempDir(), f, map[string]string{"CI_WAIT_TIMEOUT": "1"}, "pr", "wait", "12")
 	if r.code != 2 || r.errOut != "ci-wait: timed out after 1s waiting on PR #12\n" {
@@ -92,7 +92,7 @@ func TestWaitUsage(t *testing.T) {
 		{"0", []string{"12"}},
 		{"-1", []string{"12"}},
 	} {
-		r := rig(t, t.TempDir(), &fake.Forge{Wait: forge.WaitResult{Green: true}},
+		r := rig(t, t.TempDir(), &forgetest.Forge{Wait: forge.WaitResult{Green: true}},
 			map[string]string{"CI_WAIT_TIMEOUT": tc.env}, append([]string{"pr", "wait"}, tc.args...)...)
 		if r.code != 2 || !strings.HasPrefix(r.errOut, "ci-wait: ") {
 			t.Errorf("pr wait %v (CI_WAIT_TIMEOUT=%q): %+v", tc.args, tc.env, r)

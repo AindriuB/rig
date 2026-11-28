@@ -11,10 +11,10 @@ import (
 	"testing"
 
 	"github.com/AindriuB/rig/internal/forge"
-	forgefake "github.com/AindriuB/rig/internal/forge/fake"
+	"github.com/AindriuB/rig/internal/forge/forgetest"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
-	"github.com/AindriuB/rig/internal/tracker/fake"
+	"github.com/AindriuB/rig/internal/tracker/trackertest"
 )
 
 // reportWorkflow maps doing, review and done to tracker statuses; todo has no
@@ -85,20 +85,20 @@ func (r *reportRec) Comment(ctx context.Context, key string, c tracker.Comment) 
 
 type reportEnv struct {
 	*trkEnv
-	fk   *fake.Tracker
+	fk   *trackertest.Tracker
 	rec  *reportRec
 	task string // the linked task's short id
-	prs  *forgefake.Forge
+	prs  *forgetest.Forge
 }
 
 func newReportEnv(t *testing.T, caps tracker.Caps, statuses ...string) *reportEnv {
 	t.Helper()
 	e := &reportEnv{trkEnv: newTrkEnv(t, ghCfg())}
 	e.envVars["RIG_WORKFLOW"] = reportWorkflow(t)
-	e.fk = fake.New(caps, []tracker.Issue{issue("12", "Twelve")}, statuses)
+	e.fk = trackertest.New(caps, []tracker.Issue{issue("12", "Twelve")}, statuses)
 	e.rec = &reportRec{Tracker: e.fk}
 	e.tr = e.rec
-	e.prs = &forgefake.Forge{PRs: []forge.PullRequest{{Number: 5, URL: "https://forge.example/acme/rig/pull/5"}}}
+	e.prs = &forgetest.Forge{PRs: []forge.PullRequest{{Number: 5, URL: "https://forge.example/acme/rig/pull/5"}}}
 	e.a.forge = func(context.Context, string) (forge.Forge, error) { return e.prs, nil }
 	var v struct{ Short string }
 	if code := e.json(&v, "task", "new", "--from", "12"); code != 0 {

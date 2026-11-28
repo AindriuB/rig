@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/AindriuB/rig/internal/forge"
-	"github.com/AindriuB/rig/internal/forge/fake"
+	"github.com/AindriuB/rig/internal/forge/forgetest"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
 )
@@ -68,7 +68,7 @@ func TestStatusSurvivesAnUnreachableForgeAndAStaleHandoff(t *testing.T) {
 	old := time.Now().Add(-8 * 24 * time.Hour)
 	os.Chtimes(handoff, old, old)
 
-	r := rig(t, repo, &fake.Forge{Err: errors.New("gh not found on PATH")}, nil, "status")
+	r := rig(t, repo, &forgetest.Forge{Err: errors.New("gh not found on PATH")}, nil, "status")
 	if r.code != 0 || !strings.Contains(r.out, "OPEN PRS: unavailable (gh not found on PATH)") {
 		t.Fatalf("%+v", r)
 	}
@@ -78,7 +78,7 @@ func TestStatusSurvivesAnUnreachableForgeAndAStaleHandoff(t *testing.T) {
 	if r := rig(t, repo, prs(), nil, "status", "--verbose"); r.code != 2 {
 		t.Fatalf("unknown flag: %+v", r)
 	}
-	if r := rig(t, t.TempDir(), &fake.Forge{}, nil, "status"); r.code != 0 || !strings.Contains(r.out, "Not in a git repository.") {
+	if r := rig(t, t.TempDir(), &forgetest.Forge{}, nil, "status"); r.code != 0 || !strings.Contains(r.out, "Not in a git repository.") {
 		t.Fatalf("outside a repo: %+v", r)
 	}
 }
@@ -129,7 +129,7 @@ func TestForgeKind(t *testing.T) {
 
 // statusRun runs `rig status` on the env's memstore with fake as the forge,
 // a PATH that holds no gh or glab, and a tracker seam that fails the test.
-func (e *taskEnv) statusRun(f *fake.Forge, dir string, args ...string) result {
+func (e *taskEnv) statusRun(f *forgetest.Forge, dir string, args ...string) result {
 	e.t.Helper()
 	var out, errOut bytes.Buffer
 	env := map[string]string{"RIG_WORKFLOW": e.env["RIG_WORKFLOW"], "PATH": e.t.TempDir()}
@@ -158,7 +158,7 @@ func bareRepo(t *testing.T) string {
 func TestStatusStoreOnlyAndEmpty(t *testing.T) {
 	e := newTaskEnv(t)
 	dir := bareRepo(t)
-	f := &fake.Forge{}
+	f := &forgetest.Forge{}
 
 	r := e.statusRun(f, dir)
 	if r.code != 0 || !strings.Contains(r.out, "STORE: no tasks\n") || strings.Contains(r.out, "HANDOFF") {
@@ -192,7 +192,7 @@ func TestStatusStoreViewNeedsNoNetwork(t *testing.T) {
 	e := newTaskEnv(t)
 	e.newTask("alpha")
 	for _, args := range [][]string{nil, {"--json"}} {
-		f := &fake.Forge{Err: errors.New("network is down")}
+		f := &forgetest.Forge{Err: errors.New("network is down")}
 		r := e.statusRun(f, e.repo, args...)
 		if r.code != 0 || !strings.Contains(r.out, "alpha") {
 			t.Fatalf("%v: %+v", args, r)
@@ -216,7 +216,7 @@ func TestStatusGoldenPhase1ThenStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := e.statusRun(&fake.Forge{}, e.repo)
+	r := e.statusRun(&forgetest.Forge{}, e.repo)
 	want := "HANDOFF from the last session (" + fi.ModTime().Format("2006-01-02 15:04") + "):\n" +
 		"  Next: verify 07\n" +
 		"OPEN TASKS (1):\n  07-foo\n" +
@@ -257,7 +257,7 @@ func TestStatusOpenTasksStatesAndFindings(t *testing.T) {
 	run("finding", "add", as, "--severity", "P1", "--summary", "three")
 	run("finding", "add", cs, "--severity", "P1", "--summary", "on a done task")
 
-	f := &fake.Forge{}
+	f := &forgetest.Forge{}
 	r := e.statusRun(f, e.repo, "--json")
 	var got struct {
 		Store storeView `json:"store"`
@@ -304,7 +304,7 @@ func TestStatusStoreTextCapAndEscapes(t *testing.T) {
 			t.Fatalf("%+v", r)
 		}
 	}
-	r := e.statusRun(&fake.Forge{}, e.repo)
+	r := e.statusRun(&forgetest.Forge{}, e.repo)
 	if !strings.Contains(r.out, "STORE TASKS (52):\n") || !strings.Contains(r.out, "  … and 2 more\n") ||
 		strings.Count(r.out, "  t-") != 50 {
 		t.Fatalf("cap:\n%s", r.out)
@@ -315,7 +315,7 @@ func TestStatusStoreTextCapAndEscapes(t *testing.T) {
 	var got struct {
 		Store storeView `json:"store"`
 	}
-	r = e.statusRun(&fake.Forge{}, e.repo, "--json")
+	r = e.statusRun(&forgetest.Forge{}, e.repo, "--json")
 	if err := json.Unmarshal([]byte(r.out), &got); err != nil || len(got.Store.Tasks) != 52 {
 		t.Fatalf("json is uncapped: %v, %d", err, len(got.Store.Tasks))
 	}

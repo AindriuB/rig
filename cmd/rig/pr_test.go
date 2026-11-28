@@ -7,11 +7,11 @@ import (
 	"testing"
 
 	"github.com/AindriuB/rig/internal/forge"
-	"github.com/AindriuB/rig/internal/forge/fake"
+	"github.com/AindriuB/rig/internal/forge/forgetest"
 )
 
-func prs() *fake.Forge {
-	return &fake.Forge{PRs: []forge.PullRequest{
+func prs() *forgetest.Forge {
+	return &forgetest.Forge{PRs: []forge.PullRequest{
 		{Number: 12, URL: "https://forge.example/pr/12", Title: "Add parser", State: forge.StateOpen,
 			Head: "task/07-foo", HeadSHA: "abcdef0123456789", Base: "main", Mergeable: forge.MergeableNo, Draft: true,
 			Checks: []forge.Check{
@@ -89,7 +89,7 @@ func TestPRViewAndChecks(t *testing.T) {
 
 func TestPROpen(t *testing.T) {
 	dir := t.TempDir()
-	f := &fake.Forge{}
+	f := &forgetest.Forge{}
 	for _, bad := range [][]string{
 		{"--title", "x"},
 		{"--head", "task/07-foo"},

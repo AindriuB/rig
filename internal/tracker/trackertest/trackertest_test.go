@@ -7,14 +7,13 @@ import (
 	"testing"
 
 	"github.com/AindriuB/rig/internal/tracker"
-	"github.com/AindriuB/rig/internal/tracker/fake"
 	"github.com/AindriuB/rig/internal/tracker/trackertest"
 )
 
 func build(caps tracker.Caps) func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
 	return func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
 		parent := tracker.IssueRef{Key: "P-1"}
-		f := fake.New(caps, []tracker.Issue{
+		f := trackertest.New(caps, []tracker.Issue{
 			{Key: "P-1", Title: "parent", Status: "todo", Labels: []string{"rig"}},
 			{Key: "P-2", Title: "child", Status: "todo", Parent: &parent, Labels: []string{"rig"}},
 			{Key: "P-3", Title: "other", Status: "todo", Labels: []string{"other"}},
@@ -74,7 +73,7 @@ func TestValidateKey(t *testing.T) {
 
 // The fake records calls and rejects unknown statuses.
 func TestFakeRecordsAndRejects(t *testing.T) {
-	f := fake.New(tracker.Caps{Comment: true, SetStatus: true},
+	f := trackertest.New(tracker.Caps{Comment: true, SetStatus: true},
 		[]tracker.Issue{{Key: "A-1", Status: "todo"}}, []string{"todo", "done"})
 	ctx := t.Context()
 	if _, err := f.Comment(ctx, "A-1", tracker.Comment{Body: "hi"}); err != nil || len(f.Comments) != 1 {
@@ -90,7 +89,7 @@ func TestFakeRecordsAndRejects(t *testing.T) {
 
 // A fake with Err set fails Capabilities with that error.
 func TestFakeCapabilitiesErr(t *testing.T) {
-	f := fake.New(tracker.Caps{}, nil, nil)
+	f := trackertest.New(tracker.Caps{}, nil, nil)
 	f.Err = fmt.Errorf("login: %w", tracker.ErrAuth)
 	if _, err := f.Capabilities(t.Context()); !errors.Is(err, tracker.ErrAuth) {
 		t.Errorf("Capabilities = %v, want ErrAuth", err)
@@ -103,7 +102,7 @@ func TestFakeErr(t *testing.T) {
 	caps := tracker.Caps{Children: true, Search: true, Comment: true, SetStatus: true}
 	transient := errors.New("connection reset")
 	for _, want := range []error{tracker.ErrAuth, transient} {
-		f := fake.New(caps, []tracker.Issue{{Key: "A-1", Status: "todo"}}, []string{"todo", "done"})
+		f := trackertest.New(caps, []tracker.Issue{{Key: "A-1", Status: "todo"}}, []string{"todo", "done"})
 		f.Err = want
 		ctx := t.Context()
 		calls := map[string]func() error{
@@ -127,7 +126,7 @@ func TestFakeErr(t *testing.T) {
 
 func TestFakeCreateRecordsAndFails(t *testing.T) {
 	lvl := 2
-	f := fake.New(tracker.Caps{Create: true}, nil, nil)
+	f := trackertest.New(tracker.Caps{Create: true}, nil, nil)
 	f.Types = []tracker.IssueType{{Name: "Epic", Level: &lvl}, {Name: "Task"}}
 	f.FailCreateN = 2
 	if _, err := f.Create(t.Context(), tracker.NewIssue{Title: "a"}); err != nil {
@@ -146,7 +145,7 @@ func TestFakeCreateRecordsAndFails(t *testing.T) {
 	if err != nil || len(types) != 2 || *types[0].Level != 2 || types[1].Level != nil {
 		t.Errorf("IssueTypes = %+v, %v", types, err)
 	}
-	if _, err := fake.New(tracker.Caps{}, nil, nil).IssueTypes(t.Context()); !errors.Is(err, tracker.ErrUnsupported) {
+	if _, err := trackertest.New(tracker.Caps{}, nil, nil).IssueTypes(t.Context()); !errors.Is(err, tracker.ErrUnsupported) {
 		t.Errorf("IssueTypes without types = %v", err)
 	}
 }
