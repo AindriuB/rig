@@ -1,5 +1,6 @@
-// Package trackertest also holds an in-memory tracker.Tracker for tests. It makes no network
-// call and holds no credential.
+// This file holds an in-memory tracker.Tracker for tests. It makes no
+// network call and holds no credential.
+
 package trackertest
 
 import (
