@@ -560,7 +560,7 @@ func (a *Adapter) acceptance(raw json.RawMessage, d dialect) ([]string, error) {
 	case '[':
 		var list []string
 		if err := json.Unmarshal(raw, &list); err != nil {
-			return []string{}, nil
+			return []string{}, nil //nolint:nilerr // a malformed list field reads as empty
 		}
 		text = strings.Join(list, "\n")
 	default:

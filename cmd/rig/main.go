@@ -199,7 +199,7 @@ func main() {
 	cwd, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "rig:", err)
-		os.Exit(2)
+		os.Exit(2) //nolint:gocritic // stop only releases the signal handler; nothing needs it before this exit
 	}
 	a := &app{stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, cwd: cwd, forge: selectForge, now: time.Now}
 	a.store = a.openStore

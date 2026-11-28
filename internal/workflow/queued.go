@@ -37,7 +37,7 @@ func (w *Workflow) QueuedMatches(i int, event store.Event) (bool, error) {
 
 // QueuedMaxDepth is the deepest cause.depth hook i runs for. ok is false when
 // the hook sets no maxDepth: it is then uncapped.
-func (w *Workflow) QueuedMaxDepth(i int) (max int, ok bool) {
+func (w *Workflow) QueuedMaxDepth(i int) (maxDepth int, ok bool) {
 	if m := w.Hooks[i].MaxDepth; m != nil {
 		return *m, true
 	}

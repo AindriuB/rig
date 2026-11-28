@@ -22,7 +22,7 @@ func forgeKind(ctx context.Context, dir string, home func() (string, error)) (fo
 	repo := git.Repo{Dir: dir}
 	top, err := repo.TopLevel(ctx)
 	if err != nil {
-		return forge.GitHub, nil
+		return forge.GitHub, nil //nolint:nilerr // no repository: fall back to the default forge, as before
 	}
 	// With no home directory the global layer is empty: forge selection
 	// goes on with the repository's own files and origin. (rig push does not:
@@ -33,7 +33,7 @@ func forgeKind(ctx context.Context, dir string, home func() (string, error)) (fo
 	layers, err := openLayersAt(ctx, top, func() (string, error) {
 		h, herr := home()
 		if herr != nil {
-			return "", nil
+			return "", nil //nolint:nilerr // no home directory leaves the global layer empty
 		}
 		return h, nil
 	})
@@ -55,7 +55,7 @@ func forgeKind(ctx context.Context, dir string, home func() (string, error)) (fo
 	if host == "" {
 		url, err := repo.RemoteURL(ctx, "origin")
 		if err != nil {
-			return forge.GitHub, nil
+			return forge.GitHub, nil //nolint:nilerr // no origin remote: fall back to the default forge
 		}
 		host = git.HostOf(url)
 	}

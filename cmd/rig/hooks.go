@@ -39,15 +39,15 @@ func (a *app) hooks(ctx context.Context, args []string) int {
 func (a *app) hooksStart(args []string) int {
 	asJSON := false
 	for len(args) > 0 {
-		if args[0] == "--json" {
+		switch args[0] {
+		case "--json":
 			asJSON = true
 			args = args[1:]
-		} else if args[0] == "--" {
+			continue
+		case "--":
 			args = args[1:]
-			break
-		} else {
-			break
 		}
+		break
 	}
 	if len(args) == 0 {
 		return a.fail("hooks start", "no command given; %s", hooksStartUsage)

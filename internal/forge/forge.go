@@ -38,6 +38,7 @@ var (
 // PRState is where a pull request is in its life.
 type PRState string
 
+// The states of a pull request.
 const (
 	StateOpen   PRState = "open"
 	StateClosed PRState = "closed"
@@ -47,6 +48,7 @@ const (
 // Mergeable says whether a pull request merges cleanly into its base.
 type Mergeable string
 
+// The values of Mergeable.
 const (
 	MergeableYes     Mergeable = "mergeable"
 	MergeableNo      Mergeable = "conflicting"
@@ -56,6 +58,7 @@ const (
 // CheckState is the outcome of one CI check.
 type CheckState string
 
+// The values of CheckState.
 const (
 	CheckPass    CheckState = "pass"
 	CheckFail    CheckState = "fail"
@@ -93,6 +96,7 @@ type PullRequest struct {
 // CI is the overall state of a set of checks.
 type CI string
 
+// The values of CI.
 const (
 	CIRed     CI = "red"
 	CIRunning CI = "running"
@@ -162,6 +166,7 @@ type LogLine struct {
 // Kind names a forge adapter.
 type Kind string
 
+// The supported forge kinds.
 const (
 	GitHub Kind = "github"
 	GitLab Kind = "gitlab"

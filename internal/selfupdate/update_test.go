@@ -50,7 +50,7 @@ func opts(exe, cur, to string, rtp http.RoundTripper) Options {
 	return Options{
 		Exe: exe, Current: cur, To: to, Client: NewClient(rtp), GOOS: "linux", GOARCH: "amd64",
 		verify:     func(*Download) error { return nil },
-		RunVersion: func(ctx context.Context, p string) (string, error) { return "0.5.3\n", nil },
+		RunVersion: func(_ context.Context, _ string) (string, error) { return "0.5.3\n", nil },
 	}
 }
 

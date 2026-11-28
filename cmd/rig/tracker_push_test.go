@@ -842,7 +842,7 @@ func TestTrackerPushLockFreedWhenHolderIsKilled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(self, "-test.run=^TestTrackerPushLockHelper$")
+	cmd := exec.CommandContext(context.Background(), self, "-test.run=^TestTrackerPushLockHelper$")
 	cmd.Env = append(os.Environ(), "RIG_PUSH_LOCK_HELPER="+filepath.Join(dir, tk.ID+".lock"))
 	out, err := cmd.StdoutPipe()
 	if err != nil {

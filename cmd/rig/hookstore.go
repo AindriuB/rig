@@ -137,7 +137,7 @@ func (h *hookWriter) after(ctx context.Context, id string, evs []store.Event) {
 		}
 		return
 	}
-	log, err := h.Store.Events(ctx, id)
+	log, err := h.Events(ctx, id)
 	if err != nil {
 		fail([]error{fmt.Errorf("hooks: read log: %w", err)})
 		return

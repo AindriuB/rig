@@ -656,8 +656,8 @@ search:
 	if user == "" {
 		check = func() error { return jira.CheckPAT(ctx, a.httpClient, site, token) }
 	}
-	switch err := check(); {
-	case err == nil:
+	switch err := check(); err {
+	case nil:
 		s.LoggedIn = true
 	default:
 		s.Error = err.Error()

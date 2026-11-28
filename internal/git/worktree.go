@@ -117,7 +117,7 @@ func (r Repo) MergeNoFF(ctx context.Context, message, sha string) error {
 	}
 	switch {
 	case abortErr != nil:
-		return fmt.Errorf("git merge failed (%s) and git merge --abort failed too (%v): the main checkout may be mid-merge", reason, abortErr)
+		return fmt.Errorf("git merge failed (%s) and git merge --abort failed too (%w): the main checkout may be mid-merge", reason, abortErr)
 	case conflict:
 		return ErrMergeConflict
 	}

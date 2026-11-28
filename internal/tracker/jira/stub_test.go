@@ -1,6 +1,7 @@
 package jira
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -100,7 +101,7 @@ func (s *stub) count(prefix string) int {
 
 func (s *stub) wantAuth() string {
 	if s.user != "" {
-		r, _ := http.NewRequest("GET", "/", nil)
+		r, _ := http.NewRequestWithContext(context.Background(), "GET", "/", nil)
 		r.SetBasicAuth(s.user, token)
 		return r.Header.Get("Authorization")
 	}
@@ -284,9 +285,9 @@ func (s *stub) search(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	max, _ := strconv.Atoi(q.Get("maxResults"))
-	if max <= 0 || s.pageCap > 0 && max > s.pageCap {
-		max = s.pageCap
+	size, _ := strconv.Atoi(q.Get("maxResults"))
+	if size <= 0 || s.pageCap > 0 && size > s.pageCap {
+		size = s.pageCap
 	}
 	start := 0
 	if s.version == 3 {
@@ -294,7 +295,7 @@ func (s *stub) search(w http.ResponseWriter, r *http.Request) {
 	} else {
 		start, _ = strconv.Atoi(q.Get("startAt"))
 	}
-	end := min(len(hits), start+max)
+	end := min(len(hits), start+size)
 	page := []map[string]any{}
 	for _, is := range hits[min(start, len(hits)):end] {
 		fields := map[string]any{}
@@ -312,7 +313,7 @@ func (s *stub) search(w http.ResponseWriter, r *http.Request) {
 			out["nextPageToken"] = strconv.Itoa(end)
 		}
 	} else {
-		out["startAt"], out["maxResults"], out["total"] = start, max, len(hits)
+		out["startAt"], out["maxResults"], out["total"] = start, size, len(hits)
 	}
 	s.reply(w, 200, out)
 }

@@ -317,7 +317,7 @@ func fileSnapshot(t *testing.T, dirs ...string) string {
 	for _, d := range dirs {
 		_ = filepath.WalkDir(d, func(p string, de fs.DirEntry, err error) error {
 			if err != nil || de.IsDir() {
-				return nil
+				return nil //nolint:nilerr // the walk skips unreadable entries on purpose
 			}
 			if strings.Contains(p, string(filepath.Separator)+".git"+string(filepath.Separator)) {
 				return nil

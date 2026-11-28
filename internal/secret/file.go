@@ -23,7 +23,7 @@ type fileStore struct {
 	path string
 }
 
-func (f *fileStore) Get(ctx context.Context, account string) (Secret, error) {
+func (f *fileStore) Get(_ context.Context, account string) (Secret, error) {
 	if err := checkAccount(account); err != nil {
 		return Secret{}, err
 	}
@@ -40,7 +40,7 @@ func (f *fileStore) Get(ctx context.Context, account string) (Secret, error) {
 	return s, nil
 }
 
-func (f *fileStore) Set(ctx context.Context, account string, s Secret) error {
+func (f *fileStore) Set(_ context.Context, account string, s Secret) error {
 	if err := checkAccount(account); err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func (f *fileStore) Set(ctx context.Context, account string, s Secret) error {
 	return f.save(m)
 }
 
-func (f *fileStore) Delete(ctx context.Context, account string) error {
+func (f *fileStore) Delete(_ context.Context, account string) error {
 	if err := checkAccount(account); err != nil {
 		return err
 	}

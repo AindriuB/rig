@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -90,11 +89,7 @@ func (a *app) push(ctx context.Context, args []string) int {
 	}
 
 	if err := repo.Push(ctx, "origin", branch); err != nil {
-		if errors.Is(err, git.ErrRejected) {
-			_, _ = fmt.Fprintf(a.stderr, "rig push: %s: %v\n", branch, err)
-		} else {
-			_, _ = fmt.Fprintf(a.stderr, "rig push: %s: %v\n", branch, err)
-		}
+		_, _ = fmt.Fprintf(a.stderr, "rig push: %s: %v\n", branch, err)
 		return 1
 	}
 	_, _ = fmt.Fprintf(a.stdout, "pushed %s to origin\n", branch)

@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -51,7 +52,7 @@ func holdInChild(t *testing.T, exe string) *exec.Cmd {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(self)
+	cmd := exec.CommandContext(context.Background(), self)
 	cmd.Env = append(os.Environ(), "RIG_LOCK_HELPER="+exe)
 	out, err := cmd.StdoutPipe()
 	if err != nil {

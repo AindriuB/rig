@@ -202,7 +202,7 @@ func (a *app) findingList(ctx context.Context, args []string) int {
 		if !slices.Contains(statuses, f.Status) {
 			continue
 		}
-		if *blocking && !(f.Status == store.StatusOpen && w.wf.Blocking(f.Severity)) {
+		if *blocking && (f.Status != store.StatusOpen || !w.wf.Blocking(f.Severity)) {
 			continue
 		}
 		out = append(out, f)

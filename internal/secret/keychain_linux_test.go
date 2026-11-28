@@ -75,7 +75,7 @@ func TestRealKeychain(t *testing.T) {
 	}
 	ctx := context.Background()
 	acct := "rig-test:" + t.Name()
-	t.Cleanup(func() { kc.Delete(ctx, acct) })
+	t.Cleanup(func() { _ = kc.Delete(ctx, acct) })
 	want := Secret{User: "u", Token: "t"}
 	if err := kc.Set(ctx, acct, want); err != nil {
 		t.Fatal(err)

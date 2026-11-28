@@ -215,7 +215,7 @@ func Start(o Options, name string, args ...string) (pid int, breakawayRefused bo
 		clean = append(clean, kv)
 	}
 	for breakaway := true; ; breakaway = false {
-		cmd := exec.Command(path, args...)
+		cmd := exec.CommandContext(context.Background(), path, args...)
 		cmd.Dir = o.Dir
 		cmd.Env = clean
 		detach(cmd, breakaway)

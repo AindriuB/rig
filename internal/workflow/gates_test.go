@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,7 +63,7 @@ func TestGates(t *testing.T) {
 		{Short: "f-2", Severity: "P3", Status: store.StatusOpen},
 		{Short: "f-3", Severity: "NOTE", Status: store.StatusOpen},
 	}
-	blocking := append(open, store.Finding{Short: "f-4", Severity: "P2", Status: store.StatusOpen})
+	blocking := append(slices.Clone(open), store.Finding{Short: "f-4", Severity: "P2", Status: store.StatusOpen})
 
 	cases := []struct {
 		name     string

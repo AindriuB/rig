@@ -296,7 +296,7 @@ func TestHooksWarnsNotStartedForNeverRunHook(t *testing.T) {
 // AC2
 func TestHooksKeepsUndeliveredLineWhenEventsWillBeDelivered(t *testing.T) {
 	for name, setup := range map[string]func(e *deliverEnv){
-		"from start": func(e *deliverEnv) {},
+		"from start": func(_ *deliverEnv) {},
 		"saved cursor": func(e *deliverEnv) {
 			e.pass()
 		},

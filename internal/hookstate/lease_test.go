@@ -1,6 +1,7 @@
 package hookstate
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -55,7 +56,7 @@ func TestAC3LiveHolderKeepsLeaseDespiteOldBeat(t *testing.T) {
 }
 
 func TestAC4ExitedChildIsTakenOver(t *testing.T) {
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperSleep$")
+	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestHelperSleep$")
 	cmd.Env = append(os.Environ(), "RIG_SLEEP_HELPER=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

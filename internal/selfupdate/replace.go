@@ -108,7 +108,7 @@ func windowsSwap(target, staged string) error {
 	}
 	if err := os.Rename(staged, target); err != nil {
 		if rerr := os.Rename(old, target); rerr != nil {
-			return fmt.Errorf("%w (restoring %s also failed: %v)", err, target, rerr)
+			return fmt.Errorf("%w (restoring %s also failed: %w)", err, target, rerr)
 		}
 		return err
 	}

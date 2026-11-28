@@ -55,7 +55,7 @@ type trackerSpec struct {
 type trackerBuilder func(ctx context.Context, spec trackerSpec) (tracker.Tracker, error)
 
 // buildTracker is the production app.tracker.
-func (a *app) buildTracker(ctx context.Context, spec trackerSpec) (tracker.Tracker, error) {
+func (a *app) buildTracker(_ context.Context, spec trackerSpec) (tracker.Tracker, error) {
 	switch spec.Kind {
 	case config.TrackerJira:
 		spec.Jira.HTTPClient = a.httpClient
@@ -126,7 +126,7 @@ func (a *app) trackerSpec(ctx context.Context, dir string) (trackerSpec, error) 
 	// The trust check: a tracker.url the repository itself supplies is refused.
 	uv, err := layers.TrackerURL()
 	if err != nil {
-		return spec, fmt.Errorf("%w: %v", errUntrusted, err)
+		return spec, fmt.Errorf("%w: %w", errUntrusted, err)
 	}
 	spec.Trusted = true
 	site, _ := uv.Value.(string)
@@ -567,7 +567,8 @@ func (a *app) planRefresh(t store.Task, issue tracker.Issue, values map[string]a
 	if err != nil {
 		return p, err
 	}
-	p.events = append(evs, sync)
+	evs = append(evs, sync)
+	p.events = evs
 	return p, nil
 }
 

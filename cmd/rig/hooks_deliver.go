@@ -42,9 +42,9 @@ var (
 	leaseTouchEvery = 30 * time.Second
 	// afterCursorSave runs after a delivered event's cursor save succeeded and
 	// before the next event is delivered.
-	afterCursorSave = func(hook string) {}
+	afterCursorSave = func(_ string) {}
 	// onLease sees every lease the runner takes.
-	onLease = func(hook string, l *hookstate.Lease) {}
+	onLease = func(_ string, _ *hookstate.Lease) {}
 )
 
 // retryWait is the wait after the n-th failed attempt (n from 1): 1 s,
@@ -536,8 +536,8 @@ func (d *deliverer) deliver(ctx context.Context, i int, it store.FeedItem) outco
 	if ev.Cause != nil {
 		depth = ev.Cause.Depth
 	}
-	if max, capped := d.wf.QueuedMaxDepth(i); capped && depth > max {
-		return outcome{kind: outParked, reason: fmt.Sprintf("depth %d exceeds maxDepth %d", depth, max)}
+	if maxDepth, capped := d.wf.QueuedMaxDepth(i); capped && depth > maxDepth {
+		return outcome{kind: outParked, reason: fmt.Sprintf("depth %d exceeds maxDepth %d", depth, maxDepth)}
 	}
 	var last error
 	for n := 1; n <= deliverAttempts; n++ {

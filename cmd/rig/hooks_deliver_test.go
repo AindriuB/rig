@@ -884,10 +884,10 @@ func TestDeliverFollowDeliversAndExitsOnSIGTERM(t *testing.T) {
 	a := e.newTask("a")
 	statePath := hookstate.Path(filepath.Join(e.repo, ".git"), "hk", "q")
 	bin := filepath.Join(t.TempDir(), "rig")
-	if b, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	if b, err := exec.CommandContext(context.Background(), "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, b)
 	}
-	cmd := exec.Command(bin, "hooks", "deliver", "--follow", "--repo", e.repo)
+	cmd := exec.CommandContext(context.Background(), bin, "hooks", "deliver", "--follow", "--repo", e.repo)
 	cmd.Env = append(os.Environ(), "RIG_WORKFLOW="+e.env["RIG_WORKFLOW"], "RIG_ACTOR=tester", "HOME="+t.TempDir())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

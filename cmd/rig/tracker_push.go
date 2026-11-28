@@ -112,7 +112,7 @@ func (a *app) refusePush(cmd string, refusals []string) int {
 }
 
 // pushReport prints the outcome and returns the exit code.
-func (a *app) pushReport(cmd string, out pushOut, asJSON, failed bool) int {
+func (a *app) pushReport(_ string, out pushOut, asJSON, failed bool) int {
 	if asJSON {
 		if code := a.printJSON(out); code != 0 {
 			return code

@@ -26,7 +26,7 @@ var ctx = context.Background()
 // gitc runs git in dir with a fixed identity and no user config.
 func gitc(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
@@ -360,7 +360,7 @@ func TestReadingManyTasksIsFewProcesses(t *testing.T) {
 		fmt.Fprintf(&stream, "commit %s%s\ncommitter rig <rig@localhost> 0 +0000\ndata 8\ncreated\nM 100644 :%d %s\n\n",
 			TasksPrefix, e.ID, i+1, LogFile)
 	}
-	cmd := exec.Command("git", "-C", repo.Dir, "fast-import", "--quiet")
+	cmd := exec.CommandContext(context.Background(), "git", "-C", repo.Dir, "fast-import", "--quiet")
 	cmd.Stdin = &stream
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("fast-import: %v\n%s", err, out)

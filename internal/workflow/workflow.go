@@ -29,11 +29,11 @@ const (
 	TakesReason = "reason"
 )
 
-// AnyState, as a transition's from, matches every non-final state.
+// AnyState matches every non-final state when it is a transition's from.
 const AnyState = "*"
 
-// Previous, as a transition's target, is the state the task was in before
-// its latest transition. The caller resolves it from store.Task.Previous.
+// Previous is the state the task was in before its latest transition, when it
+// is a transition's target. The caller resolves it from store.Task.Previous.
 const Previous = "$previous"
 
 // Workflow is one parsed workflow file.
@@ -363,7 +363,7 @@ func isPlaceholderName(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-' {
 			return false
 		}
 	}
