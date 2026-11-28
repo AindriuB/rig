@@ -159,7 +159,10 @@ type ReportComment struct {
 // event it follows, and names the issue push linked: it marks that link as
 // push's own. Parent, meaningful only with Key, is the parent issue key push
 // confirmed attached; fold sets the link's ParentKey from it when the link is
-// the same kind, host and key.
+// the same kind, host and key. Attach, also only with Key, is the parent key a
+// create tried and failed to attach the issue to; it changes nothing on fold,
+// and a later record with Parent closes it. Push owns a link only when such a
+// record has the Seq after the link event and the same Time (one update).
 type TrackerPushData struct {
 	Marker  string `json:"marker"`
 	Kind    string `json:"kind"`
@@ -167,6 +170,7 @@ type TrackerPushData struct {
 	Project string `json:"project,omitempty"`
 	Key     string `json:"key,omitempty"`
 	Parent  string `json:"parent,omitempty"`
+	Attach  string `json:"attach,omitempty"`
 }
 
 // TransitionData moves a task from one state to another. Sha, PR and Reason

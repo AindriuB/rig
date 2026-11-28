@@ -217,6 +217,7 @@ func TestFoldTrackerPushParent(t *testing.T) {
 		{"no link", TrackerPushData{Marker: "m", Kind: "jira", Host: "j.example", Key: "AB-7", Parent: "AB-1"}, false, ""},
 		{"no parent", TrackerPushData{Marker: "m", Kind: "jira", Host: "j.example", Key: "AB-7"}, true, ""},
 		{"intent", TrackerPushData{Marker: "m", Kind: "jira", Host: "j.example", Parent: "AB-1"}, true, ""},
+		{"attach only", TrackerPushData{Marker: "m", Kind: "jira", Host: "j.example", Key: "AB-7", Attach: "AB-1"}, true, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

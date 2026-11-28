@@ -143,6 +143,21 @@ func (e *pushEnv) intents(short string) int {
 	return n
 }
 
+// keyedRecs returns the task's keyed tracker-push records, oldest first.
+func (e *pushEnv) keyedRecs(short string) []store.TrackerPushData {
+	e.t.Helper()
+	tk, _ := e.st().Task(ctx, short)
+	evs, _ := e.st().Events(ctx, tk.ID)
+	var out []store.TrackerPushData
+	for _, ev := range evs {
+		var d store.TrackerPushData
+		if ev.Kind == store.KindTrackerPush && json.Unmarshal(ev.Data, &d) == nil && d.Key != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // externals counts the task's external (link) events.
 func (e *pushEnv) externals(short string) int {
 	e.t.Helper()
@@ -968,6 +983,10 @@ func TestTrackerPushResumesFailedAttach(t *testing.T) {
 	if x == nil || x.ParentKey != "" || len(e.fk.Created) != 2 {
 		t.Fatalf("link %+v, %d creates", x, len(e.fk.Created))
 	}
+	// AC1: the keyed record carries Attach and no Parent.
+	if recs := e.keyedRecs(story); len(recs) != 1 || recs[0].Key != x.Key || recs[0].Attach != e.linkOf(epic).Key || recs[0].Parent != "" {
+		t.Fatalf("keyed records %+v", recs)
+	}
 	// AC3: attach fails again.
 	e.fk.AttachErr = errors.New("boom")
 	out := e.pushJSON(t, 2, story)
@@ -1003,8 +1022,14 @@ func TestTrackerPushVerifiesAttachedChild(t *testing.T) {
 	if x := e.linkOf(story); x.ParentKey != "" || x.Rev != "" || x.Snapshot != nil {
 		t.Fatalf("link %+v", x)
 	}
+	if recs := e.keyedRecs(story); len(recs) != 1 || recs[0].Attach != e.linkOf(epic).Key || recs[0].Parent != "" {
+		t.Fatalf("AC4 keyed records %+v", recs)
+	}
 	if got := statusOf(t, e.pushJSON(t, 0, story)); got != "verified" {
 		t.Fatalf("status %q", got)
+	}
+	if recs := e.keyedRecs(story); len(recs) != 2 || recs[1].Parent != e.linkOf(epic).Key {
+		t.Fatalf("keyed records after verify %+v", recs)
 	}
 	x := e.linkOf(story)
 	if len(e.fk.Created) != 2 || len(e.fk.Attached) != 0 || x.ParentKey != e.linkOf(epic).Key || x.Rev == "" || x.Snapshot == nil {
@@ -1035,8 +1060,11 @@ func TestTrackerPushSkipsWhenNothingToResume(t *testing.T) {
 				rec = d
 			}
 		}
-		if rec.Key != e.linkOf(story).Key || rec.Parent != e.linkOf(epic).Key {
+		if rec.Key != e.linkOf(story).Key || rec.Parent != e.linkOf(epic).Key || rec.Attach != "" {
 			t.Fatalf("keyed record %+v", rec)
+		}
+		if recs := e.keyedRecs(epic); len(recs) != 1 || recs[0].Parent != "" || recs[0].Attach != "" {
+			t.Fatalf("root keyed record %+v", recs)
 		}
 		n := len(e.fk.IssueCalls)
 		if out := e.pushJSON(t, 0, epic); len(out.Skipped) != 1 || len(out.Pushed) != 0 {
@@ -1238,5 +1266,178 @@ func TestTrackerPushResumeKeepsReportHistory(t *testing.T) {
 	}
 	if len(e.fk.StatusCalls) != 1 || len(e.fk.Comments) != 1 {
 		t.Fatalf("re-sent: %d statuses, %d comments", len(e.fk.StatusCalls), len(e.fk.Comments))
+	}
+}
+
+// AC5: a link with Attach and no Parent whose issue is attached remotely
+// (here by hand, after the failed attach) is verified without Create or
+// AttachParent, then skipped with no Issue call.
+func TestTrackerPushVerifiesUnrecordedAttach(t *testing.T) {
+	e, epic, story := attachEnv(t)
+	e.fk.CreateAttachFailN = 2
+	e.pushJSON(t, 2, story)
+	if err := e.fk.AttachParent(ctx, e.linkOf(story).Key, e.linkOf(epic).Key); err != nil {
+		t.Fatal(err)
+	}
+	att, created := len(e.fk.Attached), len(e.fk.Created)
+	if got := statusOf(t, e.pushJSON(t, 0, story)); got != "verified" || len(e.fk.Attached) != att || len(e.fk.Created) != created {
+		t.Fatalf("status %q", got)
+	}
+	if e.linkOf(story).ParentKey != e.linkOf(epic).Key {
+		t.Fatalf("link %+v", e.linkOf(story))
+	}
+	n := len(e.fk.IssueCalls)
+	if out := e.pushJSON(t, 0, story); len(out.Skipped) != 1 || len(e.fk.IssueCalls) != n {
+		t.Fatalf("%+v", out)
+	}
+}
+
+// AC6: more links push does not own are skipped with no tracker call: an
+// unkeyed intent from an older rig before a hand link, and a child created as
+// a root then re-parented under a linked parent.
+func TestTrackerPushSkipsUnownedLinks(t *testing.T) {
+	t.Run("older rig intent only", func(t *testing.T) {
+		e, epic, story := attachEnv(t)
+		ex := e.linkOf(epic)
+		intent, err := store.NewEvent(store.KindTrackerPush, store.TrackerPushData{
+			Marker: e.marker("story"), Kind: ex.Kind, Host: ex.Host, Project: ex.Project,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st().Update(ctx, story, func(store.Task, []store.Finding) ([]store.Event, error) {
+			return []store.Event{intent}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code := e.run("task", "link", story, "github:"+e.handIssue(t, "")); code != 0 {
+			t.Fatalf("link: %d %s", code, e.err.String())
+		}
+		n, att := len(e.fk.IssueCalls), len(e.fk.Attached)
+		if out := e.pushJSON(t, 0, story); len(out.Skipped) != 1 || len(out.Pushed) != 0 || len(e.fk.IssueCalls) != n || len(e.fk.Attached) != att {
+			t.Fatalf("%+v", out)
+		}
+	})
+	t.Run("created as a root then re-parented", func(t *testing.T) {
+		e, epic, _ := attachEnv(t)
+		loose := e.task("loose", "")
+		if code := e.run("tracker", "push", loose); code != 0 {
+			t.Fatal(e.err.String())
+		}
+		if code := e.run("task", "parent", loose, epic); code != 0 {
+			t.Fatal(e.err.String())
+		}
+		n, att := len(e.fk.IssueCalls), len(e.fk.Attached)
+		if out := e.pushJSON(t, 0, loose); len(out.Skipped) != 1 || len(out.Pushed) != 0 || len(e.fk.IssueCalls) != n || len(e.fk.Attached) != att {
+			t.Fatalf("%+v", out)
+		}
+	})
+}
+
+// AC17 (f-f5ga): a cleanly attached child moved to another linked parent is
+// skipped, not reported as wrong-parent; a new sibling is still created.
+func TestTrackerPushReparentedCleanChildIsSkipped(t *testing.T) {
+	e := newPushEnv(t, pushCaps)
+	a := e.task("a", "")
+	b := e.task("b", a)
+	c := e.task("c", a)
+	if code := e.run("tracker", "push", a, "--tree"); code != 0 {
+		t.Fatalf("push: %d %s", code, e.err.String())
+	}
+	if code := e.run("task", "parent", c, b); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	e.task("sib", b)
+	n, created := len(e.fk.IssueCalls), len(e.fk.Created)
+	var out pushJSON
+	if code := e.json(&out, "tracker", "push", b, "--tree"); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.err.String())
+	}
+	if len(e.fk.IssueCalls) != n || len(e.fk.Created) != created+1 || len(out.Pushed) != 1 || out.Pushed[0].Status != "created" {
+		t.Fatalf("%+v, %d issue calls, %d creates", out, len(e.fk.IssueCalls)-n, len(e.fk.Created)-created)
+	}
+	skipped := false
+	for _, it := range out.Skipped {
+		skipped = skipped || it.Task == c
+	}
+	if !skipped {
+		t.Fatalf("child not skipped: %+v", out)
+	}
+}
+
+// AC18 (f-ymrh): unlinking and relinking a created-not-attached child to the
+// same key leaves it skipped: the keyed record from before the relink is not
+// honoured.
+func TestTrackerPushRelinkToSameKeyIsSkipped(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		otherParent bool
+	}{{"no parent", false}, {"under another parent", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, story := attachEnv(t)
+			other := e.task("other", "")
+			if code := e.run("tracker", "push", other); code != 0 {
+				t.Fatal(e.err.String())
+			}
+			e.fk.CreateAttachFailN = 3
+			if got := statusOf(t, e.pushJSON(t, 2, story)); got != "created-not-attached" {
+				t.Fatalf("status %q", got)
+			}
+			key := e.linkOf(story).Key
+			if tc.otherParent {
+				if err := e.fk.AttachParent(ctx, key, e.linkOf(other).Key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code := e.run("task", "unlink", story); code != 0 {
+				t.Fatalf("unlink: %d %s", code, e.err.String())
+			}
+			if code := e.run("task", "link", story, "github:"+key); code != 0 {
+				t.Fatalf("link: %d %s", code, e.err.String())
+			}
+			n, att := len(e.fk.IssueCalls), len(e.fk.Attached)
+			out := e.pushJSON(t, 0, story)
+			if len(out.Skipped) != 1 || len(out.Pushed) != 0 || len(e.fk.IssueCalls) != n || len(e.fk.Attached) != att {
+				t.Fatalf("%+v, %d issue calls", out, len(e.fk.IssueCalls)-n)
+			}
+		})
+	}
+}
+
+// AC19: ownership follows the update stamp, never the position in a merged
+// log. Two clones share a log to seq N; one pushes (link N+1, record N+2),
+// the other writes its own event.
+func TestTrackerPushOwnershipSurvivesMerge(t *testing.T) {
+	l := trackerLink{Kind: "github", Project: "acme/rig"}
+	at := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	mk := func(id string, seq int, when time.Time, kind string, data any) store.Event {
+		ev, err := store.NewEvent(kind, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev.V, ev.ID, ev.Seq, ev.Time = store.Version, id, seq, when
+		return ev
+	}
+	ext := store.ExternalData{Kind: "github", Project: "acme/rig", Key: "NEW-3"}
+	pending := store.TrackerPushData{Marker: "m", Kind: "github", Project: "acme/rig", Key: "NEW-3", Attach: "NEW-1"}
+	base := []store.Event{mk("01", 1, at.Add(-time.Hour), store.KindTrackerPush, store.TrackerPushData{Marker: "m", Kind: "github", Project: "acme/rig"})}
+	clone := func(evs ...store.Event) []store.Event { return append(append([]store.Event{}, base...), evs...) }
+
+	// Clone B's event takes seq 2 with a later ULID, between A's link and record.
+	a := clone(mk("02", 2, at, store.KindExternal, ext), mk("03", 3, at, store.KindTrackerPush, pending))
+	b := clone(mk("09", 2, at.Add(time.Minute), store.KindTrackerPush, store.TrackerPushData{Marker: "x", Kind: "github", Project: "acme/rig"}))
+	merged := store.Merge(a, b)
+	if merged[2].ID != "09" {
+		t.Fatalf("setup: other clone's event is not between link and record: %+v", merged)
+	}
+	if m, ok := pendingAttach(merged, l, "NEW-3"); !ok || m != "m" {
+		t.Fatalf("A's link not owned after merge: %q %v", m, ok)
+	}
+
+	// B instead unlinks (seq 2) and hand-relinks the same key (seq 3).
+	b2 := clone(mk("08", 2, at.Add(time.Minute), store.KindExternal, store.ExternalData{}), mk("0a", 3, at.Add(time.Minute), store.KindExternal, ext))
+	merged = store.Merge(a, b2)
+	if _, ok := pendingAttach(merged, l, "NEW-3"); ok {
+		t.Fatalf("B's hand link is owned after merge: %+v", merged)
 	}
 }

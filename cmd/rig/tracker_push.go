@@ -177,17 +177,18 @@ type pushStep struct {
 	resume bool
 }
 
-// attachIncomplete reports whether linked task t has a parent link that push
-// has not confirmed, and returns that parent's issue key. It makes no tracker
-// call. The latest keyed push record for this tracker must name the current
-// link's key (so push wrote that link), the parent must be linked, the tracker
-// must support parents, and ParentKey must differ from the parent's key. It
-// returns the parent's key and that record's marker.
-func attachIncomplete(ctx context.Context, w *work, spec trackerSpec, t store.Task, byID map[string]store.Task) (string, string, bool, error) {
+// attachIncomplete reports whether linked task t has a parent attach that a
+// create tried and did not confirm, and returns the parent's issue key and
+// the marker of that create's record. It makes no tracker call. All must
+// hold: push owns the current link (pushOwned); the local parent is linked
+// to the same tracker with a key; the latest keyed record for the link has
+// Attach set and no Parent; and ParentKey is not the parent's key. The caller
+// checks Caps.Parent. taskOf finds a task by id.
+func attachIncomplete(ctx context.Context, w *work, spec trackerSpec, t store.Task, taskOf func(string) (store.Task, bool)) (string, string, bool, error) {
 	if t.External == nil || t.Parent == "" || linkMismatch(t.External, spec) != "" {
 		return "", "", false, nil
 	}
-	p, ok := byID[t.Parent]
+	p, ok := taskOf(t.Parent)
 	if !ok || p.External == nil || linkMismatch(p.External, spec) != "" || p.External.Key == "" {
 		return "", "", false, nil
 	}
@@ -198,30 +199,70 @@ func attachIncomplete(ctx context.Context, w *work, spec trackerSpec, t store.Ta
 	if err != nil {
 		return "", "", false, err
 	}
-	marker, ok := keyedRecordFor(log, spec.Link, t.External.Key)
-	if !ok {
-		return "", "", false, nil
-	}
-	return p.External.Key, marker, true, nil
+	marker, ok := pendingAttach(log, spec.Link, t.External.Key)
+	return p.External.Key, marker, ok, nil
 }
 
-// keyedRecordFor returns the marker of the latest keyed tracker-push record
-// for the tracker, when it names issue key (in any case). Push wrote the
-// current link only if that record exists; a hand link has none.
-func keyedRecordFor(log []store.Event, l trackerLink, key string) (string, bool) {
-	for i := len(log) - 1; i >= 0; i-- {
-		if log[i].Kind != store.KindTrackerPush || log[i].V != store.Version {
-			continue
-		}
-		var d store.TrackerPushData
-		if json.Unmarshal(log[i].Data, &d) != nil || d.Marker == "" || d.Key == "" {
-			continue
-		}
-		if d.Kind == l.Kind && strings.EqualFold(d.Host, l.Host) && strings.EqualFold(d.Project, l.Project) {
-			return d.Marker, strings.EqualFold(d.Key, key)
+// pendingAttach returns the marker of the create whose attach to a parent is
+// pending on the link naming key: push owns the link and its latest keyed
+// record has Attach and no Parent.
+func pendingAttach(log []store.Event, l trackerLink, key string) (string, bool) {
+	own, ok := pushOwned(log, l, key)
+	if !ok {
+		return "", false
+	}
+	var d store.TrackerPushData
+	if json.Unmarshal(latestKeyed(log, l, key, own.Seq).Data, &d) != nil || d.Attach == "" || d.Parent != "" {
+		return "", false
+	}
+	return d.Marker, true
+}
+
+// keyedPush decodes e as a keyed tracker-push record for the tracker naming
+// key (in any case).
+func keyedPush(e store.Event, l trackerLink, key string) (store.TrackerPushData, bool) {
+	var d store.TrackerPushData
+	if e.Kind != store.KindTrackerPush || e.V != store.Version || json.Unmarshal(e.Data, &d) != nil || d.Marker == "" || d.Key == "" {
+		return d, false
+	}
+	ok := d.Kind == l.Kind && strings.EqualFold(d.Host, l.Host) && strings.EqualFold(d.Project, l.Project) && strings.EqualFold(d.Key, key)
+	return d, ok
+}
+
+// pushOwned reports whether push wrote the current link, which names key. It
+// did if a keyed record naming that key has the Seq right after the latest
+// external event and the same Time: one Update stamps its events with one
+// Time and consecutive Seqs, and store.Merge keeps both, so another clone's
+// events never change the answer. Position in the log is not used. It returns
+// the record's event.
+func pushOwned(log []store.Event, l trackerLink, key string) (store.Event, bool) {
+	var link *store.Event
+	for i := range log {
+		if log[i].Kind == store.KindExternal && log[i].V == store.Version {
+			link = &log[i]
 		}
 	}
-	return "", false
+	if link == nil {
+		return store.Event{}, false
+	}
+	for _, e := range log {
+		if _, ok := keyedPush(e, l, key); ok && e.Seq == link.Seq+1 && e.Time.Equal(link.Time) {
+			return e, true
+		}
+	}
+	return store.Event{}, false
+}
+
+// latestKeyed returns the last keyed record naming key whose Seq is at least
+// from (the owning record's, so nothing from before the link counts).
+func latestKeyed(log []store.Event, l trackerLink, key string, from int) store.Event {
+	var out store.Event
+	for _, e := range log {
+		if _, ok := keyedPush(e, l, key); ok && e.Seq >= from {
+			out = e
+		}
+	}
+	return out
 }
 
 // pushSelect returns the tasks to consider, parents first, with each one's
@@ -421,7 +462,7 @@ func (a *app) trackerPush(ctx context.Context, args []string) int {
 	}
 	for i, t := range selected {
 		if t.External != nil {
-			pk, marker, resume, err := attachIncomplete(ctx, w, spec, t, byID)
+			pk, marker, resume, err := attachIncomplete(ctx, w, spec, t, func(id string) (store.Task, bool) { p, ok := byID[id]; return p, ok })
 			if err != nil {
 				return a.storeFail(cmd, err)
 			}
@@ -625,14 +666,28 @@ func (a *app) trackerPush(ctx context.Context, args []string) int {
 			break
 		}
 		if s.resume {
+			// Recheck on the fresh log with the selection's predicate: a key
+			// and ParentKey check alone passes an unlink plus a relink to the
+			// same key. Every resume step adds exactly one item.
+			pk, marker, still, err := attachIncomplete(ctx, w, spec, cur, func(id string) (store.Task, bool) {
+				p, err := w.st.Task(ctx, id)
+				return p, err == nil
+			})
+			if err != nil {
+				stop(i, s, "%v", err)
+				break
+			}
 			x := cur.External
-			if x == nil || !strings.EqualFold(x.Key, s.task.External.Key) || strings.EqualFold(x.ParentKey, s.parentKey) {
+			if !still {
+				sk := pushItem{Task: s.task.Short, Title: s.task.Title, Status: "skipped"}
 				if x != nil {
 					keys[s.task.ID] = x.Key
-					out.Skipped = append(out.Skipped, pushItem{Task: s.task.Short, Title: s.task.Title, Key: x.Key, Type: x.Type, Status: "skipped"})
+					sk.Key, sk.Type = x.Key, x.Type
 				}
+				out.Skipped = append(out.Skipped, sk)
 				continue
 			}
+			s.parentKey, s.marker = pk, marker
 			keys[s.task.ID] = x.Key
 			item.Key, item.URL, item.Type, item.Parent = x.Key, x.URL, x.Type, s.parentKey
 			status, rerr := a.pushResume(ctx, w, tr, s, cur)
@@ -709,7 +764,7 @@ func (a *app) trackerPush(ctx context.Context, args []string) int {
 				} else {
 					found.Rev = ""
 				}
-				if err := a.pushRecord(ctx, w, spec, s, found, found.Rev != "", ""); err != nil {
+				if err := a.pushRecord(ctx, w, spec, s, found, found.Rev != "", "", ""); err != nil {
 					stop(i, s, "found %s but could not link it: %v", found.Key, err)
 					break
 				}
@@ -749,7 +804,7 @@ func (a *app) trackerPush(ctx context.Context, args []string) int {
 				stop(i, s, "%v", err)
 				break
 			}
-			if err := a.pushRecord(ctx, w, spec, s, issue, issue.Rev != "", ""); err != nil {
+			if err := a.pushRecord(ctx, w, spec, s, issue, issue.Rev != "", "", parentKey); err != nil {
 				stop(i, s, "created %s (%v) but could not link it: %v", issue.Key, cerr, err)
 				break
 			}
@@ -767,7 +822,7 @@ func (a *app) trackerPush(ctx context.Context, args []string) int {
 			stop(i, s, "%v", err)
 			break
 		}
-		if err := a.pushRecord(ctx, w, spec, s, issue, true, parentKey); err != nil {
+		if err := a.pushRecord(ctx, w, spec, s, issue, true, parentKey, ""); err != nil {
 			stop(i, s, "created %s but could not link it: %v; a re-run finds it by %s", issue.Key, err, s.marker)
 			break
 		}
@@ -792,8 +847,9 @@ func (a *app) refusePush(cmd string, refusals []string) int {
 
 // pushRecord links the task to the issue and, with snapshot, records the
 // tracker-sync snapshot with the issue's revision, in one write. parentKey is
-// recorded only when the parent link is known complete.
-func (a *app) pushRecord(ctx context.Context, w *work, spec trackerSpec, s *pushStep, issue tracker.Issue, snapshot bool, parentKey string) error {
+// recorded only when the parent link is known complete; attach is the parent
+// a create tried and failed to attach to.
+func (a *app) pushRecord(ctx context.Context, w *work, spec trackerSpec, s *pushStep, issue tracker.Issue, snapshot bool, parentKey, attach string) error {
 	owned := w.wf.OwnedFields()
 	typ := issue.Type
 	if typ == "" {
@@ -810,7 +866,7 @@ func (a *app) pushRecord(ctx context.Context, w *work, spec trackerSpec, s *push
 	// as push's own, and with Parent sets ParentKey on fold.
 	rec, err := store.NewEvent(store.KindTrackerPush, store.TrackerPushData{
 		Marker: s.marker, Kind: spec.Link.Kind, Host: spec.Link.Host, Project: spec.Link.Project,
-		Key: issue.Key, Parent: parentKey,
+		Key: issue.Key, Parent: parentKey, Attach: attach,
 	})
 	if err != nil {
 		return err
