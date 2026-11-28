@@ -296,6 +296,7 @@ func (a *app) taskFinish(ctx context.Context, args []string) int {
 	return a.printFinish(out, *asJSON, "")
 }
 
+// printFinish prints the outcome: JSON, or the MERGED line followed by KEPT
 // (with the reason) or REMOVED.
 func (a *app) printFinish(out finishOut, asJSON bool, format string, v ...any) int {
 	if asJSON {

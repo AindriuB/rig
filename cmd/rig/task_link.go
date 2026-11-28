@@ -13,6 +13,7 @@ import (
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
+// taskNewFrom is `rig task new --from`: a thin wrapper over intake, the
 // function `rig tracker pull` uses too.
 func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, rawFields []string, asJSON bool) int {
 	const cmd = "task new"
@@ -305,6 +306,7 @@ func (a *app) shapeViews(ctx context.Context, w *work, s listShape, views []work
 	return out, nil, nil
 }
 
+// treeLineMD is one task as a Markdown bullet, without its parent.
 func treeLineMD(v workflow.TaskView) string {
 	line := fmt.Sprintf("- %s [%s] %s (%s)", v.Short, mdLine(v.State), mdLine(v.Title), mdLine(v.Slug))
 	if v.External != nil && v.External.Key != "" {
@@ -366,6 +368,7 @@ func renderChildrenMD(kids []workflow.TaskView) string {
 	return b.String()
 }
 
+// taskUnlink is `rig task unlink <task>`: it removes the link. The owned
 // fields keep their last values and become the task's own.
 func (a *app) taskUnlink(ctx context.Context, args []string) int {
 	const cmd = "task unlink"
