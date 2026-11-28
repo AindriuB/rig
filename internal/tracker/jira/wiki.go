@@ -244,7 +244,7 @@ func wikiSpans(s string) string {
 		default:
 			t = wikiEscaper.Replace(sp.text)
 			if core := strings.TrimSpace(t); core != "" {
-				lead := t[:strings.Index(t, core)]
+				lead := t[:strings.Index(t, core)] //nolint:gocritic // core is strings.TrimSpace(t), always a substring of t, so Index is >= 0
 				trail := t[len(lead)+len(core):]
 				if sp.bold {
 					core = "*" + core + "*"

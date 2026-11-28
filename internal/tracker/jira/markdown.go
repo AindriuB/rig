@@ -275,13 +275,13 @@ func mdLink(s string) (text, href string, n int, ok bool) {
 	if end < 0 || end+1 >= len(s) || s[end+1] != '(' {
 		return "", "", 0, false
 	}
-	close := strings.IndexByte(s[end+2:], ')')
-	if close < 0 {
+	closeIdx := strings.IndexByte(s[end+2:], ')')
+	if closeIdx < 0 {
 		return "", "", 0, false
 	}
-	href = strings.TrimSpace(s[end+2 : end+2+close])
+	href = strings.TrimSpace(s[end+2 : end+2+closeIdx])
 	if href == "" || strings.ContainsAny(href, " \t\n") {
 		return "", "", 0, false
 	}
-	return s[1:end], href, end + 3 + close, true
+	return s[1:end], href, end + 3 + closeIdx, true
 }
