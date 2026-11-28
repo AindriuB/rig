@@ -675,6 +675,32 @@ func TestTaskNewFromOnceRepeat(t *testing.T) {
 	}
 }
 
+// AC2 (A1): on a linked issue, --once is a repeat iff some task's creating
+// event carries the key; a key only on a later event is not.
+func TestTaskNewFromOnceCreatingEvent(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	e.tr = fake.New(allCaps, []tracker.Issue{issue("12", "Fix")}, nil)
+	var v workflow.TaskView
+	if code := e.json(&v, "task", "new", "--from", "github:12"); code != 0 {
+		t.Fatalf("first: exit %d: %s", code, e.err.String())
+	}
+	// A key on a later event of the linked task is not a repeat.
+	p := e.mkTask("p")
+	if code := e.run("task", "parent", v.Short, p.Short, "--once", "m"); code != 0 {
+		t.Fatalf("parent: exit %d: %s", code, e.err.String())
+	}
+	var again workflow.TaskView
+	if code := e.json(&again, "task", "new", "--from", "12", "--once", "m"); code != 0 || again.ID != v.ID {
+		t.Fatalf("non-create key: exit %d %+v", code, again)
+	}
+	// A key on another task's creating event is a repeat.
+	e.mkTask("a", "--once", "c")
+	e.out.Reset()
+	if code := e.run("task", "new", "--from", "12", "--once", "c"); code != 0 || e.out.String() != "repeat: --once c already recorded\n" {
+		t.Fatalf("create key: exit %d, stdout %q", code, e.out.String())
+	}
+}
+
 // AC3, AC4: a re-link refreshes with the link's stored owned list; a new link
 // records the workflow's current one.
 func TestTaskLinkStoredOwned(t *testing.T) {

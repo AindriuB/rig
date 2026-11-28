@@ -55,11 +55,22 @@ func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, r
 	if err != nil {
 		return a.storeFail(cmd, err)
 	}
-	// An issue already linked wrote nothing: a --once key the task's log has
-	// is a repeat of an earlier run, not an intake of an existing task.
-	if item.Existing {
-		if err := w.checkOnce(ctx, item.Task.ID); err != nil {
+	// An issue already linked wrote nothing: a --once key that any task's
+	// creating event carries is a repeat of an earlier run, the rule the
+	// store applies in CreateTaskEvent, not an intake of an existing task.
+	if item.Existing && w.once != "" {
+		all, err := w.st.Tasks(ctx, store.TaskFilter{})
+		if err != nil {
 			return a.storeFail(cmd, err)
+		}
+		for _, t := range all {
+			log, err := w.st.Events(ctx, t.ID)
+			if err != nil {
+				return a.storeFail(cmd, err)
+			}
+			if len(log) > 0 && store.HasOnce(log[:1], w.once) {
+				return a.storeFail(cmd, store.ErrRepeat)
+			}
 		}
 	}
 	for _, warn := range item.Warnings {
