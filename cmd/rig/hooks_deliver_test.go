@@ -87,6 +87,10 @@ type deliverEnv struct {
 	*hookEnv
 	fake   *fakeRunner
 	sleeps []time.Duration
+
+	takeMu sync.Mutex
+	q      *hookstate.Lease // the runner's lease on hook q, as last taken
+	taken  bool
 }
 
 const queuedHook = `{"name":"q","mode":"queued","on":"kind:*","run":["hook-prog","{short}"]}`
@@ -102,7 +106,15 @@ func newDeliverEnv(t *testing.T, hooks string) *deliverEnv {
 		e.sleeps = append(e.sleeps, d)
 		return ctx.Err() == nil
 	}
-	t.Cleanup(func() { deliverRunner, deliverSleep = oldRunner, oldSleep })
+	oldLease, oldSave := onLease, afterCursorSave
+	onLease = func(hook string, l *hookstate.Lease) {
+		if hook == "q" {
+			e.takeMu.Lock()
+			e.q = l
+			e.takeMu.Unlock()
+		}
+	}
+	t.Cleanup(func() { deliverRunner, deliverSleep, onLease, afterCursorSave = oldRunner, oldSleep, oldLease, oldSave })
 	return e
 }
 
@@ -588,13 +600,28 @@ func TestDeliverTakenOverLeaseIsDropped(t *testing.T) {
 	<-done
 }
 
-// takeLease replaces hook q's lease file with another live holder's lease.
+// takeLease replaces hook q's lease with another holder's, through hookstate
+// so each step runs under the lease lock and a heartbeat Touch cannot undo
+// it: the runner's own lease (seen through onLease) is released and the lease
+// acquired anew. It takes over once.
 func (e *deliverEnv) takeLease() {
 	e.t.Helper()
-	other, _ := json.Marshal(hookstate.Holder{PID: os.Getpid(), Token: "someone-else", Beat: time.Now()})
-	if err := os.WriteFile(filepath.Join(filepath.Dir(e.statePath()), "q.lease"), other, 0o644); err != nil {
-		e.t.Fatal(err)
+	e.takeMu.Lock()
+	defer e.takeMu.Unlock()
+	if e.taken || e.q == nil {
+		return
 	}
+	e.taken = true
+	if err := e.q.Release(); err != nil {
+		e.t.Error(err)
+		return
+	}
+	other, err := hookstate.Acquire(filepath.Dir(e.statePath()), "q")
+	if err != nil {
+		e.t.Error(err)
+		return
+	}
+	e.t.Cleanup(func() { other.Release() })
 }
 
 // takeoverSetup is hook q with its state created and two events pending.
@@ -641,6 +668,30 @@ func TestDeliverTakeoverMidPassWritesNothing(t *testing.T) {
 	}
 }
 
+func cursorCountOf(t *testing.T, state []byte) int {
+	t.Helper()
+	var s hookstate.State
+	if err := json.Unmarshal(state, &s); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	if s.Cursor != nil {
+		for _, p := range s.Cursor.Logs {
+			n += p.Count
+		}
+	}
+	return n
+}
+
+func cursorCount(t *testing.T, path string) int {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cursorCountOf(t, b)
+}
+
 // AC7
 func TestDeliverTakeoverSeenByHeartbeatStopsBacklog(t *testing.T) {
 	e, before := takeoverSetup(t)
@@ -648,7 +699,10 @@ func TestDeliverTakeoverSeenByHeartbeatStopsBacklog(t *testing.T) {
 	leaseTouchEvery = 10 * time.Millisecond
 	defer func() { leaseTouchEvery = old }()
 	e.fake.reset()
-	e.fake.fn = func(call) error { e.takeLease(); time.Sleep(300 * time.Millisecond); return nil }
+	// The takeover lands after the first event's cursor save succeeded and
+	// before the second program: the heartbeat drops the lease meanwhile.
+	// Only the R2 check before d.deliver can stop the second program.
+	afterCursorSave = func(string) { e.takeLease(); time.Sleep(300 * time.Millisecond) }
 	r := e.deliver(context.Background())
 	if r.code != 0 {
 		t.Fatalf("exit %d, want 0: %+v", r.code, r)
@@ -656,7 +710,9 @@ func TestDeliverTakeoverSeenByHeartbeatStopsBacklog(t *testing.T) {
 	if n := len(e.fake.events()); n != 1 {
 		t.Fatalf("%d programs ran, want 1", n)
 	}
-	e.assertNoWrite(before)
+	if got, want := cursorCount(t, e.statePath()), cursorCountOf(t, before)+1; got != want {
+		t.Fatalf("cursor at %d events, want %d (the first event's)", got, want)
+	}
 	if n := strings.Count(r.errOut, "taken over"); n != 1 {
 		t.Fatalf("stderr %q, want one takeover line", r.errOut)
 	}

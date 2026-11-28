@@ -332,7 +332,9 @@ warning, and a hook is never delivered twice at once. The one exception is a
 lost lease: if another runner takes the lease over while an event's program is
 already running, that program can finish beside the new holder's delivery, but
 this runner writes nothing for it and delivers nothing further. A one-shot run
-exits 2 when any hook failed. Either mode exits 2 when a hook's state cannot be
+exits 2 when a hook's lease, state or feed could not be read; the other hooks
+are still delivered. A program that exits non-zero is retried and then parked,
+and the run still exits 0. Either mode exits 2 when a hook's state cannot be
 written after a delivery or a park, because the same event would otherwise run
 again on every pass.
 

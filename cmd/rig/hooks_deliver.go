@@ -40,6 +40,11 @@ var (
 	}
 	// leaseTouchEvery is how often a held lease's heartbeat is rewritten.
 	leaseTouchEvery = 30 * time.Second
+	// afterCursorSave runs after a delivered event's cursor save succeeded and
+	// before the next event is delivered.
+	afterCursorSave = func(hook string) {}
+	// onLease sees every lease the runner takes.
+	onLease = func(hook string, l *hookstate.Lease) {}
 )
 
 // retryWait is the wait after the n-th failed attempt (n from 1): 1 s,
@@ -339,6 +344,7 @@ func (d *deliverer) lease(dir, name string) (bool, error) {
 	delete(d.lost, name)
 	d.leases[name] = l
 	d.mu.Unlock()
+	onLease(name, l)
 	return true, nil
 }
 
@@ -452,6 +458,7 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 					return &fatalError{atStage("state", err)}
 				}
 				dirty = false
+				afterCursorSave(name)
 			}
 		}
 	}
