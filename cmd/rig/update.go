@@ -50,9 +50,9 @@ func (a *app) update(ctx context.Context, args []string) int {
 	res := run(ctx, o)
 	if *asJSON {
 		b, _ := json.Marshal(updateJSON{res.Current, res.Target, res.Action, res.Path, res.Check})
-		fmt.Fprintln(a.stdout, string(b))
+		_, _ = fmt.Fprintln(a.stdout, string(b))
 	} else {
-		fmt.Fprintln(a.stdout, res.Message)
+		_, _ = fmt.Fprintln(a.stdout, res.Message)
 	}
 	return res.ExitCode()
 }

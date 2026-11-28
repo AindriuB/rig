@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 
-	"github.com/AindriuB/rig-eventlog"
+	eventlog "github.com/AindriuB/rig-eventlog"
 )
 
 // CursorFormat is the cursor file format this rig writes and reads.

@@ -126,8 +126,8 @@ func (a *app) prView(ctx context.Context, args []string) int {
 	if asJSON {
 		return a.printJSON(prOut{pr, forge.Rollup(pr.Checks)})
 	}
-	fmt.Fprintln(a.stdout, prLine(pr))
-	fmt.Fprintf(a.stdout, "  %s\n  state %s  base %s  head %s  %s\n", pr.URL, pr.State, pr.Base, short(pr.HeadSHA), pr.Mergeable)
+	_, _ = fmt.Fprintln(a.stdout, prLine(pr))
+	_, _ = fmt.Fprintf(a.stdout, "  %s\n  state %s  base %s  head %s  %s\n", pr.URL, pr.State, pr.Base, short(pr.HeadSHA), pr.Mergeable)
 	printChecks(a, pr.Checks, true)
 	return 0
 }
@@ -152,10 +152,10 @@ func printChecks(a *app, checks []forge.Check, brief bool) {
 		if c.URL != "" && c.State.Failed() {
 			line += "  " + c.URL
 		}
-		fmt.Fprintln(a.stdout, line)
+		_, _ = fmt.Fprintln(a.stdout, line)
 	}
 	if brief && quiet > 0 {
-		fmt.Fprintf(a.stdout, "  %d passed or skipped\n", quiet)
+		_, _ = fmt.Fprintf(a.stdout, "  %d passed or skipped\n", quiet)
 	}
 }
 
@@ -171,7 +171,7 @@ func (a *app) prChecks(ctx context.Context, args []string) int {
 			Checks []forge.Check `json:"checks"`
 		}{pr.Number, forge.Rollup(pr.Checks), pr.Checks})
 	}
-	fmt.Fprintf(a.stdout, "#%d  %s  %s\n", pr.Number, forge.Rollup(pr.Checks), pr.Head)
+	_, _ = fmt.Fprintf(a.stdout, "#%d  %s  %s\n", pr.Number, forge.Rollup(pr.Checks), pr.Head)
 	printChecks(a, pr.Checks, false)
 	return 0
 }
@@ -219,7 +219,7 @@ func (a *app) prList(ctx context.Context, args []string) int {
 		return a.printJSON(out)
 	}
 	for _, pr := range prs {
-		fmt.Fprintln(a.stdout, prLine(pr))
+		_, _ = fmt.Fprintln(a.stdout, prLine(pr))
 	}
 	return 0
 }
@@ -260,6 +260,6 @@ func (a *app) prOpen(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.fail("pr open", "%v", err)
 	}
-	fmt.Fprintf(a.stdout, "#%d  %s\n", pr.Number, pr.URL)
+	_, _ = fmt.Fprintf(a.stdout, "#%d  %s\n", pr.Number, pr.URL)
 	return 0
 }

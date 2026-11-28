@@ -133,41 +133,41 @@ func (a *app) status(ctx context.Context, args []string) int {
 
 	w := a.stdout
 	if !inRepo {
-		fmt.Fprintln(w, "Not in a git repository.")
+		_, _ = fmt.Fprintln(w, "Not in a git repository.")
 	}
 	if h := out.Handoff; h != nil {
-		fmt.Fprintf(w, "HANDOFF from the last session (%s):\n", h.Written)
+		_, _ = fmt.Fprintf(w, "HANDOFF from the last session (%s):\n", h.Written)
 		for _, l := range h.Lines {
-			fmt.Fprintf(w, "  %s\n", l)
+			_, _ = fmt.Fprintf(w, "  %s\n", l)
 		}
 	}
 	if n := len(out.Tasks); n > 0 {
-		fmt.Fprintf(w, "OPEN TASKS (%d):\n", n)
+		_, _ = fmt.Fprintf(w, "OPEN TASKS (%d):\n", n)
 		for i, t := range out.Tasks {
 			if i == maxTasksShown {
-				fmt.Fprintf(w, "  ... and %d more\n", n-maxTasksShown)
+				_, _ = fmt.Fprintf(w, "  ... and %d more\n", n-maxTasksShown)
 				break
 			}
-			fmt.Fprintf(w, "  %s\n", t)
+			_, _ = fmt.Fprintf(w, "  %s\n", t)
 		}
 	} else if inRepo {
-		fmt.Fprintln(w, "OPEN TASKS: none")
+		_, _ = fmt.Fprintln(w, "OPEN TASKS: none")
 	}
 	if len(out.Worktrees) > 0 {
-		fmt.Fprintf(w, "WORKTREES (%d):\n", len(out.Worktrees))
+		_, _ = fmt.Fprintf(w, "WORKTREES (%d):\n", len(out.Worktrees))
 		for _, wt := range out.Worktrees {
-			fmt.Fprintf(w, "  %s  ahead %d  dirty %d  %s\n", wt.Branch, wt.Ahead, wt.Dirty, wt.Path)
+			_, _ = fmt.Fprintf(w, "  %s  ahead %d  dirty %d  %s\n", wt.Branch, wt.Ahead, wt.Dirty, wt.Path)
 		}
 	}
 	switch {
 	case out.PRsError != "":
-		fmt.Fprintf(w, "OPEN PRS: unavailable (%s)\n", out.PRsError)
+		_, _ = fmt.Fprintf(w, "OPEN PRS: unavailable (%s)\n", out.PRsError)
 	case len(out.PRs) == 0:
-		fmt.Fprintln(w, "OPEN PRS: none")
+		_, _ = fmt.Fprintln(w, "OPEN PRS: none")
 	default:
-		fmt.Fprintf(w, "OPEN PRS (%d):\n", len(out.PRs))
+		_, _ = fmt.Fprintf(w, "OPEN PRS (%d):\n", len(out.PRs))
 		for _, pr := range out.PRs {
-			fmt.Fprintf(w, "  %s\n", prLine(pr.PullRequest))
+			_, _ = fmt.Fprintf(w, "  %s\n", prLine(pr.PullRequest))
 		}
 	}
 	printStoreView(w, out.Store)
@@ -286,19 +286,19 @@ func stateOrder(wf *workflow.Workflow) map[string]int {
 func printStoreView(w io.Writer, v storeView) {
 	switch {
 	case v.Error != "":
-		fmt.Fprintf(w, "STORE: unavailable (%s)\n", v.Error)
+		_, _ = fmt.Fprintf(w, "STORE: unavailable (%s)\n", v.Error)
 		return
 	case len(v.Tasks) == 0:
-		fmt.Fprintln(w, "STORE: no tasks")
+		_, _ = fmt.Fprintln(w, "STORE: no tasks")
 		return
 	}
-	fmt.Fprintf(w, "STORE TASKS (%d):\n", len(v.Tasks))
+	_, _ = fmt.Fprintf(w, "STORE TASKS (%d):\n", len(v.Tasks))
 	for i, t := range v.Tasks {
 		if i == maxStoreTasksShown {
-			fmt.Fprintf(w, "  … and %d more\n", len(v.Tasks)-maxStoreTasksShown)
+			_, _ = fmt.Fprintf(w, "  … and %d more\n", len(v.Tasks)-maxStoreTasksShown)
 			break
 		}
-		fmt.Fprintf(w, "  %s  %-10s  %s  %s\n", t.Short, t.State, t.Slug, escapeControl(t.Title))
+		_, _ = fmt.Fprintf(w, "  %s  %-10s  %s  %s\n", t.Short, t.State, t.Slug, escapeControl(t.Title))
 	}
 	if v.Findings.Open > 0 {
 		shorts := sortedNames(v.Findings.ByTask)
@@ -306,7 +306,7 @@ func printStoreView(w io.Writer, v storeView) {
 		for i, s := range shorts {
 			parts[i] = fmt.Sprintf("%s: %d", s, v.Findings.ByTask[s])
 		}
-		fmt.Fprintf(w, "STORE FINDINGS: %d open (%s)\n", v.Findings.Open, strings.Join(parts, ", "))
+		_, _ = fmt.Fprintf(w, "STORE FINDINGS: %d open (%s)\n", v.Findings.Open, strings.Join(parts, ", "))
 	}
 }
 
@@ -344,7 +344,7 @@ func readHandoff(ctx context.Context, repo git.Repo) *handoffOut {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := &handoffOut{Written: fi.ModTime().Format("2006-01-02 15:04"), Lines: []string{}}
 	sc := bufio.NewScanner(f)
 	for len(h.Lines) < handoffMaxLines && sc.Scan() {

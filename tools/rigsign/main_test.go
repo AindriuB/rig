@@ -75,7 +75,7 @@ func TestKeygenRefusesOverwrite(t *testing.T) {
 
 func TestSignWritesRawSignature(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "SHA256SUMS")
-	os.WriteFile(f, []byte(vectorMsg), 0o644)
+	_ = os.WriteFile(f, []byte(vectorMsg), 0o644)
 	key := base64.StdEncoding.EncodeToString(vectorSeed())
 	var out, errb bytes.Buffer
 	env := func(k string) string {
@@ -102,7 +102,7 @@ func TestSignWritesRawSignature(t *testing.T) {
 
 func TestSignBadKeyExits1WithoutEcho(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "SHA256SUMS")
-	os.WriteFile(f, []byte("x"), 0o644)
+	_ = os.WriteFile(f, []byte("x"), 0o644)
 	for _, val := range []string{"", "not-base64-SECRETVALUE!!", base64.StdEncoding.EncodeToString([]byte("short"))} {
 		var out, errb bytes.Buffer
 		code := run([]string{"sign", f}, func(string) string { return val }, &out, &errb)
@@ -121,10 +121,10 @@ func TestSignBadKeyExits1WithoutEcho(t *testing.T) {
 func TestVerifyExits1OnUntrustedKey(t *testing.T) {
 	dir := t.TempDir()
 	sums := "abc  rig-linux-amd64\n"
-	os.WriteFile(filepath.Join(dir, "rig-linux-amd64"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "rig-linux-amd64"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums), 0o644)
 	sig := ed25519.Sign(ed25519.NewKeyFromSeed(vectorSeed()), []byte(sums))
-	os.WriteFile(filepath.Join(dir, "SHA256SUMS.sig"), sig, 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "SHA256SUMS.sig"), sig, 0o644)
 	var out, errb bytes.Buffer
 	if code := run([]string{"verify", dir}, func(string) string { return "" }, &out, &errb); code != 1 {
 		t.Fatalf("exit %d, want 1", code)

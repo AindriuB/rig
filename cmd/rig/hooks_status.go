@@ -130,7 +130,7 @@ func (a *app) hooksStatus(ctx context.Context, args []string) int {
 		b, _ := json.Marshal(struct {
 			Hooks []hookOut `json:"hooks"`
 		}{out})
-		fmt.Fprintln(a.stdout, string(b))
+		_, _ = fmt.Fprintln(a.stdout, string(b))
 		return 0
 	}
 	for _, o := range out {
@@ -142,9 +142,9 @@ func (a *app) hooksStatus(ctx context.Context, args []string) int {
 		if o.Started {
 			started = "started"
 		}
-		fmt.Fprintf(a.stdout, "%s: runner %s, %s, %d parked\n", o.Name, runner, started, len(o.Parked))
+		_, _ = fmt.Fprintf(a.stdout, "%s: runner %s, %s, %d parked\n", o.Name, runner, started, len(o.Parked))
 		for _, p := range o.Parked {
-			fmt.Fprintf(a.stdout, "  %s  %s  attempts %d  %s\n", p.Task, p.Event, p.Attempts, p.Reason)
+			_, _ = fmt.Fprintf(a.stdout, "  %s  %s  attempts %d  %s\n", p.Task, p.Event, p.Attempts, p.Reason)
 		}
 	}
 	return 0
@@ -167,7 +167,7 @@ func (a *app) hooksRetry(ctx context.Context, args []string) int {
 		return a.fail("hooks retry", "%v", err)
 	}
 	if !ok {
-		fmt.Fprintf(a.stderr, "rig hooks retry: no queued hook named %q\n", pos[0])
+		_, _ = fmt.Fprintf(a.stderr, "rig hooks retry: no queued hook named %q\n", pos[0])
 		return 1
 	}
 	n := 0
@@ -176,7 +176,7 @@ func (a *app) hooksRetry(ctx context.Context, args []string) int {
 	if st, err := hookstate.LoadLocked(h.path); err != nil {
 		return a.fail("hooks retry", "%v", err)
 	} else if st == nil {
-		fmt.Fprintf(a.stdout, "%s: nothing parked\n", h.name)
+		_, _ = fmt.Fprintf(a.stdout, "%s: nothing parked\n", h.name)
 		return 0
 	}
 	err = hookstate.Update(h.path, func(s *hookstate.State) error {
@@ -189,7 +189,7 @@ func (a *app) hooksRetry(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.fail("hooks retry", "%v", err)
 	}
-	fmt.Fprintf(a.stdout, "%s: released %d parked events\n", h.name, n)
+	_, _ = fmt.Fprintf(a.stdout, "%s: released %d parked events\n", h.name, n)
 	return 0
 }
 
@@ -213,12 +213,12 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 		return a.fail("hooks skip", "%v", err)
 	}
 	if !ok {
-		fmt.Fprintf(a.stderr, "rig hooks skip: no queued hook named %q\n", pos[0])
+		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: no queued hook named %q\n", pos[0])
 		return 1
 	}
 	event := pos[1]
 	notParked := func() int {
-		fmt.Fprintf(a.stderr, "rig hooks skip: event %s is not parked for hook %s\n", event, h.name)
+		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: event %s is not parked for hook %s\n", event, h.name)
 		return 1
 	}
 	st, err := hookstate.LoadLocked(h.path)
@@ -247,17 +247,17 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 	lease, err := hookstate.Acquire(h.dir, h.name)
 	var held *hookstate.HeldError
 	if errors.As(err, &held) {
-		fmt.Fprintf(a.stderr, "rig hooks skip: %s: %v; stop that runner first, it would undo the skip\n", h.name, held)
+		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: %s: %v; stop that runner first, it would undo the skip\n", h.name, held)
 		return 1
 	}
 	if err != nil {
 		return a.fail("hooks skip", "%v", err)
 	}
-	defer lease.Release()
+	defer func() { _ = lease.Release() }()
 	log := logName(store.FeedItem{Task: taskFor(key)})
 	pos2, err := skipPos(ctx, feeder, st.Cursor, log, event)
 	if err != nil {
-		fmt.Fprintf(a.stderr, "rig hooks skip: %v\n", err)
+		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: %v\n", err)
 		return 1
 	}
 	err = hookstate.Update(h.path, func(s *hookstate.State) error {
@@ -276,7 +276,7 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.fail("hooks skip", "%v", err)
 	}
-	fmt.Fprintf(a.stdout, "%s: skipped event %s\n", h.name, event)
+	_, _ = fmt.Fprintf(a.stdout, "%s: skipped event %s\n", h.name, event)
 	return 0
 }
 

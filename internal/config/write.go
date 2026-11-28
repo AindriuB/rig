@@ -182,8 +182,8 @@ func writeAtomic(path string, data []byte) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			f.Close()
-			os.Remove(f.Name())
+			_ = f.Close()
+			_ = os.Remove(f.Name())
 		}
 	}()
 	if _, err = f.Write(data); err != nil {
@@ -253,7 +253,7 @@ func addIgnoreLine(path string) error {
 		return err
 	}
 	if _, err := f.WriteString(add); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()

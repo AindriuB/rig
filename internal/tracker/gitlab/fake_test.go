@@ -112,8 +112,8 @@ func fakeGlab(dir string, args []string) int {
 	_, token := os.LookupEnv("RIG_JIRA_TOKEN")
 	line, _ := json.Marshal(fakeCall{Args: args, Stdin: stdin, TokenSeen: token})
 	f, _ := os.OpenFile(filepath.Join(dir, "calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	fmt.Fprintf(f, "%s\n", line)
-	f.Close()
+	_, _ = fmt.Fprintf(f, "%s\n", line)
+	_ = f.Close()
 
 	var st fakeState
 	b, _ := os.ReadFile(filepath.Join(dir, "state.json"))

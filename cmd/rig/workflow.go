@@ -73,7 +73,7 @@ func (a *app) workflowShow(ctx context.Context, args []string) int {
 	}
 	src := a.sourceView(w.src)
 	for _, m := range w.wf.HookWarnings() {
-		fmt.Fprintf(a.stderr, "rig workflow show: warning: %s\n", m)
+		_, _ = fmt.Fprintf(a.stderr, "rig workflow show: warning: %s\n", m)
 	}
 	if *asJSON {
 		return a.printJSON(struct {
@@ -82,8 +82,8 @@ func (a *app) workflowShow(ctx context.Context, args []string) int {
 		}{src, w.wf})
 	}
 	wf := w.wf
-	fmt.Fprintf(a.stdout, "name: %s\nversion: %d\nsource: %s\ninitial: %s\n", wf.Name, wf.Version, src, wf.Initial)
-	fmt.Fprintln(a.stdout, "states:")
+	_, _ = fmt.Fprintf(a.stdout, "name: %s\nversion: %d\nsource: %s\ninitial: %s\n", wf.Name, wf.Version, src, wf.Initial)
+	_, _ = fmt.Fprintln(a.stdout, "states:")
 	names := make([]string, 0, len(wf.States))
 	for n := range wf.States {
 		names = append(names, n)
@@ -95,9 +95,9 @@ func (a *app) workflowShow(ctx context.Context, args []string) int {
 		if who == "" {
 			who = workflow.WhoAgent
 		}
-		fmt.Fprintf(a.stdout, "  %s  action=%s who=%s final=%t shaBound=%t\n", n, dash(s.Action), who, s.Final, s.ShaBound)
+		_, _ = fmt.Fprintf(a.stdout, "  %s  action=%s who=%s final=%t shaBound=%t\n", n, dash(s.Action), who, s.Final, s.ShaBound)
 	}
-	fmt.Fprintln(a.stdout, "transitions:")
+	_, _ = fmt.Fprintln(a.stdout, "transitions:")
 	for _, tr := range wf.AllTransitions {
 		line := fmt.Sprintf("  %s -> %s", strings.Join(tr.From, ","), tr.To)
 		if tr.Takes != "" {
@@ -114,13 +114,13 @@ func (a *app) workflowShow(ctx context.Context, args []string) int {
 			}
 			line += "  gates: " + strings.Join(gates, " ")
 		}
-		fmt.Fprintln(a.stdout, line)
+		_, _ = fmt.Fprintln(a.stdout, line)
 	}
 	if levels := wf.PushLevels(); len(levels) > 0 {
-		fmt.Fprintf(a.stdout, "push levels: %s\n", strings.Join(levels, " > "))
+		_, _ = fmt.Fprintf(a.stdout, "push levels: %s\n", strings.Join(levels, " > "))
 	}
 	if wf.Tracker != nil && len(wf.Tracker.Push.Types) > 0 {
-		fmt.Fprintf(a.stdout, "push types: %s\n", strings.Join(wf.Tracker.Push.Types, ", "))
+		_, _ = fmt.Fprintf(a.stdout, "push types: %s\n", strings.Join(wf.Tracker.Push.Types, ", "))
 	}
 	return 0
 }
@@ -211,7 +211,7 @@ func (a *app) workflowValidate(ctx context.Context, args []string) int {
 
 	if wf != nil {
 		for _, m := range wf.HookWarnings() {
-			fmt.Fprintf(a.stderr, "rig workflow validate: warning: %s\n", m)
+			_, _ = fmt.Fprintf(a.stderr, "rig workflow validate: warning: %s\n", m)
 		}
 	}
 	code := 0
@@ -230,15 +230,15 @@ func (a *app) workflowValidate(ctx context.Context, args []string) int {
 		return code
 	}
 	if code == 0 {
-		fmt.Fprintf(a.stdout, "workflow %s is valid\n", wf.Name)
+		_, _ = fmt.Fprintf(a.stdout, "workflow %s is valid\n", wf.Name)
 	} else {
-		fmt.Fprintf(a.stdout, "workflow %s is invalid:\n", wf.Name)
+		_, _ = fmt.Fprintf(a.stdout, "workflow %s is invalid:\n", wf.Name)
 		for _, p := range problems {
-			fmt.Fprintf(a.stdout, "  %s\n", p)
+			_, _ = fmt.Fprintf(a.stdout, "  %s\n", p)
 		}
 	}
 	for _, u := range unknown {
-		fmt.Fprintf(a.stdout, "task %s (%s) is in state %q, which the workflow lacks\n", u.Short, u.Task, u.State)
+		_, _ = fmt.Fprintf(a.stdout, "task %s (%s) is in state %q, which the workflow lacks\n", u.Short, u.Task, u.State)
 	}
 	return code
 }

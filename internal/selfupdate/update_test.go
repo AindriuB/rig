@@ -120,12 +120,12 @@ func TestUpdateOutcomeTable(t *testing.T) {
 		if err := os.Chmod(dir, 0o555); err != nil {
 			t.Fatal(err)
 		}
-		defer os.Chmod(dir, 0o755)
+		defer func() { _ = os.Chmod(dir, 0o755) }()
 		r := Update(ctx, opts(exe, "0.5.2", "", fakeRelease("v0.5.3", "new", "sig")))
 		if r.Action != ActionRefused || r.ExitCode() != 1 || !strings.Contains(r.Message, exe) {
 			t.Fatalf("%+v", r)
 		}
-		os.Chmod(dir, 0o755)
+		_ = os.Chmod(dir, 0o755)
 		unchanged(t, exe, old)
 	})
 	t.Run("network error", func(t *testing.T) {

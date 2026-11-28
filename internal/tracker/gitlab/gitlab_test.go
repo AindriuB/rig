@@ -38,6 +38,7 @@ func TestContract(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			trackertest.Run(t, func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
+				t.Helper()
 				tr, _ := newTracker(t, hier)
 				return tr, trackertest.Seed{Key: "3", Status: "opened", NextStatus: "closed",
 					ParentKey: "1", ChildKey: "2", Label: "rig", MissingKey: "99"}

@@ -27,7 +27,7 @@ func main() {
 
 func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) != 2 {
-		fmt.Fprintln(stderr, "usage: rigsign keygen <dir> | rigsign sign <file> | rigsign verify <dir>")
+		_, _ = fmt.Fprintln(stderr, "usage: rigsign keygen <dir> | rigsign sign <file> | rigsign verify <dir>")
 		return 1
 	}
 	var err error
@@ -36,7 +36,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		var n int
 		n, err = selfupdate.VerifyDist(args[1])
 		if err == nil {
-			fmt.Fprintf(stdout, "verified %d assets\n", n)
+			_, _ = fmt.Fprintf(stdout, "verified %d assets\n", n)
 		}
 	case "keygen":
 		err = keygen(args[1], stdout)
@@ -46,7 +46,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		err = fmt.Errorf("unknown command %q", args[0])
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "rigsign:", err)
+		_, _ = fmt.Fprintln(stderr, "rigsign:", err)
 		return 1
 	}
 	return 0
@@ -69,7 +69,7 @@ func keygen(dir string, stdout io.Writer) error {
 		return werr
 	}
 	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	fmt.Fprintln(stdout, base64.StdEncoding.EncodeToString(pub))
+	_, _ = fmt.Fprintln(stdout, base64.StdEncoding.EncodeToString(pub))
 	return nil
 }
 

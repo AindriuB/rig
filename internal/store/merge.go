@@ -1,6 +1,6 @@
 package store
 
-import "github.com/AindriuB/rig-eventlog"
+import eventlog "github.com/AindriuB/rig-eventlog"
 
 // Merge returns the union of two logs of the same task, keyed by event id and
 // ordered by (Seq, ID). It is commutative: Merge(a, b) equals Merge(b, a).

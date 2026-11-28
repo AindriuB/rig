@@ -210,7 +210,7 @@ func (d *deliverer) update(name, path string, fn func(*hookstate.State)) error {
 func (d *deliverer) logf(format string, args ...any) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	fmt.Fprintf(d.a.stderr, "rig hooks deliver: "+format+"\n", args...)
+	_, _ = fmt.Fprintf(d.a.stderr, "rig hooks deliver: "+format+"\n", args...)
 }
 
 // heartbeat rewrites every held lease's beat until stop closes.
@@ -228,11 +228,11 @@ func (d *deliverer) heartbeat(stop <-chan struct{}) {
 					if errors.Is(err, hookstate.ErrTakenOver) {
 						// Not ours any more: the next pass must Acquire again.
 						if d.dropLocked(name) {
-							fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
+							_, _ = fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
 						}
 						continue
 					}
-					fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
+					_, _ = fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
 				}
 			}
 			d.mu.Unlock()
@@ -245,7 +245,7 @@ func (d *deliverer) releaseAll() {
 	defer d.mu.Unlock()
 	for name, l := range d.leases {
 		if err := l.Release(); err != nil {
-			fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: release lease: %v\n", name, err)
+			_, _ = fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: release lease: %v\n", name, err)
 		}
 		delete(d.leases, name)
 	}

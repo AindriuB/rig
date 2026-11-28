@@ -17,6 +17,7 @@ import (
 // Run runs the contract against stores from newStore. Each subtest gets a
 // store of its own.
 func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
+	t.Helper()
 	tests := []struct {
 		name string
 		fn   func(*testing.T, store.Store)
@@ -95,6 +96,7 @@ func events(t *testing.T, s store.Store, ref string) []store.Event {
 }
 
 func testCreateAndResolve(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	task := create(t, s, "add-parser")
 	if len(task.ID) != 26 || !strings.HasPrefix(task.Short, store.TaskPrefix) ||
@@ -120,6 +122,7 @@ func testCreateAndResolve(t *testing.T, s store.Store) {
 }
 
 func testAmbiguous(t *testing.T, s store.Store) {
+	t.Helper()
 	a := create(t, s, "same")
 	b := create(t, s, "same")
 	_, err := s.Task(context.Background(), "same")
@@ -141,6 +144,7 @@ func testAmbiguous(t *testing.T, s store.Store) {
 }
 
 func testNotFound(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	create(t, s, "real")
 	if _, err := s.Task(ctx, "nope"); !errors.Is(err, store.ErrNotFound) {
@@ -164,6 +168,7 @@ func testNotFound(t *testing.T, s store.Store) {
 }
 
 func testUpdateAppendsInOrder(t *testing.T, s store.Store) {
+	t.Helper()
 	task := create(t, s, "work")
 	got := update(t, s, task.Short,
 		[]string{store.KindTransition, store.KindField, store.KindCount},
@@ -196,6 +201,7 @@ func testUpdateAppendsInOrder(t *testing.T, s store.Store) {
 }
 
 func testUpdateRefusalWritesNothing(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	task := create(t, s, "guarded")
 	before := events(t, s, task.ID)
@@ -222,6 +228,7 @@ func testUpdateRefusalWritesNothing(t *testing.T, s store.Store) {
 }
 
 func testFindings(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	task := create(t, s, "reviewed")
 	update(t, s, task.ID, []string{store.KindCount}, store.CountData{Counter: "round", By: 1})
@@ -262,6 +269,7 @@ func testFindings(t *testing.T, s store.Store) {
 }
 
 func testNotes(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	task := create(t, s, "noted")
 	repo, err := s.AddNote(ctx, store.Note{Kind: "history", Text: "phase 1 landed"})
@@ -301,6 +309,7 @@ func testNotes(t *testing.T, s store.Store) {
 }
 
 func testTasksNewestFirst(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	a := create(t, s, "first")
 	b := create(t, s, "second")
@@ -346,6 +355,7 @@ func countEv(t *testing.T) store.Event {
 // An update returns exactly the events it appended, equal to the tail of the
 // log; one that appends nothing returns none.
 func testUpdateEventsTail(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	task := create(t, s, "tail")
 	update(t, s, task.ID, []string{store.KindCount}, store.CountData{Counter: "n", By: 1})
@@ -372,6 +382,7 @@ func testUpdateEventsTail(t *testing.T, s store.Store) {
 
 // Two events with the same kind and data get distinct ids.
 func testUpdateEventsTwins(t *testing.T, s store.Store) {
+	t.Helper()
 	task := create(t, s, "twins")
 	_, got, err := s.UpdateEvents(context.Background(), task.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
 		return []store.Event{countEv(t), countEv(t)}, nil
@@ -383,6 +394,7 @@ func testUpdateEventsTwins(t *testing.T, s store.Store) {
 
 // Create and note return the event they wrote, for a task and a repository note.
 func testCreateAndNoteEvents(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	task, ce, err := s.CreateTaskEvent(ctx, store.NewTask{Slug: "ev", Title: "T", Workflow: basic, Initial: "todo"})
 	if err != nil {
@@ -410,6 +422,7 @@ func testCreateAndNoteEvents(t *testing.T, s store.Store) {
 // Cause is the contract for Options.Cause: every event a write stamps carries
 // it. newStore opens a store with the given options.
 func Cause(t *testing.T, newStore func(*testing.T, store.Options) store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	want := &store.Cause{Event: "E", Hook: "h", Depth: 2}
 	s := newStore(t, store.Options{Actor: "tester", Cause: want})
@@ -453,6 +466,7 @@ func Cause(t *testing.T, newStore func(*testing.T, store.Options) store.Store) {
 // store over the same data with other options. A memory store may change its
 // options in place, so use only the store reopen last returned.
 func Once(t *testing.T, newStore func(*testing.T, store.Options) (store.Store, func(store.Options) store.Store)) {
+	t.Helper()
 	ctx := context.Background()
 	s, reopen := newStore(t, store.Options{Actor: "tester"})
 	a, b := create(t, s, "a"), create(t, s, "b")

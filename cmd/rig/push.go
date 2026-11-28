@@ -22,7 +22,7 @@ import (
 // survives the checks reaches git as an argument vector.
 func (a *app) push(ctx context.Context, args []string) int {
 	refuse := func(format string, v ...any) int {
-		fmt.Fprintf(a.stderr, "rig push: refused: %s\n", fmt.Sprintf(format, v...))
+		_, _ = fmt.Fprintf(a.stderr, "rig push: refused: %s\n", fmt.Sprintf(format, v...))
 		return 2
 	}
 	var target, wt string
@@ -91,12 +91,12 @@ func (a *app) push(ctx context.Context, args []string) int {
 
 	if err := repo.Push(ctx, "origin", branch); err != nil {
 		if errors.Is(err, git.ErrRejected) {
-			fmt.Fprintf(a.stderr, "rig push: %s: %v\n", branch, err)
+			_, _ = fmt.Fprintf(a.stderr, "rig push: %s: %v\n", branch, err)
 		} else {
-			fmt.Fprintf(a.stderr, "rig push: %s: %v\n", branch, err)
+			_, _ = fmt.Fprintf(a.stderr, "rig push: %s: %v\n", branch, err)
 		}
 		return 1
 	}
-	fmt.Fprintf(a.stdout, "pushed %s to origin\n", branch)
+	_, _ = fmt.Fprintf(a.stdout, "pushed %s to origin\n", branch)
 	return 0
 }

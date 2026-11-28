@@ -221,7 +221,7 @@ func Start(o Options, name string, args ...string) (pid int, breakawayRefused bo
 		detach(cmd, breakaway)
 		err := cmd.Start()
 		if err == nil {
-			go cmd.Wait() // reap the child if it ends while the caller lives
+			go func() { _ = cmd.Wait() }() // reap the child if it ends while the caller lives
 			return cmd.Process.Pid, !breakaway, nil
 		}
 		if !breakaway || !breakawayDenied(err) {

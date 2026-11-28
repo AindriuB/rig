@@ -31,6 +31,7 @@ type Seed struct {
 // Run exercises every Tracker method against what newTracker returns. For
 // each capability that is false it asserts ErrUnsupported.
 func Run(t *testing.T, newTracker func(t *testing.T) (tracker.Tracker, Seed)) {
+	t.Helper()
 	ctx := context.Background()
 	setup := func(t *testing.T) (tracker.Tracker, Seed, tracker.Caps) {
 		t.Helper()

@@ -105,9 +105,9 @@ func (a *app) trackerPush(ctx context.Context, args []string) int {
 // refusePush prints the refusals, one per line, and returns exit 1.
 func (a *app) refusePush(cmd string, refusals []string) int {
 	for _, r := range refusals {
-		fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, r)
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, r)
 	}
-	fmt.Fprintf(a.stderr, "rig %s: nothing was created\n", cmd)
+	_, _ = fmt.Fprintf(a.stderr, "rig %s: nothing was created\n", cmd)
 	return 1
 }
 
@@ -119,7 +119,7 @@ func (a *app) pushReport(cmd string, out pushOut, asJSON, failed bool) int {
 		}
 	} else {
 		if out.DryRun {
-			fmt.Fprintln(a.stdout, "dry run: nothing is created or written")
+			_, _ = fmt.Fprintln(a.stdout, "dry run: nothing is created or written")
 		}
 		line := func(it pushItem) {
 			s := fmt.Sprintf("%s  %s", it.Task, it.Status)
@@ -132,13 +132,13 @@ func (a *app) pushReport(cmd string, out pushOut, asJSON, failed bool) int {
 			if it.Parent != "" {
 				s += "  under " + mdLine(it.Parent)
 			}
-			fmt.Fprintf(a.stdout, "%s  %s\n", s, mdLine(it.Title))
+			_, _ = fmt.Fprintf(a.stdout, "%s  %s\n", s, mdLine(it.Title))
 			if it.Error != "" {
-				fmt.Fprintf(a.stdout, "  error: %s\n", mdLine(it.Error))
+				_, _ = fmt.Fprintf(a.stdout, "  error: %s\n", mdLine(it.Error))
 			}
 			if it.Payload != nil {
 				b, _ := json.Marshal(it.Payload)
-				fmt.Fprintf(a.stdout, "  payload: %s\n", b)
+				_, _ = fmt.Fprintf(a.stdout, "  payload: %s\n", b)
 			}
 		}
 		for _, group := range [][]pushItem{out.Pushed, out.Skipped, out.NotPushed} {
@@ -147,7 +147,7 @@ func (a *app) pushReport(cmd string, out pushOut, asJSON, failed bool) int {
 			}
 		}
 		if len(out.Pushed)+len(out.Skipped)+len(out.NotPushed) > 0 && len(out.Pushed)+len(out.NotPushed) == 0 {
-			fmt.Fprintln(a.stdout, "nothing to push")
+			_, _ = fmt.Fprintln(a.stdout, "nothing to push")
 		}
 	}
 	if failed {

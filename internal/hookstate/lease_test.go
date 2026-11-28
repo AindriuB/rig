@@ -36,7 +36,7 @@ func TestAC3LiveHolderKeepsLeaseDespiteOldBeat(t *testing.T) {
 	h.Beat = time.Now().Add(-24 * time.Hour)
 	writeLease(t, dir, "chat", h)
 	old := time.Now().Add(-48 * time.Hour)
-	os.Chtimes(leasePath(dir, "chat"), old, old)
+	_ = os.Chtimes(leasePath(dir, "chat"), old, old)
 	_, err = Acquire(dir, "chat")
 	var he *HeldError
 	if !errors.As(err, &he) || he.Holder.PID != os.Getpid() {
@@ -63,8 +63,8 @@ func TestAC4ExitedChildIsTakenOver(t *testing.T) {
 	reaped := false
 	defer func() {
 		if !reaped {
-			cmd.Process.Kill()
-			cmd.Wait()
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
 		}
 	}()
 	pid := cmd.Process.Pid
@@ -106,7 +106,7 @@ func TestAC4ExitedChildIsTakenOver(t *testing.T) {
 	if _, err := Acquire(dir, "chat"); err != nil {
 		t.Fatal(err)
 	}
-	cmd.Wait()
+	_ = cmd.Wait()
 	reaped = true
 }
 

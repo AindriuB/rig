@@ -150,7 +150,7 @@ func TestTrackerJiraLogin(t *testing.T) {
 	if code := e.run("tracker", "show", "RIG-1"); code != 2 || !strings.Contains(e.err.String(), "rig login jira") {
 		t.Fatalf("exit %d, stderr %q", code, e.err.String())
 	}
-	e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "stored"})
+	_ = e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "stored"})
 	spec, err := e.a.trackerSpec(ctx, e.repo)
 	if err != nil || spec.Jira.User != "me@example.com" || spec.Jira.Token != "stored" || spec.Jira.API != "v2" ||
 		spec.Jira.Project != "RIG" || spec.Jira.EpicField != "customfield_10014" || spec.Jira.AcceptanceField != "customfield_10020" ||
@@ -164,7 +164,7 @@ func TestTrackerJiraLogin(t *testing.T) {
 	}
 	// A secret with no user is a PAT.
 	delete(e.envVars, jiraTokenEnv)
-	e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{Token: "pat"})
+	_ = e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{Token: "pat"})
 	if spec, err = e.a.trackerSpec(ctx, e.repo); err != nil || spec.Jira.User != "" || spec.Jira.Token != "pat" {
 		t.Fatalf("pat: %+v, %v", spec, err)
 	}
@@ -1049,7 +1049,7 @@ func TestTrackerPullParentSameProjectOnly(t *testing.T) {
 // Round 2: a Jira link carries no project, even when tracker.project is set.
 func TestTrackerJiraLinkHasNoProject(t *testing.T) {
 	e := newTrkEnv(t, map[string]any{"kind": "jira", "url": "https://acme.example.com", "project": "RIG"})
-	e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "t"})
+	_ = e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "t"})
 	spec, err := e.a.trackerSpec(ctx, e.repo)
 	if err != nil || spec.Link.Project != "" {
 		t.Fatalf("%+v, %v", spec.Link, err)

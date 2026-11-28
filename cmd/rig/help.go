@@ -112,10 +112,10 @@ func commandHelp(w string) (string, bool) {
 // when the subcommand was not one the group has.
 func (a *app) groupHelp(group, bad string) int {
 	if bad != "" {
-		fmt.Fprintf(a.stderr, "rig %s: unknown subcommand %q\n", group, bad)
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: unknown subcommand %q\n", group, bad)
 	}
 	h, _ := commandHelp(group)
-	fmt.Fprint(a.stderr, h)
+	_, _ = fmt.Fprint(a.stderr, h)
 	return 2
 }
 
@@ -123,14 +123,14 @@ func (a *app) groupHelp(group, bad string) int {
 func (a *app) help(args []string) int {
 	switch {
 	case len(args) == 0:
-		fmt.Fprint(a.stdout, shortUsage())
+		_, _ = fmt.Fprint(a.stdout, shortUsage())
 		return 0
 	case len(args) == 1 && args[0] == "--all":
-		fmt.Fprint(a.stdout, usage)
+		_, _ = fmt.Fprint(a.stdout, usage)
 		return 0
 	case len(args) == 1:
 		if h, ok := commandHelp(args[0]); ok {
-			fmt.Fprint(a.stdout, h)
+			_, _ = fmt.Fprint(a.stdout, h)
 			return 0
 		}
 	}
@@ -138,6 +138,6 @@ func (a *app) help(args []string) int {
 	if len(args) > 1 {
 		bad = args[1]
 	}
-	fmt.Fprintf(a.stderr, "rig help: unknown command %q\n%s", bad, shortUsage())
+	_, _ = fmt.Fprintf(a.stderr, "rig help: unknown command %q\n%s", bad, shortUsage())
 	return 2
 }

@@ -130,14 +130,14 @@ func writeAtomic(path string, v any) error {
 	}
 	cerr := f.Close()
 	if werr != nil || cerr != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		if werr == nil {
 			werr = cerr
 		}
 		return fmt.Errorf("write %s: %w", path, werr)
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

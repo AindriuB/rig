@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/AindriuB/rig-eventlog"
+	eventlog "github.com/AindriuB/rig-eventlog"
 )
 
 // Finding statuses.

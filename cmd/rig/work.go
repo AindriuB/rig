@@ -378,10 +378,10 @@ func (a *app) storeFail(cmd string, err error) int {
 	}
 	var r *refusal
 	if errors.As(err, &r) {
-		fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, r.reason)
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, r.reason)
 		for _, g := range r.gates {
 			if !g.OK {
-				fmt.Fprintf(a.stderr, "  %s: %s\n", g.Gate, g.Message)
+				_, _ = fmt.Fprintf(a.stderr, "  %s: %s\n", g.Gate, g.Message)
 			}
 		}
 		return 1

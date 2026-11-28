@@ -20,6 +20,7 @@ type autoEnv struct {
 }
 
 func newAutoEnv(t *testing.T) *autoEnv {
+	t.Helper()
 	exe, old := installed(t)
 	return &autoEnv{dir: t.TempDir(), exe: exe, old: old, now: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
 }

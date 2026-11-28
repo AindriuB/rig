@@ -1,6 +1,6 @@
 package store
 
-import "github.com/AindriuB/rig-eventlog"
+import eventlog "github.com/AindriuB/rig-eventlog"
 
 // Version is the event format this rig writes and reads. A reader skips an
 // event whose V it does not know.

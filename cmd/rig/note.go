@@ -60,7 +60,7 @@ func (a *app) noteAdd(ctx context.Context, args []string) int {
 	if *jsonOut {
 		return a.printJSON(got)
 	}
-	fmt.Fprintf(a.stdout, "%s %s\n", got.Short, got.Kind)
+	_, _ = fmt.Fprintf(a.stdout, "%s %s\n", got.Short, got.Kind)
 	return 0
 }
 
@@ -97,7 +97,7 @@ func (a *app) noteList(ctx context.Context, args []string) int {
 		return a.printJSON(notes)
 	}
 	for _, x := range notes {
-		fmt.Fprintf(a.stdout, "%s  %s  %s\n", x.Short, x.Kind, x.Text)
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s\n", x.Short, x.Kind, x.Text)
 	}
 	return 0
 }

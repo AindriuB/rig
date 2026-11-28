@@ -186,7 +186,7 @@ func TestEventsDelayedTransitionState(t *testing.T) {
 			continue
 		}
 		var d store.TransitionData
-		json.Unmarshal(l.Event.Data, &d)
+		_ = json.Unmarshal(l.Event.Data, &d)
 		if d.To != "pr_open" {
 			continue
 		}
@@ -244,11 +244,11 @@ func TestEventsHeldLog(t *testing.T) {
 		Logs map[string]struct{ Tip string }
 	}
 	raw, _ := os.ReadFile(c)
-	json.Unmarshal(raw, &cur)
+	_ = json.Unmarshal(raw, &cur)
 	var old struct {
 		Logs map[string]struct{ Tip string }
 	}
-	json.Unmarshal(before, &old)
+	_ = json.Unmarshal(before, &old)
 	if cur.Logs[ref].Tip != old.Logs[ref].Tip {
 		t.Errorf("held task's cursor entry moved")
 	}
@@ -266,7 +266,7 @@ func TestEventsFollow(t *testing.T) {
 	done := make(chan int, 1)
 	go func() {
 		done <- a.run(cctx, []string{"events", "--follow", "--cursor-file", c, "--json"})
-		pw.Close()
+		_ = pw.Close()
 	}()
 	// Let the first scan record the baseline, then write.
 	time.Sleep(300 * time.Millisecond)
@@ -310,7 +310,7 @@ func TestEventsFollowHelper(t *testing.T) {
 	if err := os.Chdir(repo); err != nil {
 		t.Fatal(err)
 	}
-	os.Setenv("RIG_WORKFLOW", "basic")
+	_ = os.Setenv("RIG_WORKFLOW", "basic")
 	os.Args = []string{"rig", "events", "--follow", "--cursor-file", os.Getenv("RIG_EVENTS_CURSOR"), "--json"}
 	main()
 }

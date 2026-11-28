@@ -325,7 +325,7 @@ func TestFindingAddAndSetSurviveConcurrentChange(t *testing.T) {
 	task := newTask(t, mem)
 	fixAll := func() {
 		for _, f := range mustFindings(t, mem, task.ID) {
-			mem.Update(ctx, task.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+			_, _ = mem.Update(ctx, task.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
 				ev, _ := store.NewEvent(store.KindFindingStatus, store.FindingStatusData{Finding: f.ID, Status: store.StatusFixed})
 				return []store.Event{ev}, nil
 			})
@@ -341,7 +341,7 @@ func TestFindingAddAndSetSurviveConcurrentChange(t *testing.T) {
 	runIn(a, "finding", "add", task.Short, "--severity", "P2", "--summary", "other")
 	other := mustFindings(t, mem, task.ID)[1]
 	r.hook = func() {
-		mem.Update(ctx, task.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+		_, _ = mem.Update(ctx, task.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
 			ev, _ := store.NewEvent(store.KindFindingStatus, store.FindingStatusData{Finding: other.ID, Status: store.StatusDeferred})
 			return []store.Event{ev}, nil
 		})

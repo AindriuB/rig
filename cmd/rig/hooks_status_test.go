@@ -22,6 +22,7 @@ type parkedEnv struct {
 }
 
 func newParkedEnv(t *testing.T) *parkedEnv {
+	t.Helper()
 	e := &parkedEnv{deliverEnv: newDeliverEnv(t, fromStart(queuedHook))}
 	e.a, e.b = e.newTask("a"), e.newTask("b")
 	e.note(e.a)
@@ -201,7 +202,7 @@ func TestHooksSkipRefusesLiveRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Release()
+	defer func() { _ = l.Release() }()
 	before, _ := hookstate.Load(e.statePath())
 	r := e.rig("hooks", "skip", "q", e.idsA[1])
 	after, _ := hookstate.Load(e.statePath())
@@ -267,7 +268,7 @@ func TestHooksWarnsOnceWithNoRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Release()
+	defer func() { _ = l.Release() }()
 	if err := l.Touch(); err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +379,7 @@ func TestHooksWarnsOnStaleHeartbeat(t *testing.T) {
 		lease := filepath.Join(dir, "q.lease")
 		setLeaseBeat(t, lease, time.Now().UTC().Add(-tc.age))
 		r := e.mustRig("task", "move", a, "stopped", "--reason", "r")
-		l.Release()
+		_ = l.Release()
 		if got := strings.Contains(r.errOut, "no runner"); got != tc.warn {
 			t.Fatalf("beat %v old: warned = %v, stderr %q", tc.age, got, r.errOut)
 		}

@@ -22,8 +22,8 @@ case "$*" in
 *) echo "stub: unexpected: $*" >&2; exit 99 ;;
 esac
 `
-	os.WriteFile(filepath.Join(bin, "glab"), []byte(script), 0o755)
-	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho 'gh was called' >&2\nexit 99\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(bin, "glab"), []byte(script), 0o755)
+	_ = os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho 'gh was called' >&2\nexit 99\n"), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	var out, errOut bytes.Buffer

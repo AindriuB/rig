@@ -98,10 +98,10 @@ func (a *app) context(ctx context.Context, args []string) int {
 	case formatJSON:
 		return a.printJSON(fitBudget(t.Short, budget, secs))
 	case formatMarkdown:
-		fmt.Fprint(a.stdout, renderContextMD(fitBudgetIn(markdownLayout, t.Short, budget, markdownSections(secs))))
+		_, _ = fmt.Fprint(a.stdout, renderContextMD(fitBudgetIn(markdownLayout, t.Short, budget, markdownSections(secs))))
 		return 0
 	}
-	fmt.Fprint(a.stdout, renderContext(fitBudget(t.Short, budget, secs)))
+	_, _ = fmt.Fprint(a.stdout, renderContext(fitBudget(t.Short, budget, secs)))
 	return 0
 }
 

@@ -52,8 +52,8 @@ func Stage(exe string, data []byte) (Staged, error) {
 	}
 	name := f.Name()
 	fail := func(err error) (Staged, error) {
-		f.Close()
-		os.Remove(name)
+		_ = f.Close()
+		_ = os.Remove(name)
 		return Staged{}, err
 	}
 	if _, err := f.Write(data); err != nil {
@@ -66,7 +66,7 @@ func Stage(exe string, data []byte) (Staged, error) {
 		return fail(err)
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return Staged{}, err
 	}
 	return Staged{target: target, path: name, swap: platformSwap}, nil

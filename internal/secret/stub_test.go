@@ -54,7 +54,7 @@ func (s *stub) write(t *testing.T, file, content string) {
 
 func (s *stub) reset() {
 	for _, f := range []string{"argv", "stdin", "out", "code"} {
-		os.Remove(filepath.Join(s.dir, f))
+		_ = os.Remove(filepath.Join(s.dir, f))
 	}
 }
 

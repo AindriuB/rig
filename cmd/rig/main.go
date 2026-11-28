@@ -218,12 +218,12 @@ func (a *app) run(ctx context.Context, args []string) int {
 		cleanupOld(a.executable)
 	}
 	if len(args) == 0 {
-		fmt.Fprint(a.stderr, shortUsage())
+		_, _ = fmt.Fprint(a.stderr, shortUsage())
 		return 2
 	}
 	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 		if h, ok := commandHelp(args[0]); ok {
-			fmt.Fprint(a.stdout, h)
+			_, _ = fmt.Fprint(a.stdout, h)
 			return 0
 		}
 	}
@@ -262,20 +262,20 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.update(ctx, args[1:])
 	case "version", "--version":
 		if len(args) > 1 {
-			fmt.Fprintln(a.stderr, "usage: rig version")
+			_, _ = fmt.Fprintln(a.stderr, "usage: rig version")
 			return 2
 		}
-		fmt.Fprintln(a.stdout, version)
+		_, _ = fmt.Fprintln(a.stdout, version)
 		return 0
 	case "help", "-h", "--help":
 		return a.help(args[1:])
 	}
-	fmt.Fprintf(a.stderr, "rig: unknown command %q\n%s", args[0], shortUsage())
+	_, _ = fmt.Fprintf(a.stderr, "rig: unknown command %q\n%s", args[0], shortUsage())
 	return 2
 }
 
 // fail prints "rig <cmd>: message" and returns exit code 2.
 func (a *app) fail(cmd, format string, args ...any) int {
-	fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, fmt.Sprintf(format, args...))
+	_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, fmt.Sprintf(format, args...))
 	return 2
 }

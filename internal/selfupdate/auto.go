@@ -72,7 +72,7 @@ func Auto(ctx context.Context, o AutoOptions) {
 		return
 	}
 	if o.Mode == "notify" {
-		fmt.Fprintf(o.Stderr, "rig %s is available: run rig update\n", latest)
+		_, _ = fmt.Fprintf(o.Stderr, "rig %s is available: run rig update\n", latest)
 		return
 	}
 	install(ctx, o, now, path)
@@ -118,7 +118,7 @@ func install(ctx context.Context, o AutoOptions, now func() time.Time, cachePath
 	res := run(ctx, opts)
 	msg := strings.Join(strings.Fields(res.Message), " ")
 	if res.Action == ActionUpdated {
-		fmt.Fprintf(o.Stderr, "%s\n", msg)
+		_, _ = fmt.Fprintf(o.Stderr, "%s\n", msg)
 		return
 	}
 	if res.Action == ActionRefused && res.Check == "lock" || ctx.Err() != nil {
@@ -128,5 +128,5 @@ func install(ctx context.Context, o AutoOptions, now func() time.Time, cachePath
 	if msg == "" {
 		msg = res.Action
 	}
-	fmt.Fprintf(o.Stderr, "rig: automatic update failed: %s\n", msg)
+	_, _ = fmt.Fprintf(o.Stderr, "rig: automatic update failed: %s\n", msg)
 }

@@ -76,12 +76,12 @@ func (a *app) events(ctx context.Context, args []string) int {
 		for _, h := range res.Held {
 			now[h.Name] = true
 			if !held[h.Name] {
-				fmt.Fprintf(a.stderr, "rig events: %s held: %d unreadable lines in its log\n", h.Name, h.Skipped)
+				_, _ = fmt.Fprintf(a.stderr, "rig events: %s held: %d unreadable lines in its log\n", h.Name, h.Skipped)
 			}
 		}
 		for name := range held {
 			if !now[name] {
-				fmt.Fprintf(a.stderr, "rig events: %s no longer held\n", name)
+				_, _ = fmt.Fprintf(a.stderr, "rig events: %s no longer held\n", name)
 			}
 		}
 		held = now

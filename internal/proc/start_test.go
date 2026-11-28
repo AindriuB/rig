@@ -22,7 +22,7 @@ func TestStartDetachesAndStripsHookVars(t *testing.T) {
 	if refused {
 		t.Fatal("breakaway refused on unix")
 	}
-	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 	if time.Since(start) > time.Second {
 		t.Fatalf("Start took %v", time.Since(start))
 	}

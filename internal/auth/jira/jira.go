@@ -120,7 +120,7 @@ func check(ctx context.Context, client *http.Client, site, path string, auth fun
 		// url.Error carries the URL, which holds no credential.
 		return fmt.Errorf("jira check: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
 		return nil

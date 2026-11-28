@@ -24,8 +24,8 @@ func TestStatus(t *testing.T) {
 	wt := filepath.Join(filepath.Dir(repo), "wt")
 	gitc(t, repo, "worktree", "add", "-q", wt, "task/07-foo")
 	gitc(t, wt, "commit", "-q", "--allow-empty", "-m", "work")
-	os.WriteFile(filepath.Join(wt, "scratch.txt"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(repo, ".git", handoffFile), []byte("Next: verify 07\nThen record\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(wt, "scratch.txt"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, ".git", handoffFile), []byte("Next: verify 07\nThen record\n"), 0o644)
 
 	f := prs()
 	// From inside the worktree: the task files and handoff still come from
@@ -64,9 +64,9 @@ func TestStatus(t *testing.T) {
 func TestStatusSurvivesAnUnreachableForgeAndAStaleHandoff(t *testing.T) {
 	repo, _ := newRepo(t)
 	handoff := filepath.Join(repo, ".git", handoffFile)
-	os.WriteFile(handoff, []byte("old news\n"), 0o644)
+	_ = os.WriteFile(handoff, []byte("old news\n"), 0o644)
 	old := time.Now().Add(-8 * 24 * time.Hour)
-	os.Chtimes(handoff, old, old)
+	_ = os.Chtimes(handoff, old, old)
 
 	r := rig(t, repo, &forgetest.Forge{Err: errors.New("gh not found on PATH")}, nil, "status")
 	if r.code != 0 || !strings.Contains(r.out, "OPEN PRS: unavailable (gh not found on PATH)") {
@@ -89,7 +89,7 @@ func TestForgeKind(t *testing.T) {
 	empty := t.TempDir()
 	home := func() (string, error) { return empty, nil }
 	cfg := filepath.Join(repo, ".claude", "rig.json")
-	os.MkdirAll(filepath.Dir(cfg), 0o755)
+	_ = os.MkdirAll(filepath.Dir(cfg), 0o755)
 
 	if k, err := forgeKind(ctx, t.TempDir(), home); err != nil || k != forge.GitHub {
 		t.Fatalf("outside a repo: %q, %v", k, err)
@@ -113,15 +113,15 @@ func TestForgeKind(t *testing.T) {
 			t.Fatalf("%s: %q, %v", url, k, err)
 		}
 	}
-	os.WriteFile(cfg, []byte(`not json`), 0o644)
+	_ = os.WriteFile(cfg, []byte(`not json`), 0o644)
 	if _, err := forgeKind(ctx, repo, home); err == nil {
 		t.Fatal("a broken rig.json was ignored")
 	}
-	os.WriteFile(cfg, []byte(`{"host":"gitlab.example.com"}`), 0o644)
+	_ = os.WriteFile(cfg, []byte(`{"host":"gitlab.example.com"}`), 0o644)
 	if k, err := forgeKind(ctx, repo, home); err != nil || k != forge.GitLab {
 		t.Fatalf("host override: %q, %v", k, err)
 	}
-	os.WriteFile(cfg, []byte(`{"forge":"github"}`), 0o644)
+	_ = os.WriteFile(cfg, []byte(`{"forge":"github"}`), 0o644)
 	if k, err := forgeKind(ctx, repo, home); err != nil || k != forge.GitHub {
 		t.Fatalf("forge override: %q, %v", k, err)
 	}

@@ -78,8 +78,8 @@ func TestFileRefusesOpenPermissions(t *testing.T) {
 		name string
 		open func(file, dir string)
 	}{
-		{"file", func(file, dir string) { os.Chmod(file, 0o644) }},
-		{"directory", func(file, dir string) { os.Chmod(dir, 0o755) }},
+		{"file", func(file, dir string) { _ = os.Chmod(file, 0o644) }},
+		{"directory", func(file, dir string) { _ = os.Chmod(dir, 0o755) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "d")

@@ -81,7 +81,7 @@ func countEvent(t *testing.T) store.Event {
 
 // AC1: the backend passes the store contract.
 func TestContract(t *testing.T) {
-	storetest.Run(t, func(t *testing.T) store.Store { return open(t, newRepo(t)) })
+	storetest.Run(t, func(t *testing.T) store.Store { t.Helper(); return open(t, newRepo(t)) })
 }
 
 // AC2: refs/rig/tasks/<ULID> and refs/rig/notes point at commits whose tree
@@ -623,6 +623,7 @@ func TestSkippedCountsOnEveryPath(t *testing.T) {
 
 func TestCause(t *testing.T) {
 	storetest.Cause(t, func(t *testing.T, o store.Options) store.Store {
+		t.Helper()
 		s, err := Open(newRepo(t), o)
 		if err != nil {
 			t.Fatal(err)
@@ -703,6 +704,7 @@ func TestUpdateCancelledHoldingLock(t *testing.T) {
 
 func TestOnce(t *testing.T) {
 	storetest.Once(t, func(t *testing.T, o store.Options) (store.Store, func(store.Options) store.Store) {
+		t.Helper()
 		repo := newRepo(t)
 		open := func(o store.Options) store.Store {
 			s, err := Open(repo, o)

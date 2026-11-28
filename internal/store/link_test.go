@@ -35,6 +35,7 @@ var ext = ExternalData{
 var snap = TrackerSyncData{At: t0, Rev: "r7", Values: map[string]any{"title": "T"}}
 
 func createdLog(t *testing.T, d CreatedData) []Event {
+	t.Helper()
 	return []Event{ev(t, 1, KindCreated, d)}
 }
 

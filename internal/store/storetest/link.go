@@ -24,6 +24,7 @@ func linkedTask(slug, key string) store.NewTask {
 }
 
 func testLinkedTask(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	task, err := s.CreateTask(ctx, linkedTask("linked", "AB-7"))
 	if err != nil {
@@ -52,6 +53,7 @@ func testLinkedTask(t *testing.T, s store.Store) {
 
 // A repeated (kind, host, key) returns the existing task and writes nothing.
 func testLinkedRepeat(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	first, err := s.CreateTask(ctx, linkedTask("one", "AB-7"))
 	if err != nil {
@@ -75,6 +77,7 @@ func testLinkedRepeat(t *testing.T, s store.Store) {
 }
 
 func testParentedTask(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	parent := create(t, s, "epic")
 	n := store.NewTask{Slug: "kid", Workflow: basic, Initial: "todo", Parent: "epic"}
@@ -97,6 +100,7 @@ func testParentedTask(t *testing.T, s store.Store) {
 // Parent events fold, survive a refold and clear; CheckParent refuses a
 // self-parent and a cycle.
 func testParentUpdates(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	a, b := create(t, s, "a"), create(t, s, "b")
 	if got := update(t, s, b.ID, []string{store.KindParent}, store.ParentData{Task: a.ID}); got.Parent != a.ID {
@@ -123,6 +127,7 @@ func testParentUpdates(t *testing.T, s store.Store) {
 // Update refuses a parent event that would make a cycle with the tasks as they
 // are now: two Updates that each pass a stale check cannot both land.
 func testParentCycleUpdate(t *testing.T, s store.Store) {
+	t.Helper()
 	a, b := create(t, s, "a"), create(t, s, "b")
 	set := func(id, parent string) error {
 		_, err := s.Update(context.Background(), id, func(store.Task, []store.Finding) ([]store.Event, error) {
@@ -155,6 +160,7 @@ func mustTasks(t *testing.T, s store.Store) []store.Task {
 }
 
 func testBranchStamped(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	n := linkedTask("stamp", "AB-7")
 	n.BranchTemplate = "rig/{key}-{slug}-{short}"
@@ -178,6 +184,7 @@ func testBranchStamped(t *testing.T, s store.Store) {
 // An unlinked task stamped from a template that uses {key} gets a branch
 // git accepts; a template that cannot give one is refused and writes nothing.
 func testBranchStampedUnlinked(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	for i, tmpl := range []string{"rig/{key}", "{key}-{slug}", "{key}/{short}"} {
 		n := store.NewTask{Slug: fmt.Sprintf("unlinked-%d", i), Workflow: basic, Initial: "todo", BranchTemplate: tmpl}
@@ -206,6 +213,7 @@ func testBranchStampedUnlinked(t *testing.T, s store.Store) {
 // Resolve finds a task by external key; a key equal to another task's slug
 // is ambiguous.
 func testResolveByKey(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	task, err := s.CreateTask(ctx, linkedTask("keyed", "AB-9"))
 	if err != nil {
@@ -225,6 +233,7 @@ func testResolveByKey(t *testing.T, s store.Store) {
 // A link is unique by kind, host (any case) and key (any case); the host is
 // stored lower-cased and the key as the tracker gave it.
 func testLinkedCaseAndKind(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	first, err := s.CreateTask(ctx, linkedTask("one", "AB-7"))
 	if err != nil {
@@ -267,6 +276,7 @@ func testLinkedCaseAndKind(t *testing.T, s store.Store) {
 // can then be linked to a new task. It is refused on an unlinked task and when
 // only one of kind and key is empty.
 func testUnlinkTask(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	task, err := s.CreateTask(ctx, linkedTask("one", "AB-7"))
 	if err != nil {
@@ -306,6 +316,7 @@ func testUnlinkTask(t *testing.T, s store.Store) {
 // the batch: on an unlinked task, and after a clear in the same batch. After a
 // link in the same batch it is accepted.
 func testTrackerSyncNeedsLink(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	batch := func(ref string, kinds []string, data ...any) error {
 		_, err := s.Update(ctx, ref, func(store.Task, []store.Finding) ([]store.Event, error) {
@@ -358,6 +369,7 @@ func testTrackerSyncNeedsLink(t *testing.T, s store.Store) {
 // with ErrLinked and writes nothing. Re-linking a task to its own issue is not
 // a conflict.
 func testRelinkRefusedWhenHeld(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	holder, err := s.CreateTask(ctx, linkedTask("holder", "AB-7"))
 	if err != nil {
@@ -395,6 +407,7 @@ func testRelinkRefusedWhenHeld(t *testing.T, s store.Store) {
 // A link is also unique by project (any case): the same kind, host and key in
 // another project is another issue.
 func testLinkedProject(t *testing.T, s store.Store) {
+	t.Helper()
 	ctx := context.Background()
 	first, err := s.CreateTask(ctx, linkedTask("one", "AB-7"))
 	if err != nil {

@@ -86,7 +86,7 @@ func TestQueries(t *testing.T) {
 	if got, err := r.Branches(ctx, "task/07-*"); err != nil || len(got) != 1 || got[0] != "task/07-foo" {
 		t.Fatalf("Branches = %v, %v", got, err)
 	}
-	os.WriteFile(filepath.Join(repo, "new.txt"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "new.txt"), []byte("x"), 0o644)
 	if n, err := r.DirtyCount(ctx); err != nil || n != 1 {
 		t.Fatalf("DirtyCount = %d, %v", n, err)
 	}
@@ -103,13 +103,13 @@ func TestTrackedDirtyAndGitPath(t *testing.T) {
 	if d, err := r.TrackedDirty(ctx); err != nil || d {
 		t.Fatalf("clean: %v, %v", d, err)
 	}
-	os.WriteFile(filepath.Join(repo, "new.txt"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "new.txt"), []byte("x"), 0o644)
 	if d, err := r.TrackedDirty(ctx); err != nil || d {
 		t.Fatalf("untracked file counted: %v, %v", d, err)
 	}
 	sh(t, repo, "add", "new.txt")
 	sh(t, repo, "commit", "-q", "-m", "add")
-	os.WriteFile(filepath.Join(repo, "new.txt"), []byte("y"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "new.txt"), []byte("y"), 0o644)
 	if d, err := r.TrackedDirty(ctx); err != nil || !d {
 		t.Fatalf("modified file: %v, %v", d, err)
 	}
@@ -144,7 +144,7 @@ func TestConflicts(t *testing.T) {
 	repo, _ := newRepo(t)
 	write := func(branch, body string) {
 		sh(t, repo, "checkout", "-q", "-B", branch, "main")
-		os.WriteFile(filepath.Join(repo, "f.txt"), []byte(body), 0o644)
+		_ = os.WriteFile(filepath.Join(repo, "f.txt"), []byte(body), 0o644)
 		sh(t, repo, "add", "f.txt")
 		sh(t, repo, "commit", "-q", "-m", branch)
 	}

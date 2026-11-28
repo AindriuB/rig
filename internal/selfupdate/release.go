@@ -95,7 +95,7 @@ func (c *Client) get(ctx context.Context, rawURL, name string, limit int64) ([]b
 	if err != nil {
 		return nil, fmt.Errorf("selfupdate: fetching %s: %w", name, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("selfupdate: fetching %s: HTTP %d", name, resp.StatusCode)
 	}

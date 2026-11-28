@@ -506,7 +506,7 @@ func TestTrackerPushPayloadScope(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := &pushEnv{trkEnv: newTrkEnv(t, tc.cfg)}
-			e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "t"})
+			_ = e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "t"})
 			e.envVars["RIG_WORKFLOW"] = pushAcceptanceWorkflow(t, tc.mapped)
 			e.fk = trackertest.New(pushCaps, nil, nil)
 			e.fk.Types = []tracker.IssueType{{Name: "Epic"}}
@@ -808,10 +808,10 @@ func TestTrackerPushLockHelper(t *testing.T) {
 	}
 	l, err := tryPushLockAt(path)
 	if err != nil {
-		os.Stdout.WriteString("busy: " + err.Error() + "\n")
+		_, _ = os.Stdout.WriteString("busy: " + err.Error() + "\n")
 		os.Exit(3)
 	}
-	os.Stdout.WriteString("locked\n")
+	_, _ = os.Stdout.WriteString("locked\n")
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	l.release()
 	os.Exit(0)

@@ -1,6 +1,6 @@
 package store
 
-import "github.com/AindriuB/rig-eventlog"
+import eventlog "github.com/AindriuB/rig-eventlog"
 
 // SortEvents orders events by (Seq, ID), in place.
 func SortEvents(events []Event) { eventlog.SortEvents(events) }

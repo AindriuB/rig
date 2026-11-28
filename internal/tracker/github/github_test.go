@@ -46,6 +46,7 @@ func TestContract(t *testing.T) {
 		name := map[bool]string{true: "org", false: "user"}[org]
 		t.Run(name, func(t *testing.T) {
 			trackertest.Run(t, func(t *testing.T) (tracker.Tracker, trackertest.Seed) {
+				t.Helper()
 				st := seedState(org)
 				if !org {
 					for k, is := range st.Issues {

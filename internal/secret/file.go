@@ -142,8 +142,8 @@ func (f *fileStore) save(m map[string]Secret) error {
 	}
 	name := tmp.Name()
 	fail := func(err error) error {
-		tmp.Close()
-		os.Remove(name)
+		_ = tmp.Close()
+		_ = os.Remove(name)
 		return fmt.Errorf("secret: write %s: %w", f.path, err)
 	}
 	if err := tmp.Chmod(0o600); err != nil {
@@ -156,11 +156,11 @@ func (f *fileStore) save(m map[string]Secret) error {
 		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return fmt.Errorf("secret: write %s: %w", f.path, err)
 	}
 	if err := os.Rename(name, f.path); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return fmt.Errorf("secret: write %s: %w", f.path, err)
 	}
 	return nil

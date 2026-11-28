@@ -26,6 +26,7 @@ func ev(t *testing.T, seq int, kind string, data any) Event {
 }
 
 func sampleLog(t *testing.T) []Event {
+	t.Helper()
 	return []Event{
 		ev(t, 1, KindCreated, CreatedData{
 			Short: "t-0001", Slug: "add-parser", Title: "Add parser", Body: "body",

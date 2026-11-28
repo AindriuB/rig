@@ -96,7 +96,7 @@ func (a *app) config(ctx context.Context, args []string) int {
 		if *asJSON {
 			return a.printJSON(v)
 		}
-		fmt.Fprintln(a.stdout, valueText(v.Value))
+		_, _ = fmt.Fprintln(a.stdout, valueText(v.Value))
 		return 0
 	case "set":
 		if err := layers.Set(scope, pos[0], pos[1]); err != nil {
@@ -112,7 +112,7 @@ func (a *app) config(ctx context.Context, args []string) int {
 
 	// list
 	for _, w := range layers.Warnings() {
-		fmt.Fprintf(a.stderr, "rig config: warning: %s\n", w)
+		_, _ = fmt.Fprintf(a.stderr, "rig config: warning: %s\n", w)
 	}
 	vals := []config.Value{}
 	if scope == "" {
@@ -129,9 +129,9 @@ func (a *app) config(ctx context.Context, args []string) int {
 	}
 	for _, v := range vals {
 		if *origin {
-			fmt.Fprintf(a.stdout, "%s=%s\t(%s)\n", v.Key, valueText(v.Value), v.Scope)
+			_, _ = fmt.Fprintf(a.stdout, "%s=%s\t(%s)\n", v.Key, valueText(v.Value), v.Scope)
 		} else {
-			fmt.Fprintf(a.stdout, "%s=%s\n", v.Key, valueText(v.Value))
+			_, _ = fmt.Fprintf(a.stdout, "%s=%s\n", v.Key, valueText(v.Value))
 		}
 	}
 	return 0

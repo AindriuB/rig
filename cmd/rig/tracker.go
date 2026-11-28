@@ -398,7 +398,7 @@ func (a *app) trackerPull(ctx context.Context, args []string) int {
 
 	failed, skipped := false, 0
 	fail := func(format string, args ...any) {
-		fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, fmt.Sprintf(format, args...))
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, fmt.Sprintf(format, args...))
 		failed = true
 		skipped++
 	}
@@ -418,7 +418,7 @@ func (a *app) trackerPull(ctx context.Context, args []string) int {
 		refs, err := tr.Search(ctx, q)
 		switch {
 		case errors.Is(err, tracker.ErrUnsupported):
-			fmt.Fprintf(a.stderr, "rig %s: warning: this tracker cannot search\n", cmd)
+			_, _ = fmt.Fprintf(a.stderr, "rig %s: warning: this tracker cannot search\n", cmd)
 		case err != nil:
 			return a.fail(cmd, "search: %v", err)
 		}
@@ -487,13 +487,13 @@ func (a *app) trackerPull(ctx context.Context, args []string) int {
 			if it.Existing {
 				mark = "  (existing)"
 			}
-			fmt.Fprintf(a.stdout, "%s  %s  %s  %s%s\n", mdLine(it.Key), it.Task.Short, it.Task.State, mdLine(it.Task.Title), mark)
+			_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s  %s%s\n", mdLine(it.Key), it.Task.Short, it.Task.State, mdLine(it.Task.Title), mark)
 			for _, w := range it.Warnings {
-				fmt.Fprintf(a.stdout, "  warning: %s\n", w)
+				_, _ = fmt.Fprintf(a.stdout, "  warning: %s\n", w)
 			}
 		}
 		if skipped > 0 {
-			fmt.Fprintf(a.stdout, "skipped %d\n", skipped)
+			_, _ = fmt.Fprintf(a.stdout, "skipped %d\n", skipped)
 		}
 	}
 	if failed {
@@ -770,7 +770,7 @@ func (a *app) trackerRefresh(ctx context.Context, args []string) int {
 		r := a.refreshOne(ctx, w, tr, spec, t, *dry)
 		if r.Status == "error" {
 			failed = true
-			fmt.Fprintf(a.stderr, "rig %s: %s: %s\n", cmd, r.Key, r.Error)
+			_, _ = fmt.Fprintf(a.stderr, "rig %s: %s: %s\n", cmd, r.Key, r.Error)
 		}
 		out.Tasks = append(out.Tasks, r)
 	}
@@ -787,9 +787,9 @@ func (a *app) trackerRefresh(ctx context.Context, args []string) int {
 			for _, x := range r.Replaced {
 				line += "  replaced " + x.Field
 			}
-			fmt.Fprintln(a.stdout, line)
+			_, _ = fmt.Fprintln(a.stdout, line)
 			for _, w := range r.Warnings {
-				fmt.Fprintf(a.stdout, "  warning: %s\n", w)
+				_, _ = fmt.Fprintf(a.stdout, "  warning: %s\n", w)
 			}
 		}
 	}
@@ -834,23 +834,23 @@ func (a *app) trackerShow(ctx context.Context, args []string) int {
 	if *asJSON {
 		return a.printJSON(is)
 	}
-	fmt.Fprintf(a.stdout, "%s  %s\n", mdLine(is.Key), mdLine(is.Title))
+	_, _ = fmt.Fprintf(a.stdout, "%s  %s\n", mdLine(is.Key), mdLine(is.Title))
 	for _, kv := range [][2]string{
 		{"url", is.URL}, {"status", is.Status}, {"type", is.Type}, {"priority", is.Priority},
 		{"assignee", is.Assignee}, {"labels", strings.Join(is.Labels, ", ")}, {"rev", is.Rev},
 	} {
 		if kv[1] != "" {
-			fmt.Fprintf(a.stdout, "%s: %s\n", kv[0], mdLine(kv[1]))
+			_, _ = fmt.Fprintf(a.stdout, "%s: %s\n", kv[0], mdLine(kv[1]))
 		}
 	}
 	if is.Parent != nil {
-		fmt.Fprintf(a.stdout, "parent: %s\n", mdLine(is.Parent.Key))
+		_, _ = fmt.Fprintf(a.stdout, "parent: %s\n", mdLine(is.Parent.Key))
 	}
 	if is.Description != "" {
-		fmt.Fprintf(a.stdout, "\n%s\n", is.Description)
+		_, _ = fmt.Fprintf(a.stdout, "\n%s\n", is.Description)
 	}
 	for _, c := range is.Acceptance {
-		fmt.Fprintf(a.stdout, "- %s\n", mdLine(c))
+		_, _ = fmt.Fprintf(a.stdout, "- %s\n", mdLine(c))
 	}
 	return 0
 }
@@ -932,25 +932,25 @@ func (a *app) trackerStatus(ctx context.Context, args []string) int {
 	if *asJSON {
 		return a.printJSON(out)
 	}
-	fmt.Fprintf(a.stdout, "kind: %s\ntrusted: %t\n", out.Kind, out.Trusted)
+	_, _ = fmt.Fprintf(a.stdout, "kind: %s\ntrusted: %t\n", out.Kind, out.Trusted)
 	if c := out.Capabilities; c != nil {
-		fmt.Fprintf(a.stdout, "capabilities: parent=%t children=%t types=%t search=%t comment=%t setStatus=%t\n",
+		_, _ = fmt.Fprintf(a.stdout, "capabilities: parent=%t children=%t types=%t search=%t comment=%t setStatus=%t\n",
 			c.Parent, c.Children, c.Types, c.Search, c.Comment, c.SetStatus)
 	}
 	if out.Login.OK {
-		fmt.Fprintln(a.stdout, "login: ok")
+		_, _ = fmt.Fprintln(a.stdout, "login: ok")
 	} else {
-		fmt.Fprintf(a.stdout, "login: failed: %s\n", out.Login.Error)
+		_, _ = fmt.Fprintf(a.stdout, "login: failed: %s\n", out.Login.Error)
 	}
 	switch p := out.Project; {
 	case projectErr != nil:
-		fmt.Fprintf(a.stdout, "project: not checked: %v\n", projectErr)
+		_, _ = fmt.Fprintf(a.stdout, "project: not checked: %v\n", projectErr)
 	case p != nil && !p.Exists:
-		fmt.Fprintf(a.stdout, "project: %s not found\n", p.Key)
+		_, _ = fmt.Fprintf(a.stdout, "project: %s not found\n", p.Key)
 	case p != nil && p.Empty:
-		fmt.Fprintf(a.stdout, "project: %s ok (no issues yet)\n", p.Key)
+		_, _ = fmt.Fprintf(a.stdout, "project: %s ok (no issues yet)\n", p.Key)
 	case p != nil:
-		fmt.Fprintf(a.stdout, "project: %s ok\n", p.Key)
+		_, _ = fmt.Fprintf(a.stdout, "project: %s ok\n", p.Key)
 	}
 	return 0
 }

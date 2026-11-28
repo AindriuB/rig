@@ -23,7 +23,7 @@ func TestCursorRoundTrip(t *testing.T) {
 	if ents, _ := os.ReadDir(filepath.Dir(p)); len(ents) != 1 {
 		t.Fatalf("temp file left behind: %v", ents)
 	}
-	os.WriteFile(p, []byte(`{"format":9,"logs":{}}`), 0o644)
+	_ = os.WriteFile(p, []byte(`{"format":9,"logs":{}}`), 0o644)
 	if _, err := LoadCursor(p); err == nil {
 		t.Fatal("unknown format accepted")
 	}

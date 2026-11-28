@@ -48,7 +48,7 @@ func helper(out string) int {
 	}
 	code, _ := strconv.Atoi(os.Getenv("RIG_WF_EXIT"))
 	if code != 0 {
-		os.Stderr.WriteString("helper failed on purpose\n")
+		_, _ = os.Stderr.WriteString("helper failed on purpose\n")
 	}
 	return code
 }
@@ -361,7 +361,7 @@ func TestHookDepthEnvironment(t *testing.T) {
 		cause *store.Cause
 		want  string
 	}{{&store.Cause{Event: "e", Hook: "h", Depth: 2}, "RIG_HOOK_DEPTH=2"}, {nil, "RIG_HOOK_DEPTH=0"}} {
-		os.Remove(out)
+		_ = os.Remove(out)
 		note, _ := store.NewEvent(store.KindNote, store.NoteData{Text: "x"})
 		note.Cause = c.cause
 		if errs := w.RunHooks(ctx, r, note, task, ""); errs != nil {
