@@ -55,6 +55,13 @@ func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, r
 	if err != nil {
 		return a.storeFail(cmd, err)
 	}
+	// An issue already linked wrote nothing: a --once key the task's log has
+	// is a repeat of an earlier run, not an intake of an existing task.
+	if item.Existing {
+		if err := w.checkOnce(ctx, item.Task.ID); err != nil {
+			return a.storeFail(cmd, err)
+		}
+	}
 	for _, warn := range item.Warnings {
 		fmt.Fprintf(a.stderr, "rig %s: warning: %s\n", cmd, warn)
 	}
@@ -191,12 +198,13 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 	}
 	link := &store.External{Kind: data.Kind, Host: data.Host, Project: data.Project, Key: data.Key,
 		URL: data.URL, Type: data.Type, Owned: data.Owned, ParentKey: data.ParentKey}
-	values := ownedValues(w.wf, issue, data.Owned)
 	var warns []string
 	after, err := w.st.Update(ctx, t.ID, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
 		var evs []store.Event
 		warns = nil
-		// Already linked to this very issue: no link event, only the refresh.
+		owned := data.Owned
+		// Already linked to this very issue: no link event, only the refresh,
+		// planned from the link's stored owned list.
 		if _, same := store.Linked(link, []store.Task{cur}); !same {
 			ev, err := store.NewEvent(store.KindExternal, data)
 			if err != nil {
@@ -204,7 +212,10 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 			}
 			evs = append(evs, ev)
 			cur.External = link
+		} else if cur.External != nil {
+			owned = cur.External.Owned
 		}
+		values := ownedValues(w.wf, issue, owned)
 		plan, err := a.planRefresh(cur, issue, values)
 		if err != nil {
 			return nil, err

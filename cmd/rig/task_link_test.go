@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -626,5 +627,95 @@ func TestTaskLinkReadsFirst(t *testing.T) {
 	if got.External == nil || got.External.Key != "12" || got.External.URL != "https://t.example/12" ||
 		got.External.Type != "Task" || got.External.ParentKey != "7" || strings.Join(got.External.Owned, ",") != "body,title" {
 		t.Fatalf("link: %+v", got.External)
+	}
+}
+
+// ownedMapWorkflow writes a workflow that maps the given tracker fields.
+func ownedMapWorkflow(t *testing.T, mapping string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "mapped.json")
+	if err := os.WriteFile(path, []byte(`{
+  "name": "mapped", "version": 1, "initial": "design", "branch": "rig/{short}-{slug}",
+  "states": {"design": {"action": "design"}, "done": {"final": true}},
+  "transitions": [{"from": "design", "to": "done"}],
+  "fields": {"prio": {"type": "string"}},
+  "tracker": {"intake": {"states": ["design"]}, "map": `+mapping+`}
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// AC1, AC2: a repeated task new --from with the same --once is a repeat; a
+// new key, or none, on a linked issue prints the task.
+func TestTaskNewFromOnceRepeat(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	e.tr = fake.New(allCaps, []tracker.Issue{issue("12", "Fix")}, nil)
+	var v workflow.TaskView
+	if code := e.json(&v, "task", "new", "--from", "github:12", "--once", "c"); code != 0 {
+		t.Fatalf("first: exit %d: %s", code, e.err.String())
+	}
+	before := e.eventCount(v.ID)
+	e.out.Reset()
+	if code := e.run("task", "new", "--from", "github:12", "--once", "c"); code != 0 || e.out.String() != "repeat: --once c already recorded\n" {
+		t.Fatalf("repeat: exit %d, stdout %q", code, e.out.String())
+	}
+	e.out.Reset()
+	if code := e.run("task", "new", "--from", "12", "--once", "c", "--json"); code != 0 || e.out.String() != "{\"repeat\":true,\"once\":\"c\"}\n" {
+		t.Fatalf("repeat json: exit %d, stdout %q", code, e.out.String())
+	}
+	if e.eventCount(v.ID) != before {
+		t.Fatal("a repeat wrote an event")
+	}
+	for _, args := range [][]string{{"task", "new", "--from", "12"}, {"task", "new", "--from", "12", "--once", "other"}} {
+		var again workflow.TaskView
+		if code := e.json(&again, args...); code != 0 || again.ID != v.ID {
+			t.Fatalf("%v: exit %d %+v", args, code, again)
+		}
+	}
+}
+
+// AC3, AC4: a re-link refreshes with the link's stored owned list; a new link
+// records the workflow's current one.
+func TestTaskLinkStoredOwned(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	e.envVars["RIG_WORKFLOW"] = ownedMapWorkflow(t, `{"title": "title"}`)
+	is := issue("12", "Remote")
+	is.Priority = "High"
+	e.tr = fake.New(allCaps, []tracker.Issue{is}, nil)
+	x := e.mkTask("x")
+	if code := e.run("task", "link", x.Short, "12"); code != 0 {
+		t.Fatalf("link: exit %d: %s", code, e.err.String())
+	}
+	e.envVars["RIG_WORKFLOW"] = ownedMapWorkflow(t, `{"title": "title", "prio": "priority"}`)
+	if code := e.run("task", "link", x.Short, "12"); code != 0 {
+		t.Fatalf("relink: exit %d: %s", code, e.err.String())
+	}
+	got, _ := e.st().Task(ctx, x.ID)
+	if p, _ := got.Fields["prio"].(string); p != "" {
+		t.Fatalf("relink refreshed prio: %v", got.Fields)
+	}
+	if strings.Contains(strings.Join(got.External.Owned, ","), "prio") {
+		t.Fatalf("stored owned changed: %v", got.External.Owned)
+	}
+	before := e.eventCount(x.ID)
+	if code := e.run("tracker", "refresh", x.Short); code != 0 {
+		t.Fatalf("refresh: exit %d: %s", code, e.err.String())
+	}
+	if n := e.eventCount(x.ID); n != before {
+		t.Fatalf("refresh wrote %d events", n-before)
+	}
+
+	// A new link takes the current list and refreshes those fields.
+	y := e.mkTask("y")
+	is2 := issue("13", "Other")
+	is2.Priority = "Low"
+	e.tr = fake.New(allCaps, []tracker.Issue{is, is2}, nil)
+	if code := e.run("task", "link", y.Short, "13"); code != 0 {
+		t.Fatalf("link y: exit %d: %s", code, e.err.String())
+	}
+	gy, _ := e.st().Task(ctx, y.ID)
+	if p, _ := gy.Fields["prio"].(string); p != "Low" || !strings.Contains(strings.Join(gy.External.Owned, ","), "prio") {
+		t.Fatalf("new link: fields %v owned %v", gy.Fields, gy.External.Owned)
 	}
 }
