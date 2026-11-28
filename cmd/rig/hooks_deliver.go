@@ -81,17 +81,20 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 		root = filepath.FromSlash(wts[0].Path)
 	}
 	d := &deliverer{a: a, wf: w.wf, feeder: feeder, common: common, runner: deliverRunner(root),
-		leases: map[string]*hookstate.Lease{}, heldBy: map[string]bool{}, held: map[string]map[string]bool{},
-		errSeen: map[string]string{}}
+		leases: map[string]*hookstate.Lease{}, lost: map[string]bool{}, heldBy: map[string]bool{},
+		held: map[string]map[string]bool{}, errSeen: map[string]string{}}
 	stop := make(chan struct{})
 	beat := make(chan struct{})
 	go func() { defer close(beat); d.heartbeat(stop) }()
 	defer func() { close(stop); <-beat; d.releaseAll() }()
 	for {
-		failed := d.pass(ctx)
+		failed, fatal := d.pass(ctx)
+		if fatal {
+			return 2
+		}
 		if !*follow || ctx.Err() != nil {
 			if failed && ctx.Err() == nil {
-				return 1
+				return 2
 			}
 			return 0
 		}
@@ -111,11 +114,92 @@ type deliverer struct {
 	common string
 	runner workflow.Runner
 
-	mu      sync.Mutex // guards leases and a.stderr
+	// Lock order: the hook state lock, then mu, then a lease's lock. Never
+	// take the state lock, or call logf, while holding mu.
+	mu      sync.Mutex // guards leases, lost and a.stderr
 	leases  map[string]*hookstate.Lease
+	lost    map[string]bool            // hooks whose takeover is already logged
 	heldBy  map[string]bool            // hooks a live runner holds, already warned about
 	held    map[string]map[string]bool // per hook, the logs held back, already warned about
-	errSeen map[string]string          // per hook, the last error text logged
+	errSeen map[string]string          // per hook, the stage of the last error logged
+}
+
+// errLeaseLost ends a hook's pass: its lease was taken over, so nothing more
+// is delivered or written for it. It is not a failure.
+var errLeaseLost = errors.New("lease lost")
+
+// stageError tags a hook error with where it happened: lease, state or feed.
+type stageError struct {
+	stage string
+	err   error
+}
+
+func (e *stageError) Error() string { return e.err.Error() }
+func (e *stageError) Unwrap() error { return e.err }
+
+func atStage(stage string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &stageError{stage: stage, err: err}
+}
+
+// fatalError stops the runner: a state write failed after the hook program
+// ran or the event was parked, so the cursor cannot advance and the same
+// event would run again every pass.
+type fatalError struct{ err error }
+
+func (e *fatalError) Error() string { return e.err.Error() }
+func (e *fatalError) Unwrap() error { return e.err }
+
+// dropLocked removes hook name's lease after a takeover and reports whether
+// this is the first the runner has heard of it. d.mu must be held.
+func (d *deliverer) dropLocked(name string) bool {
+	delete(d.leases, name)
+	if d.lost == nil {
+		d.lost = map[string]bool{}
+	}
+	if d.lost[name] {
+		return false
+	}
+	d.lost[name] = true
+	return true
+}
+
+// holds reports whether the runner still holds hook name's lease.
+func (d *deliverer) holds(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, ok := d.leases[name]
+	return ok
+}
+
+// update runs hookstate.Update for hook name, checking inside the callback
+// that the lease is still this runner's: a takeover writes nothing.
+func (d *deliverer) update(name, path string, fn func(*hookstate.State)) error {
+	var found error // the takeover this call was first to see
+	err := hookstate.Update(path, func(s *hookstate.State) error {
+		d.mu.Lock()
+		l := d.leases[name]
+		if l == nil {
+			d.mu.Unlock()
+			return errLeaseLost
+		}
+		if terr := l.Touch(); errors.Is(terr, hookstate.ErrTakenOver) {
+			if d.dropLocked(name) {
+				found = terr
+			}
+			d.mu.Unlock()
+			return errLeaseLost
+		}
+		d.mu.Unlock()
+		fn(s)
+		return nil
+	})
+	if found != nil {
+		d.logf("%s: %v", name, found)
+	}
+	return err
 }
 
 func (d *deliverer) logf(format string, args ...any) {
@@ -136,11 +220,14 @@ func (d *deliverer) heartbeat(stop <-chan struct{}) {
 			d.mu.Lock()
 			for name, l := range d.leases {
 				if err := l.Touch(); err != nil {
-					fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
 					if errors.Is(err, hookstate.ErrTakenOver) {
 						// Not ours any more: the next pass must Acquire again.
-						delete(d.leases, name)
+						if d.dropLocked(name) {
+							fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
+						}
+						continue
 					}
+					fmt.Fprintf(d.a.stderr, "rig hooks deliver: %s: %v\n", name, err)
 				}
 			}
 			d.mu.Unlock()
@@ -160,12 +247,13 @@ func (d *deliverer) releaseAll() {
 }
 
 // pass delivers every queued hook once over. A hook's error is logged (once
-// while its text is unchanged) and the other hooks still run; failed reports
-// whether any hook failed.
-func (d *deliverer) pass(ctx context.Context) (failed bool) {
+// while it stays at the same stage) and the other hooks still run; failed
+// reports whether any hook failed. fatal means a state write failed after a
+// delivery or park: it is logged and the runner must stop.
+func (d *deliverer) pass(ctx context.Context) (failed, fatal bool) {
 	for _, i := range d.wf.QueuedHooks() {
 		if ctx.Err() != nil {
-			return failed
+			return failed, false
 		}
 		name := d.wf.HookName(i)
 		err := d.hook(ctx, i)
@@ -174,15 +262,25 @@ func (d *deliverer) pass(ctx context.Context) (failed bool) {
 			continue
 		}
 		if ctx.Err() != nil {
-			return failed
+			return failed, false
 		}
 		failed = true
-		if d.errSeen[name] != err.Error() {
-			d.errSeen[name] = err.Error()
+		var f *fatalError
+		if errors.As(err, &f) {
+			d.logf("%s: %v", name, err)
+			return true, true
+		}
+		stage := "other"
+		var se *stageError
+		if errors.As(err, &se) {
+			stage = se.stage
+		}
+		if d.errSeen[name] != stage {
+			d.errSeen[name] = stage
 			d.logf("%s: %v", name, err)
 		}
 	}
-	return failed
+	return failed, false
 }
 
 func cloneCursor(c *store.Cursor) *store.Cursor {
@@ -238,6 +336,7 @@ func (d *deliverer) lease(dir, name string) (bool, error) {
 	}
 	delete(d.heldBy, name)
 	d.mu.Lock()
+	delete(d.lost, name)
 	d.leases[name] = l
 	d.mu.Unlock()
 	return true, nil
@@ -249,11 +348,19 @@ func (d *deliverer) hook(ctx context.Context, i int) error {
 	h := d.wf.Hooks[i]
 	path := hookstate.Path(d.common, d.wf.Name, name)
 	if ok, err := d.lease(filepath.Dir(path), name); !ok || err != nil {
-		return err
+		return atStage("lease", err)
 	}
+	err := d.deliverHook(ctx, i, name, h, path)
+	if errors.Is(err, errLeaseLost) {
+		return nil // logged once where it was found; not a failure
+	}
+	return err
+}
+
+func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workflow.Hook, path string) error {
 	st, err := hookstate.LoadLocked(path)
 	if err != nil {
-		return err
+		return atStage("state", err)
 	}
 	var cur *store.Cursor
 	parked := map[string]map[string]hookstate.Parked{}
@@ -268,12 +375,12 @@ func (d *deliverer) hook(ctx context.Context, i int) error {
 	}
 	res, err := d.feeder.Feed(ctx, cur)
 	if err != nil {
-		return err
+		return atStage("feed", err)
 	}
 	d.warnHeld(name, res.Held)
 	if cur == nil {
 		// A new hook starts at the tips now.
-		return d.saveCursor(path, res.Next)
+		return atStage("state", d.saveCursor(name, path, res.Next))
 	}
 	work := cloneCursor(cur)
 	dirty := false
@@ -307,13 +414,19 @@ func (d *deliverer) hook(ctx context.Context, i int) error {
 			if len(parked[key]) > 0 {
 				break // held back until its parked event is dealt with
 			}
+			if !d.holds(name) {
+				return errLeaseLost // taken over: run nothing more
+			}
 			out := d.deliver(ctx, i, it)
 			switch out.kind {
 			case outAborted:
 				return nil
 			case outParked:
-				if err := d.park(path, key, it.Event.ID, out.attempts, out.reason); err != nil {
-					return err
+				if err := d.park(name, path, key, it.Event.ID, out.attempts, out.reason); err != nil {
+					if errors.Is(err, errLeaseLost) {
+						return err
+					}
+					return &fatalError{atStage("state", err)}
 				}
 				if parked[key] == nil {
 					parked[key] = map[string]hookstate.Parked{}
@@ -332,35 +445,36 @@ func (d *deliverer) hook(ctx context.Context, i int) error {
 			work.Logs[g.name] = pos
 			dirty = true
 			if out.kind == outDelivered {
-				if err := d.saveCursor(path, work); err != nil {
-					return err
+				if err := d.saveCursor(name, path, work); err != nil {
+					if errors.Is(err, errLeaseLost) {
+						return err
+					}
+					return &fatalError{atStage("state", err)}
 				}
 				dirty = false
 			}
 		}
 	}
 	if dirty {
-		return d.saveCursor(path, work)
+		return atStage("state", d.saveCursor(name, path, work))
 	}
 	return nil
 }
 
-func (d *deliverer) saveCursor(path string, c *store.Cursor) error {
+func (d *deliverer) saveCursor(name, path string, c *store.Cursor) error {
 	c = cloneCursor(c)
-	return hookstate.Update(path, func(s *hookstate.State) error {
+	return d.update(name, path, func(s *hookstate.State) {
 		s.Cursor = c
-		return nil
 	})
 }
 
-func (d *deliverer) park(path, key, id string, attempts int, reason string) error {
+func (d *deliverer) park(name, path, key, id string, attempts int, reason string) error {
 	at := d.a.now().UTC()
-	return hookstate.Update(path, func(s *hookstate.State) error {
+	return d.update(name, path, func(s *hookstate.State) {
 		if s.Parked[key] == nil {
 			s.Parked[key] = map[string]hookstate.Parked{}
 		}
 		s.Parked[key][id] = hookstate.Parked{Attempts: attempts, Reason: reason, At: at}
-		return nil
 	})
 }
 
