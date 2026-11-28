@@ -22,7 +22,7 @@ import (
 	"github.com/AindriuB/rig/internal/secret"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
-	"github.com/AindriuB/rig/internal/tracker/fake"
+	"github.com/AindriuB/rig/internal/tracker/trackertest"
 )
 
 func pushWorkflow(t *testing.T, levels string) string {
@@ -55,7 +55,7 @@ var pushCaps = tracker.Caps{Parent: true, Children: true, Types: true, Search: t
 
 type pushEnv struct {
 	*trkEnv
-	fk *fake.Tracker
+	fk *trackertest.Tracker
 	// ids maps a slug made by task to its full ULID.
 	ids map[string]string
 }
@@ -64,7 +64,7 @@ func newPushEnv(t *testing.T, caps tracker.Caps) *pushEnv {
 	t.Helper()
 	e := &pushEnv{trkEnv: newTrkEnv(t, ghCfg())}
 	e.envVars["RIG_WORKFLOW"] = pushWorkflow(t, `["Epic","Story","Subtask"]`)
-	e.fk = fake.New(caps, nil, nil)
+	e.fk = trackertest.New(caps, nil, nil)
 	e.fk.Types = pushTypes
 	e.tr = e.fk
 	return e
@@ -324,7 +324,7 @@ func TestTrackerPushIntentSearchesMarker(t *testing.T) {
 	e.fk.FailCreateN = 0
 	made := issue("77", "Made earlier")
 	made.Labels = []string{e.marker("epic")}
-	e.fk = fake.New(pushCaps, []tracker.Issue{made}, nil)
+	e.fk = trackertest.New(pushCaps, []tracker.Issue{made}, nil)
 	e.fk.Types = pushTypes
 	e.tr = e.fk
 	if code := e.run("tracker", "push", epic); code != 0 {
@@ -391,7 +391,7 @@ func TestTrackerPushRefusesTrackedTrackerURL(t *testing.T) {
 
 // createsThenFails creates the issue and then reports that a follow-up read
 // failed: it returns the Key and URL with an error and no Rev.
-type createsThenFails struct{ *fake.Tracker }
+type createsThenFails struct{ *trackertest.Tracker }
 
 func (c createsThenFails) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
 	is, err := c.Tracker.Create(ctx, ni)
@@ -508,7 +508,7 @@ func TestTrackerPushPayloadScope(t *testing.T) {
 			e := &pushEnv{trkEnv: newTrkEnv(t, tc.cfg)}
 			e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "t"})
 			e.envVars["RIG_WORKFLOW"] = pushAcceptanceWorkflow(t, tc.mapped)
-			e.fk = fake.New(pushCaps, nil, nil)
+			e.fk = trackertest.New(pushCaps, nil, nil)
 			e.fk.Types = []tracker.IssueType{{Name: "Epic"}}
 			e.tr = e.fk
 			epic := e.task("epic", "", `ac=["first","second"]`)
@@ -690,7 +690,7 @@ func TestTrackerPushMarker(t *testing.T) {
 // gate holds every caller of Capabilities until n have arrived, so that
 // racing pushes reach the intent step together.
 type gate struct {
-	*fake.Tracker
+	*trackertest.Tracker
 	wg *sync.WaitGroup
 }
 
@@ -748,7 +748,7 @@ func TestTrackerPushRaceMakesOneCreate(t *testing.T) {
 // blockCreate holds Create until release is closed, after signalling entered,
 // and counts Search calls.
 type blockCreate struct {
-	*fake.Tracker
+	*trackertest.Tracker
 	entered  chan struct{}
 	release  chan struct{}
 	searches *int32
@@ -1098,7 +1098,7 @@ func TestTrackerPushSkipsWhenNothingToResume(t *testing.T) {
 		e.pushJSON(t, 2, story)
 		caps := pushCaps
 		caps.Parent = false
-		noParent := fake.New(caps, nil, nil)
+		noParent := trackertest.New(caps, nil, nil)
 		e.tr = noParent
 		if out := e.pushJSON(t, 0, story); len(out.Skipped) != 1 || len(out.Pushed) != 0 || len(noParent.IssueCalls) != 0 {
 			t.Fatalf("%+v", out)
@@ -1131,7 +1131,7 @@ func TestTrackerPushNoAttacher(t *testing.T) {
 	e, _, story := attachEnv(t)
 	e.fk.CreateAttachFailN = 2
 	e.pushJSON(t, 2, story)
-	e.tr = fake.Plain{Tracker: e.fk}
+	e.tr = trackertest.Plain{Tracker: e.fk}
 	out := e.pushJSON(t, 2, story)
 	if got := statusOf(t, out); got != "attach-failed" || !strings.Contains(out.Pushed[0].Error, "on the tracker, then re-run") || len(e.fk.Attached) != 0 {
 		t.Fatalf("%+v", out)
@@ -1235,7 +1235,7 @@ func TestTrackerPushResumeKeepsReportHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.envVars["RIG_WORKFLOW"] = path
-	e.fk = fake.New(caps, nil, []string{"In Progress"})
+	e.fk = trackertest.New(caps, nil, []string{"In Progress"})
 	e.fk.Types = pushTypes
 	e.tr = e.fk
 	epic := e.task("epic", "")

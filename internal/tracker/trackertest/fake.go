@@ -1,6 +1,7 @@
-// Package fake is an in-memory tracker.Tracker for tests. It makes no network
-// call and holds no credential.
-package fake
+// This file holds an in-memory tracker.Tracker for tests. It makes no
+// network call and holds no credential.
+
+package trackertest
 
 import (
 	"context"

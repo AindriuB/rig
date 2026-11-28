@@ -12,7 +12,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
-	"github.com/AindriuB/rig/internal/tracker/fake"
+	"github.com/AindriuB/rig/internal/tracker/trackertest"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
@@ -32,7 +32,7 @@ func (e *trkEnv) mkTask(slug string, extra ...string) workflow.TaskView {
 // tracker call.
 func TestTaskNewFrom(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	c := &counting{Tracker: fake.New(allCaps, []tracker.Issue{issue("12", "Fix the Login"), issue("13", "Other")}, nil)}
+	c := &counting{Tracker: trackertest.New(allCaps, []tracker.Issue{issue("12", "Fix the Login"), issue("13", "Other")}, nil)}
 	e.tr = c
 
 	var v workflow.TaskView
@@ -77,7 +77,7 @@ func TestTaskNewFrom(t *testing.T) {
 
 func TestTaskNewFromBadState(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	c := &counting{Tracker: fake.New(allCaps, []tracker.Issue{issue("12", "T")}, nil)}
+	c := &counting{Tracker: trackertest.New(allCaps, []tracker.Issue{issue("12", "T")}, nil)}
 	e.tr = c
 	if code := e.run("task", "new", "--from", "12", "--state", "nowhere"); code != 1 || !strings.Contains(e.err.String(), "intake state") {
 		t.Fatalf("exit %d, stderr %q", code, e.err.String())
@@ -162,7 +162,7 @@ func TestTaskParent(t *testing.T) {
 // tracker; a failed refresh says the link stands.
 func TestTaskLink(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	c := &counting{Tracker: fake.New(allCaps, []tracker.Issue{issue("12", "Remote Title")}, nil)}
+	c := &counting{Tracker: trackertest.New(allCaps, []tracker.Issue{issue("12", "Remote Title")}, nil)}
 	e.tr = c
 	x, y := e.mkTask("x"), e.mkTask("y")
 
@@ -233,7 +233,7 @@ func TestTaskLink(t *testing.T) {
 // task's own; an unlinked task is exit 1.
 func TestTaskUnlink(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	e.tr = fake.New(allCaps, []tracker.Issue{issue("12", "Remote Title")}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Remote Title")}, nil)
 	x := e.mkTask("x")
 	if code := e.run("task", "unlink", x.Short); code != 1 {
 		t.Fatalf("unlinked: exit %d", code)
@@ -388,7 +388,7 @@ func ownedEnv(t *testing.T) (*trkEnv, workflow.TaskView) {
 	t.Helper()
 	e := newTrkEnv(t, ghCfg())
 	e.envVars["RIG_WORKFLOW"] = taskWorkflow(t)
-	e.tr = fake.New(allCaps, []tracker.Issue{{Key: "12", Title: "Title x"}}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{{Key: "12", Title: "Title x"}}, nil)
 	x := e.mkTask("x")
 	if code := e.run("task", "link", x.Short, "12"); code != 0 {
 		t.Fatalf("link: exit %d: %s", code, e.err.String())
@@ -484,7 +484,7 @@ func TestTaskEditRefusesOwnedFields(t *testing.T) {
 // run on the git-ref store.
 func TestTaskUpdateRefusesOwnedFieldsAfterLinkRace(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	e.tr = fake.New(allCaps, []tracker.Issue{{Key: "12", Title: "Title x"}}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{{Key: "12", Title: "Title x"}}, nil)
 	x := e.mkTask("x")
 	w, err := e.a.openWork(ctx, e.repo, true)
 	if err != nil {
@@ -541,7 +541,7 @@ func TestTaskSetUsesLinkOwnedFields(t *testing.T) {
 // other event is recorded.
 func TestTaskLinkRefreshPlanFailureRecordsNothing(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	e.tr = fake.New(allCaps, []tracker.Issue{issue("12", "Remote")}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Remote")}, nil)
 	x := e.mkTask("x")
 	n := e.eventCount(x.ID)
 	// The store stamps events with a.now too, so only a call from planRefresh
@@ -602,8 +602,8 @@ func TestTaskLinkReadsFirst(t *testing.T) {
 	base := issue("12", "Remote")
 	base.Parent = &tracker.IssueRef{Key: "7"}
 	for name, tr := range map[string]tracker.Tracker{
-		"moved": answersKey{fake.New(allCaps, []tracker.Issue{base}, nil), "13"},
-		"bad":   answersKey{fake.New(allCaps, []tracker.Issue{base}, nil), "a b"},
+		"moved": answersKey{trackertest.New(allCaps, []tracker.Issue{base}, nil), "13"},
+		"bad":   answersKey{trackertest.New(allCaps, []tracker.Issue{base}, nil), "a b"},
 	} {
 		e := newTrkEnv(t, ghCfg())
 		e.tr = tr
@@ -618,7 +618,7 @@ func TestTaskLinkReadsFirst(t *testing.T) {
 	}
 
 	e := newTrkEnv(t, ghCfg())
-	e.tr = &failAfter{Tracker: fake.New(allCaps, []tracker.Issue{base}, nil), n: 1}
+	e.tr = &failAfter{Tracker: trackertest.New(allCaps, []tracker.Issue{base}, nil), n: 1}
 	x := e.mkTask("x")
 	if code := e.run("task", "link", x.Short, "12"); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, e.err.String())
@@ -650,7 +650,7 @@ func ownedMapWorkflow(t *testing.T, mapping string) string {
 // new key, or none, on a linked issue prints the task.
 func TestTaskNewFromOnceRepeat(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	e.tr = fake.New(allCaps, []tracker.Issue{issue("12", "Fix")}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Fix")}, nil)
 	var v workflow.TaskView
 	if code := e.json(&v, "task", "new", "--from", "github:12", "--once", "c"); code != 0 {
 		t.Fatalf("first: exit %d: %s", code, e.err.String())
@@ -679,7 +679,7 @@ func TestTaskNewFromOnceRepeat(t *testing.T) {
 // event carries the key; a key only on a later event is not.
 func TestTaskNewFromOnceCreatingEvent(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	e.tr = fake.New(allCaps, []tracker.Issue{issue("12", "Fix")}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Fix")}, nil)
 	var v workflow.TaskView
 	if code := e.json(&v, "task", "new", "--from", "github:12"); code != 0 {
 		t.Fatalf("first: exit %d: %s", code, e.err.String())
@@ -708,7 +708,7 @@ func TestTaskLinkStoredOwned(t *testing.T) {
 	e.envVars["RIG_WORKFLOW"] = ownedMapWorkflow(t, `{"title": "title"}`)
 	is := issue("12", "Remote")
 	is.Priority = "High"
-	e.tr = fake.New(allCaps, []tracker.Issue{is}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{is}, nil)
 	x := e.mkTask("x")
 	if code := e.run("task", "link", x.Short, "12"); code != 0 {
 		t.Fatalf("link: exit %d: %s", code, e.err.String())
@@ -736,7 +736,7 @@ func TestTaskLinkStoredOwned(t *testing.T) {
 	y := e.mkTask("y")
 	is2 := issue("13", "Other")
 	is2.Priority = "Low"
-	e.tr = fake.New(allCaps, []tracker.Issue{is, is2}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{is, is2}, nil)
 	if code := e.run("task", "link", y.Short, "13"); code != 0 {
 		t.Fatalf("link y: exit %d: %s", code, e.err.String())
 	}

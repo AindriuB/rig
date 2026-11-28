@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/AindriuB/rig/internal/forge"
-	"github.com/AindriuB/rig/internal/forge/fake"
+	"github.com/AindriuB/rig/internal/forge/forgetest"
 )
 
 var ctx = context.Background()
@@ -57,7 +57,7 @@ type result struct {
 }
 
 // rig runs the command in dir against the fake forge.
-func rig(t *testing.T, dir string, f *fake.Forge, env map[string]string, args ...string) result {
+func rig(t *testing.T, dir string, f *forgetest.Forge, env map[string]string, args ...string) result {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	// Never read the real home: default HOME and USERPROFILE to an empty

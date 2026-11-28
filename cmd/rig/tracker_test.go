@@ -15,8 +15,8 @@ import (
 	"github.com/AindriuB/rig/internal/secret"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
-	"github.com/AindriuB/rig/internal/tracker/fake"
 	jiratracker "github.com/AindriuB/rig/internal/tracker/jira"
+	"github.com/AindriuB/rig/internal/tracker/trackertest"
 )
 
 // trkEnv is a loginEnv whose tracker adapter is a stand-in. It records the
@@ -101,7 +101,7 @@ func issue(key, title string) tracker.Issue {
 func TestTrackerLocalIsExit2(t *testing.T) {
 	for _, cfg := range []map[string]any{nil, {"kind": "local"}} {
 		e := newTrkEnv(t, cfg)
-		e.tr = fake.New(allCaps, nil, nil)
+		e.tr = trackertest.New(allCaps, nil, nil)
 		for _, args := range [][]string{
 			{"tracker", "pull", "X-1"}, {"tracker", "refresh", "--all"}, {"tracker", "show", "X-1"}, {"tracker", "status"},
 		} {
@@ -228,7 +228,7 @@ func (e *trkEnv) snapshotOf(ref string) map[string]any {
 // second pull returns it as existing.
 func TestTrackerPullCreatesAndRepeats(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	e.tr = fake.New(allCaps, []tracker.Issue{issue("12", "Fix the Login Page!")}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Fix the Login Page!")}, nil)
 	var out pulled
 	if code := e.json(&out, "tracker", "pull", "12"); code != 0 {
 		t.Fatalf("exit %d: %s", code, e.err.String())
@@ -344,7 +344,7 @@ func TestTrackerPullRejectsMalformedKeys(t *testing.T) {
 // AC4: a state outside the intake states is exit 1 before any tracker call.
 func TestTrackerPullBadStateIsExit1(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	c := &counting{Tracker: fake.New(allCaps, []tracker.Issue{issue("12", "T")}, nil)}
+	c := &counting{Tracker: trackertest.New(allCaps, []tracker.Issue{issue("12", "T")}, nil)}
 	e.tr = c
 	for _, args := range [][]string{
 		{"tracker", "pull", "12", "--state", "nowhere"}, {"tracker", "pull", "--query", "q", "--state", "done"},
@@ -373,7 +373,7 @@ func chain() []tracker.Issue {
 func TestTrackerPullChildren(t *testing.T) {
 	unsupported := tracker.Caps{Parent: true}
 	e := newTrkEnv(t, ghCfg())
-	e.tr = fake.New(unsupported, chain(), nil)
+	e.tr = trackertest.New(unsupported, chain(), nil)
 	var out pulled
 	if code := e.json(&out, "tracker", "pull", "1", "--children"); code != 0 || len(out.Items) != 1 ||
 		len(out.Items[0].Warnings) != 1 || !strings.Contains(out.Items[0].Warnings[0], "children") {
@@ -381,7 +381,7 @@ func TestTrackerPullChildren(t *testing.T) {
 	}
 
 	e = newTrkEnv(t, ghCfg())
-	e.tr = fake.New(allCaps, chain(), nil)
+	e.tr = trackertest.New(allCaps, chain(), nil)
 	out = pulled{}
 	if code := e.json(&out, "tracker", "pull", "1", "--children"); code != 0 || len(out.Items) != 2 || out.Items[1].Key != "2" {
 		t.Fatalf("depth 1: exit %d %+v", code, out)
@@ -397,7 +397,7 @@ func TestTrackerPullChildren(t *testing.T) {
 
 	// A parent with no task keeps its key.
 	e = newTrkEnv(t, ghCfg())
-	e.tr = fake.New(allCaps, chain(), nil)
+	e.tr = trackertest.New(allCaps, chain(), nil)
 	out = pulled{}
 	if code := e.json(&out, "tracker", "pull", "3"); code != 0 || out.Items[0].Parent != "" {
 		t.Fatalf("exit %d %+v", code, out)
@@ -412,7 +412,7 @@ func TestTrackerPullSources(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
 	a, b := issue("1", "A"), issue("2", "B")
 	a.Labels = []string{"rig"}
-	e.tr = fake.New(allCaps, []tracker.Issue{a, b}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{a, b}, nil)
 	for _, args := range [][]string{
 		{"tracker", "pull"}, {"tracker", "pull", "1", "--label", "rig"}, {"tracker", "pull", "--query", "q", "--label", "rig"},
 	} {
@@ -429,7 +429,7 @@ func TestTrackerPullSources(t *testing.T) {
 	}
 	// A tracker with no search is a warning, not a failure.
 	e = newTrkEnv(t, ghCfg())
-	e.tr = fake.New(tracker.Caps{}, nil, nil)
+	e.tr = trackertest.New(tracker.Caps{}, nil, nil)
 	if code := e.run("tracker", "pull", "--query", "q"); code != 0 || !strings.Contains(e.err.String(), "cannot search") {
 		t.Fatalf("exit %d %q", code, e.err.String())
 	}
@@ -625,7 +625,7 @@ func TestTrackerShowAndStatus(t *testing.T) {
 	is := issue("7", "Seven")
 	is.Labels = []string{"a"}
 	is.Parent = &tracker.IssueRef{Key: "1", Title: "Top"}
-	f := fake.New(allCaps, []tracker.Issue{is}, nil)
+	f := trackertest.New(allCaps, []tracker.Issue{is}, nil)
 	e.tr = f
 	var raw map[string]any
 	if code := e.json(&raw, "tracker", "show", "7"); code != 0 {
@@ -698,7 +698,7 @@ func TestTrackerStatusProject(t *testing.T) {
 		{"cannot", nil, ""},
 	} {
 		e := newTrkEnv(t, ghCfg())
-		f := fake.New(allCaps, nil, nil)
+		f := trackertest.New(allCaps, nil, nil)
 		f.Project = c.info
 		e.tr = f
 		if code := e.run("tracker", "status"); code != 0 {
@@ -718,7 +718,7 @@ func TestTrackerStatusProject(t *testing.T) {
 // `project: not checked: ...` and project.error in the JSON.
 func TestTrackerStatusProjectError(t *testing.T) {
 	e := newTrkEnv(t, ghCfg())
-	f := fake.New(allCaps, nil, nil)
+	f := trackertest.New(allCaps, nil, nil)
 	f.ProjectErr = errors.New("jira is down")
 	e.tr = f
 	if code := e.run("tracker", "status"); code != 0 || !strings.Contains(e.out.String(), "project: not checked: jira is down\n") {
@@ -1006,7 +1006,7 @@ func TestTrackerRefreshParentCycle(t *testing.T) {
 // Round 2: issue 7 in acme/a and issue 7 in acme/b are two tasks.
 func TestTrackerPullSameKeyOtherProject(t *testing.T) {
 	e := newTrkEnv(t, map[string]any{"kind": "github", "project": "acme/a"})
-	e.tr = fake.New(allCaps, []tracker.Issue{issue("7", "Seven")}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("7", "Seven")}, nil)
 	var a, b, again pulled
 	if code := e.json(&a, "tracker", "pull", "7"); code != 0 {
 		t.Fatal(code)
@@ -1030,7 +1030,7 @@ func TestTrackerPullSameKeyOtherProject(t *testing.T) {
 // Round 2: a parent in another project is not this task's parent.
 func TestTrackerPullParentSameProjectOnly(t *testing.T) {
 	e := newTrkEnv(t, map[string]any{"kind": "github", "project": "acme/b"})
-	e.tr = fake.New(allCaps, []tracker.Issue{issue("1", "Parent")}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("1", "Parent")}, nil)
 	var p pulled
 	if code := e.json(&p, "tracker", "pull", "1"); code != 0 {
 		t.Fatal(code)
@@ -1038,7 +1038,7 @@ func TestTrackerPullParentSameProjectOnly(t *testing.T) {
 	e.globalConfig(map[string]any{"tracker": map[string]any{"kind": "github", "project": "acme/a"}})
 	child := issue("2", "Child")
 	child.Parent = &tracker.IssueRef{Key: "1"}
-	e.tr = fake.New(allCaps, []tracker.Issue{child}, nil)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{child}, nil)
 	e.out.Reset()
 	var c pulled
 	if code := e.json(&c, "tracker", "pull", "2"); code != 0 || c.Items[0].Task.Parent != "" || c.Items[0].Parent != "" {

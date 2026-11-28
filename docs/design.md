@@ -82,10 +82,11 @@ Three layers. Only adapters know a technology.
   internal/forge/       port: Forge interface, PullRequest, Check
   internal/store/       port: Store interface (phase 2)
   internal/tracker/     port: Tracker interface (phase 3); adapters in
-                        exec/, jira/, github/, gitlab/, fake/
+                        exec/, jira/, github/, gitlab/; trackertest/ holds the
+                        contract test and the in-memory double
   internal/forge/github adapter: runs `gh … --json`
   internal/forge/gitlab adapter: runs `glab`
-  internal/forge/fake   adapter: in memory, for tests
+  internal/forge/forgetest in-memory double, for tests
   internal/git/         rev-parse, push, worktree list, merge-tree
   internal/proc/        shell-free, time-limited subprocess
   internal/config/      .claude/rig.json
