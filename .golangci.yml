@@ -22,3 +22,7 @@ formatters:
   enable:
     - gofmt
     - goimports
+issues:
+  new-from-merge-base: origin/main
+  max-issues-per-linter: 0
+  max-same-issues: 0
