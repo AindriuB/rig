@@ -23,7 +23,7 @@ It exists for two reasons:
 
 ## Install
 
-rig needs Go 1.24 or later, `git`, and `gh` (GitHub) or `glab` (GitLab).
+rig needs Go 1.27 or later, `git`, and `gh` (GitHub) or `glab` (GitLab).
 
 ```bash
 go install github.com/AindriuB/rig/cmd/rig@latest
@@ -121,7 +121,15 @@ rig version
 rig events [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
 rig hooks start [--json] [--] <cmd> [args...]
 rig update [--check] [--to <version>] [--json]
+rig help [<command> | --all]
 ```
+
+`rig help`, `rig -h` and `rig --help` print one line per command, under topic
+headings. `rig help <command>` and `rig <command> --help` print that command's
+forms, for example `rig help task`. `rig help --all` prints every form with its
+flags; its text is the stable full list for scripts. Bare `rig`, and a command
+group such as `rig task` with no subcommand, print the same help to stderr and
+exit 2.
 
 `--actor <name>` (alias `--role <name>`) is accepted by the commands above that
 write the store, and by no other. It sets the actor recorded on each event the
@@ -142,7 +150,7 @@ is trimmed; an empty one, one with a control character, or `--actor` and
 | `rig task parent <task> <parent\|none>` | Sets or clears a task's parent. A missing parent or a cycle is refused. | 0; 1 refused, nothing written; 2 on any error |
 | `rig task new --from [<kind>:]<key>` | Creates a task linked to a tracker issue and copies the issue's fields into it. If the issue is already linked, prints that task, with a note on stderr. `--state` must be one of the workflow's intake states. | 0; 1 refused (`--state`); 2 on any error |
 | `rig task link <task> [<kind>:]<key>`, `rig task unlink <task>` | Links an existing task to an issue and refreshes it, or removes the link and keeps the fields. A linked task's owned fields cannot be changed by `rig task set` or `rig task edit`. | 0; 1 refused (issue already linked; task not linked); 2 on any error |
-| `rig task start <slug>`, `rig task finish <task> --sha <sha>` | `start` makes a git worktree and branch `task/<slug>` for a task file and ties the worktree to it. `finish` merges exactly the verified commit into the default branch and removes the worktree. | 0; 1 refused, nothing changed (a merge conflict is aborted); 2 on any error |
+| `rig task start <slug>`, `rig task finish <task> --sha <sha>` | `start` makes a git worktree and branch `task/<slug>` for a task file and ties the worktree to it. `finish` merges exactly the verified commit, given as its full id, into the default branch and removes the worktree. | 0; 1 refused, nothing changed (a merge conflict is aborted); 2 on any error |
 | `rig tracker pull` | Creates linked tasks from one issue, a search or a label, and with `--children` the issue's sub-issues. | 0; 1 `--state` refused; 2 on any error, or if any issue failed |
 | `rig tracker push` | Creates an issue on the tracker for a task that has none, and with `--tree` for its unlinked descendants, then links each. The type comes from the workflow's `tracker.push`. `--dry-run` prints what would be sent. | 0; 1 refused before anything is created; 2 on any other error, including a create that failed part way |
 | `rig tracker refresh` | Re-reads linked issues and overwrites the owned fields of their tasks with the tracker's values. `--dry-run` writes nothing. | 0; 2 on any error, or if any task failed |
@@ -183,6 +191,7 @@ flowchart LR
   rig --> context["rig context"]
   rig --> version["rig version"]
   rig --> update["rig update"]
+  rig --> help["rig help"]
   rig --> pr
   rig --> task
   rig --> finding

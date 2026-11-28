@@ -161,6 +161,14 @@ Tracker:
 Hooks:
   rig hooks start <cmd> [<args>...]         Start long-running work that outlives the hook
       [--json]
+  rig hooks deliver                         Deliver queued hooks' events, at least once
+      [--follow] [--repo <dir>]
+  rig hooks status                          Show queued hooks' runners and parked events
+      [--json] [--repo <dir>]
+  rig hooks retry <hook>                    Release a hook's parked events for another try
+      [--repo <dir>]
+  rig hooks skip <hook> <event>             Drop a parked event so it is never delivered
+      [--repo <dir>]
   rig events                                List events across all tasks, from a cursor
       [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
 
@@ -210,8 +218,14 @@ func (a *app) run(ctx context.Context, args []string) int {
 		cleanupOld(a.executable)
 	}
 	if len(args) == 0 {
-		fmt.Fprint(a.stderr, usage)
+		fmt.Fprint(a.stderr, shortUsage())
 		return 2
+	}
+	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+		if h, ok := commandHelp(args[0]); ok {
+			fmt.Fprint(a.stdout, h)
+			return 0
+		}
 	}
 	switch args[0] {
 	case "push":
@@ -254,10 +268,9 @@ func (a *app) run(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.stdout, version)
 		return 0
 	case "help", "-h", "--help":
-		fmt.Fprint(a.stdout, usage)
-		return 0
+		return a.help(args[1:])
 	}
-	fmt.Fprintf(a.stderr, "rig: unknown command %q\n%s", args[0], usage)
+	fmt.Fprintf(a.stderr, "rig: unknown command %q\n%s", args[0], shortUsage())
 	return 2
 }
 

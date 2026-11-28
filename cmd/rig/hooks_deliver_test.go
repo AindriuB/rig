@@ -1,0 +1,929 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/AindriuB/rig/internal/git"
+	"github.com/AindriuB/rig/internal/hookstate"
+	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/store/gitref"
+	"github.com/AindriuB/rig/internal/workflow"
+)
+
+// call is one run of a queued hook as the fake runner saw it.
+type call struct {
+	argv  []string
+	env   map[string]string
+	event string
+	kind  string
+	task  string // the payload's task id, "" for a repository note
+	dir   string
+}
+
+// fakeRunner stands in for ProcRunner: fn decides each call's result.
+type fakeRunner struct {
+	mu    sync.Mutex
+	dir   string
+	calls []call
+	fn    func(c call) error
+}
+
+func (f *fakeRunner) Run(context.Context, []string, []byte) error { panic("queued hooks use RunHook") }
+
+func (f *fakeRunner) RunHook(_ context.Context, argv []string, stdin []byte, h workflow.HookRun) error {
+	var p struct {
+		Event store.Event
+		Task  map[string]any
+	}
+	if err := json.Unmarshal(stdin, &p); err != nil {
+		return err
+	}
+	c := call{argv: argv, env: map[string]string{}, event: p.Event.ID, kind: p.Event.Kind, dir: f.dir}
+	for _, kv := range h.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		c.env[k] = v
+	}
+	if p.Task != nil {
+		c.task, _ = p.Task["id"].(string)
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, c)
+	f.mu.Unlock()
+	if f.fn != nil {
+		return f.fn(c)
+	}
+	return nil
+}
+
+func (f *fakeRunner) events() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		out = append(out, c.event)
+	}
+	return out
+}
+
+func (f *fakeRunner) reset() {
+	f.mu.Lock()
+	f.calls = nil
+	f.mu.Unlock()
+}
+
+type deliverEnv struct {
+	*hookEnv
+	fake   *fakeRunner
+	sleeps []time.Duration
+
+	takeMu sync.Mutex
+	q      *hookstate.Lease // the runner's lease on hook q, as last taken
+	taken  bool
+}
+
+const queuedHook = `{"name":"q","mode":"queued","on":"kind:*","run":["hook-prog","{short}"]}`
+
+// newDeliverEnv is a repository whose workflow has the given hooks, with
+// the delivery runner and its sleep replaced by fakes.
+func newDeliverEnv(t *testing.T, hooks string) *deliverEnv {
+	t.Helper()
+	e := &deliverEnv{hookEnv: newHookEnv(t, func(string, string) string { return hooks }), fake: &fakeRunner{}}
+	oldRunner, oldSleep := deliverRunner, deliverSleep
+	deliverRunner = func(dir string) workflow.Runner { e.fake.dir = dir; return e.fake }
+	deliverSleep = func(ctx context.Context, d time.Duration) bool {
+		e.sleeps = append(e.sleeps, d)
+		return ctx.Err() == nil
+	}
+	oldLease, oldSave := onLease, afterCursorSave
+	onLease = func(hook string, l *hookstate.Lease) {
+		if hook == "q" {
+			e.takeMu.Lock()
+			e.q = l
+			e.takeMu.Unlock()
+		}
+	}
+	t.Cleanup(func() { deliverRunner, deliverSleep, onLease, afterCursorSave = oldRunner, oldSleep, oldLease, oldSave })
+	return e
+}
+
+func (e *deliverEnv) deliver(ctx context.Context, args ...string) result {
+	e.t.Helper()
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &errOut, cwd: e.repo, now: tick(),
+		getenv: func(k string) string { return e.env[k] }}
+	a.store = a.openStore
+	code := a.run(ctx, append(append([]string{"hooks", "deliver"}, args...), "--repo", e.repo))
+	return result{code, out.String(), errOut.String()}
+}
+
+func (e *deliverEnv) pass() result {
+	e.t.Helper()
+	r := e.deliver(context.Background())
+	if r.code != 0 {
+		e.t.Fatalf("hooks deliver: %+v", r)
+	}
+	return r
+}
+
+func (e *deliverEnv) note(short string) {
+	e.t.Helper()
+	e.mustRig("note", "add", short, "--kind", "decision", "--text", "t")
+}
+
+func (e *deliverEnv) statePath() string {
+	return hookstate.Path(filepath.Join(e.repo, ".git"), "hk", "q")
+}
+
+func (e *deliverEnv) ids(short string) []string {
+	var ids []string
+	for _, ev := range e.events(short) {
+		ids = append(ids, ev.ID)
+	}
+	return ids
+}
+
+func eq(a, b []string) bool { return strings.Join(a, ",") == strings.Join(b, ",") }
+
+func fromStart(h string) string { return strings.Replace(h, `"mode"`, `"from":"start","mode"`, 1) }
+
+// AC1
+func TestDeliverOnePassOnce(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(a)
+	e.note(a)
+	e.note(b)
+	e.pass()
+	got := e.fake.events()
+	if len(got) != 5 {
+		t.Fatalf("%d deliveries, want 5: %v", len(got), got)
+	}
+	var onA []string
+	inA := map[string]bool{}
+	for _, id := range e.ids(a) {
+		inA[id] = true
+	}
+	for _, id := range got {
+		if inA[id] {
+			onA = append(onA, id)
+		}
+	}
+	if !eq(onA, e.ids(a)) {
+		t.Fatalf("task a delivered %v, log %v", onA, e.ids(a))
+	}
+	e.fake.reset()
+	e.pass()
+	if got := e.fake.events(); len(got) != 0 {
+		t.Fatalf("second pass delivered %v", got)
+	}
+}
+
+// AC2
+func TestDeliverParksAfterFiveAttempts(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(a)
+	e.note(a)
+	e.note(b)
+	idsA := e.ids(a)
+	e.fake.fn = func(c call) error {
+		if c.event == idsA[1] {
+			return errors.New("boom")
+		}
+		return nil
+	}
+	e.pass()
+	n := 0
+	for _, id := range e.fake.events() {
+		if id == idsA[1] {
+			n++
+		}
+		if id == idsA[2] {
+			t.Fatal("a's third event was delivered past the parked one")
+		}
+	}
+	if n != 5 {
+		t.Fatalf("%d attempts, want 5", n)
+	}
+	if want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}; len(e.sleeps) != 4 ||
+		e.sleeps[0] != want[0] || e.sleeps[1] != want[1] || e.sleeps[2] != want[2] || e.sleeps[3] != want[3] {
+		t.Fatalf("waits %v, want %v", e.sleeps, want)
+	}
+	delivered := map[string]bool{}
+	for _, c := range e.fake.calls {
+		delivered[c.event] = true
+	}
+	for _, id := range e.ids(b) {
+		if !delivered[id] {
+			t.Fatalf("b's event %s was not delivered", id)
+		}
+	}
+	var taskID string
+	err := hookstate.Update(e.statePath(), func(s *hookstate.State) error {
+		for k, m := range s.Parked {
+			p, ok := m[idsA[1]]
+			if !ok || p.Attempts != 5 || !strings.Contains(p.Reason, "boom") {
+				t.Errorf("parked %v", s.Parked)
+			}
+			taskID = k
+		}
+		delete(s.Parked, taskID)
+		return nil
+	})
+	if err != nil || taskID == "" {
+		t.Fatalf("%v %q", err, taskID)
+	}
+	e.fake.fn = nil
+	e.fake.reset()
+	e.pass()
+	if got := e.fake.events(); !eq(got, idsA[1:]) {
+		t.Fatalf("after unparking got %v, want %v", got, idsA[1:])
+	}
+}
+
+// AC3
+func TestRetryWait(t *testing.T) {
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+	for i, w := range want {
+		if got := retryWait(i + 1); got != w {
+			t.Errorf("retryWait(%d) = %v, want %v", i+1, got, w)
+		}
+	}
+	for _, n := range []int{10, 11, 100, 1 << 30} {
+		if got := retryWait(n); got > 5*time.Minute || n >= 10 && got != 5*time.Minute {
+			t.Errorf("retryWait(%d) = %v", n, got)
+		}
+	}
+}
+
+// AC4
+func TestDeliverKilledMidPass(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	e.note(a)
+	e.note(a)
+	ids := e.ids(a)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.fake.fn = func(c call) error {
+		if c.event == ids[2] {
+			cancel()
+			return ctx.Err()
+		}
+		return nil
+	}
+	if r := e.deliver(ctx); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if got := e.fake.events(); !eq(got, ids) {
+		t.Fatalf("first run %v, want %v", got, ids)
+	}
+	e.fake.fn = nil
+	e.fake.reset()
+	e.pass()
+	got := e.fake.events()
+	if len(got) == 0 || got[len(got)-1] != ids[2] || len(got) > 2 || (len(got) == 2 && got[0] != ids[1]) {
+		t.Fatalf("second run %v: want event 3, and event 2 at most once more", got)
+	}
+	if got[0] == ids[0] {
+		t.Fatalf("event 1 repeated: %v", got)
+	}
+	if len(got) != 1 {
+		t.Fatalf("event 2 was saved after delivery but was repeated: %v", got)
+	}
+}
+
+// AC5
+func TestDeliverNewHookStartsAtTips(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	a := e.newTask("a")
+	e.note(a)
+	e.pass()
+	if got := e.fake.events(); len(got) != 0 {
+		t.Fatalf("a new hook delivered history: %v", got)
+	}
+	e.note(a)
+	e.pass()
+	if got := e.fake.events(); len(got) != 1 {
+		t.Fatalf("got %v, want the one new event", got)
+	}
+	s := newDeliverEnv(t, fromStart(queuedHook))
+	x := s.newTask("x")
+	s.note(x)
+	s.pass()
+	if got := s.fake.events(); !eq(got, s.ids(x)) {
+		t.Fatalf("from start got %v, want %v", got, s.ids(x))
+	}
+}
+
+// AC6
+func TestDeliverDepthAboveMaxDepthIsParked(t *testing.T) {
+	e := newDeliverEnv(t, strings.Replace(fromStart(queuedHook), `"run"`, `"maxDepth":2,"run"`, 1))
+	a := e.newTask("a")
+	e.env["RIG_HOOK_EVENT"], e.env["RIG_HOOK_TASK"], e.env["RIG_HOOK_DEPTH"] = "01ELSEWHERE", a, "2"
+	e.note(a)
+	delete(e.env, "RIG_HOOK_EVENT")
+	ids := e.ids(a)
+	if c := e.events(a)[1].Cause; c == nil || c.Depth != 3 {
+		t.Fatalf("setup: cause %+v", c)
+	}
+	e.pass()
+	if got := e.fake.events(); !eq(got, ids[:1]) {
+		t.Fatalf("delivered %v, want only %v", got, ids[:1])
+	}
+	st, err := hookstate.Load(e.statePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range st.Parked {
+		if p, ok := m[ids[1]]; ok {
+			found = true
+			if p.Reason != "depth 3 exceeds maxDepth 2" {
+				t.Errorf("reason %q", p.Reason)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("not parked: %+v", st.Parked)
+	}
+}
+
+// AC13
+func TestDeliverNoMaxDepthIsUncapped(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	e.env["RIG_HOOK_EVENT"], e.env["RIG_HOOK_TASK"], e.env["RIG_HOOK_DEPTH"] = "01ELSEWHERE", a, "2"
+	e.note(a)
+	delete(e.env, "RIG_HOOK_EVENT")
+	ids := e.ids(a)
+	if c := e.events(a)[1].Cause; c == nil || c.Depth != 3 {
+		t.Fatalf("setup: cause %+v", c)
+	}
+	e.pass()
+	if got := e.fake.events(); !eq(got, ids) {
+		t.Fatalf("delivered %v, want all of %v", got, ids)
+	}
+}
+
+// AC7
+func TestDeliverFiltersByWorkflow(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	st, err := gitref.Open(git.Repo{Dir: e.repo}, store.Options{Actor: "tester", Now: tick()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateTask(context.Background(), store.NewTask{Slug: "o", Initial: "open", Workflow: store.WorkflowRef{Name: "other", Version: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mustRig("note", "add", "--kind", "decision", "--text", "repo")
+	e.pass()
+	byTask := map[string]int{}
+	for _, c := range e.fake.calls {
+		byTask[c.task]++
+	}
+	if byTask[other.ID] != 0 {
+		t.Fatalf("the other workflow's task was delivered: %v", byTask)
+	}
+	if byTask[""] != 1 || len(e.fake.calls) != 2 {
+		t.Fatalf("want a's created event and the repository note, got %v (%s)", byTask, a)
+	}
+}
+
+// AC8
+func TestDeliverRunsInRepositoryRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	argv, _ := json.Marshal([]string{"sh", "-c", `pwd > "$1"; echo "depth=$RIG_HOOK_DEPTH" >> "$1"`, "sh", out})
+	hook := `{"name":"q","mode":"queued","from":"start","on":"kind:created","run":` + string(argv) + `}`
+	e := newHookEnv(t, func(string, string) string { return hook })
+	e.newTask("a")
+	wt := filepath.Join(filepath.Dir(e.repo), "wt")
+	gitc(t, e.repo, "worktree", "add", "-q", "-b", "side", wt)
+	var stdout, stderr bytes.Buffer
+	a := &app{stdout: &stdout, stderr: &stderr, cwd: wt, now: tick(), getenv: func(k string) string { return e.env[k] }}
+	a.store = a.openStore
+	if code := a.run(context.Background(), []string{"hooks", "deliver", "--repo", wt}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("the hook did not run: %v (%s)", err, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	want, _ := filepath.EvalSymlinks(e.repo)
+	got, _ := filepath.EvalSymlinks(lines[0])
+	if got != want || lines[1] != "depth=0" {
+		t.Fatalf("pwd %q depth %q, want %q depth=0", lines[0], lines[1], want)
+	}
+}
+
+// AC9
+func TestDeliverSkipsHookHeldByLiveRunner(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	dir := filepath.Dir(e.statePath())
+	l, err := hookstate.Acquire(dir, "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Release()
+	r := e.pass()
+	if got := e.fake.events(); len(got) != 0 {
+		t.Fatalf("delivered %v while the lease was held", got)
+	}
+	if strings.Count(r.errOut, "skipped") != 1 {
+		t.Fatalf("stderr %q", r.errOut)
+	}
+	if st, _ := hookstate.Load(e.statePath()); st != nil {
+		t.Fatalf("state written: %+v", st)
+	}
+}
+
+// AC10
+func TestDeliverRunsNoInlineHooksAndMoveNoQueuedHook(t *testing.T) {
+	inline := `{"name":"i","on":"kind:*","run":[` + `"INLINE"` + `],"env":["RIG_CMD_HELPER","RIG_CMD_EXIT"]}`
+	exe, _ := os.Executable()
+	b, _ := json.Marshal(exe)
+	e := newDeliverEnv(t, fromStart(queuedHook)+","+strings.Replace(inline, `"INLINE"`, string(b), 1))
+	a := e.newTask("a")
+	e.mustRig("task", "move", a, "stopped", "--reason", "r")
+	if got := e.fake.events(); len(got) != 0 {
+		t.Fatalf("a write ran the queued hook: %v", got)
+	}
+	before := len(e.delivered())
+	if before == 0 {
+		t.Fatal("setup: the inline hook did not run for the writes")
+	}
+	e.pass()
+	if len(e.fake.events()) != len(e.ids(a)) {
+		t.Fatalf("queued deliveries %v", e.fake.events())
+	}
+	if after := len(e.delivered()); after != before {
+		t.Fatalf("deliver ran an inline hook: %d -> %d", before, after)
+	}
+	for _, c := range e.fake.calls {
+		if c.env["RIG_HOOK_NAME"] != "q" {
+			t.Fatalf("hook %q ran", c.env["RIG_HOOK_NAME"])
+		}
+	}
+}
+
+// AC10: a queued hook whose run is the test binary leaves a marker if the
+// inline path runs it; a write must leave none.
+func TestDeliverMoveRunsNoQueuedHookInline(t *testing.T) {
+	exe, _ := os.Executable()
+	b, _ := json.Marshal(exe)
+	hook := `{"name":"q","mode":"queued","on":"kind:*","run":[` + string(b) + `],"env":["RIG_CMD_HELPER","RIG_CMD_EXIT"]}`
+	e := newDeliverEnv(t, hook)
+	a := e.newTask("a")
+	e.mustRig("task", "move", a, "stopped", "--reason", "r")
+	if got := e.delivered(); len(got) != 0 {
+		t.Fatalf("a write ran the queued hook inline: %v", got)
+	}
+}
+
+// brokenState makes hook name's state file invalid JSON.
+func (e *deliverEnv) brokenState(name string) {
+	e.t.Helper()
+	p := hookstate.Path(filepath.Join(e.repo, ".git"), "hk", name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("{not json"), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *deliverEnv) callsBy(name string) int {
+	n := 0
+	e.fake.mu.Lock()
+	defer e.fake.mu.Unlock()
+	for _, c := range e.fake.calls {
+		if c.env["RIG_HOOK_NAME"] == name {
+			n++
+		}
+	}
+	return n
+}
+
+const twoHooks = `{"name":"a","mode":"queued","from":"start","on":"kind:*","run":["x"]},{"name":"b","mode":"queued","from":"start","on":"kind:*","run":["x"]}`
+
+// AC1
+func TestDeliverOneHooksStateErrorDoesNotStopTheRest(t *testing.T) {
+	e := newDeliverEnv(t, twoHooks)
+	e.newTask("t")
+	e.brokenState("a")
+	r := e.deliver(context.Background())
+	if r.code != 2 {
+		t.Fatalf("exit %d, want 2: %+v", r.code, r)
+	}
+	if e.callsBy("b") == 0 || e.callsBy("a") != 0 {
+		t.Fatalf("b %d a %d deliveries", e.callsBy("b"), e.callsBy("a"))
+	}
+	if strings.Count(r.errOut, "rig hooks deliver: a:") != 1 {
+		t.Fatalf("stderr %q", r.errOut)
+	}
+}
+
+// AC2
+func TestDeliverFollowKeepsRunningPastStateError(t *testing.T) {
+	e := newDeliverEnv(t, twoHooks)
+	e.newTask("t")
+	e.brokenState("a")
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &errOut, cwd: e.repo, now: tick(),
+		getenv: func(k string) string { return e.env[k] }}
+	a.store = a.openStore
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- a.run(ctx, []string{"hooks", "deliver", "--follow", "--repo", e.repo}) }()
+	// Passes run at 0 s, 1 s and 2 s.
+	select {
+	case code := <-done:
+		t.Fatalf("runner exited with %d: %s", code, errOut.String())
+	case <-time.After(2500 * time.Millisecond):
+	}
+	if e.callsBy("b") == 0 {
+		t.Fatal("b got nothing")
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if n := strings.Count(errOut.String(), "rig hooks deliver: a:"); n != 1 {
+		t.Fatalf("a's error logged %d times: %q", n, errOut.String())
+	}
+}
+
+// AC3
+func TestDeliverTakenOverLeaseIsDropped(t *testing.T) {
+	dir := t.TempDir()
+	l, err := hookstate.Acquire(dir, "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := json.Marshal(hookstate.Holder{PID: os.Getpid(), Token: "someone-else", Beat: time.Now()})
+	if err := os.WriteFile(filepath.Join(dir, "q.lease"), other, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Touch(); !errors.Is(err, hookstate.ErrTakenOver) {
+		t.Fatalf("Touch = %v, want ErrTakenOver", err)
+	}
+	old := leaseTouchEvery
+	leaseTouchEvery = 5 * time.Millisecond
+	defer func() { leaseTouchEvery = old }()
+	var errOut bytes.Buffer
+	d := &deliverer{a: &app{stderr: &errOut}, leases: map[string]*hookstate.Lease{"q": l}}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() { defer close(done); d.heartbeat(stop) }()
+	waitFor(t, 5*time.Second, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return len(d.leases) == 0 }, "lease dropped")
+	close(stop)
+	<-done
+}
+
+// takeLease replaces hook q's lease with another holder's, through hookstate
+// so each step runs under the lease lock and a heartbeat Touch cannot undo
+// it: the runner's own lease (seen through onLease) is released and the lease
+// acquired anew. It takes over once.
+func (e *deliverEnv) takeLease() {
+	e.t.Helper()
+	e.takeMu.Lock()
+	defer e.takeMu.Unlock()
+	if e.taken || e.q == nil {
+		return
+	}
+	e.taken = true
+	if err := e.q.Release(); err != nil {
+		e.t.Error(err)
+		return
+	}
+	other, err := hookstate.Acquire(filepath.Dir(e.statePath()), "q")
+	if err != nil {
+		e.t.Error(err)
+		return
+	}
+	e.t.Cleanup(func() { other.Release() })
+}
+
+// takeoverSetup is hook q with its state created and two events pending.
+func takeoverSetup(t *testing.T) (*deliverEnv, []byte) {
+	t.Helper()
+	e := newDeliverEnv(t, queuedHook)
+	a := e.newTask("a")
+	e.pass()
+	e.note(a)
+	e.note(a)
+	before, err := os.ReadFile(e.statePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, before
+}
+
+func (e *deliverEnv) assertNoWrite(before []byte) {
+	e.t.Helper()
+	after, err := os.ReadFile(e.statePath())
+	if err != nil || !bytes.Equal(before, after) {
+		e.t.Fatalf("state changed after a takeover: %v\nbefore %s\nafter  %s", err, before, after)
+	}
+}
+
+// AC6
+func TestDeliverTakeoverMidPassWritesNothing(t *testing.T) {
+	e, before := takeoverSetup(t)
+	old := leaseTouchEvery
+	leaseTouchEvery = time.Hour
+	defer func() { leaseTouchEvery = old }()
+	e.fake.reset()
+	e.fake.fn = func(call) error { e.takeLease(); return nil }
+	r := e.deliver(context.Background())
+	if r.code != 0 {
+		t.Fatalf("exit %d, want 0: %+v", r.code, r)
+	}
+	if n := len(e.fake.events()); n != 1 {
+		t.Fatalf("%d programs ran, want 1", n)
+	}
+	e.assertNoWrite(before)
+	if n := strings.Count(r.errOut, "taken over"); n != 1 || strings.Count(r.errOut, "\n") != 1 {
+		t.Fatalf("stderr %q, want one takeover line", r.errOut)
+	}
+}
+
+func cursorCountOf(t *testing.T, state []byte) int {
+	t.Helper()
+	var s hookstate.State
+	if err := json.Unmarshal(state, &s); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	if s.Cursor != nil {
+		for _, p := range s.Cursor.Logs {
+			n += p.Count
+		}
+	}
+	return n
+}
+
+func cursorCount(t *testing.T, path string) int {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cursorCountOf(t, b)
+}
+
+// AC7
+func TestDeliverTakeoverSeenByHeartbeatStopsBacklog(t *testing.T) {
+	e, before := takeoverSetup(t)
+	old := leaseTouchEvery
+	leaseTouchEvery = 10 * time.Millisecond
+	defer func() { leaseTouchEvery = old }()
+	e.fake.reset()
+	// The takeover lands after the first event's cursor save succeeded and
+	// before the second program: the heartbeat drops the lease meanwhile.
+	// Only the R2 check before d.deliver can stop the second program.
+	afterCursorSave = func(string) { e.takeLease(); time.Sleep(300 * time.Millisecond) }
+	r := e.deliver(context.Background())
+	if r.code != 0 {
+		t.Fatalf("exit %d, want 0: %+v", r.code, r)
+	}
+	if n := len(e.fake.events()); n != 1 {
+		t.Fatalf("%d programs ran, want 1", n)
+	}
+	if got, want := cursorCount(t, e.statePath()), cursorCountOf(t, before)+1; got != want {
+		t.Fatalf("cursor at %d events, want %d (the first event's)", got, want)
+	}
+	if n := strings.Count(r.errOut, "taken over"); n != 1 {
+		t.Fatalf("stderr %q, want one takeover line", r.errOut)
+	}
+}
+
+// breakWrites makes the next write of the state file at path fail: a
+// directory where the file was (Unix; chmod on the directory would also stop
+// the lease being released), a read-only file on Windows.
+func breakWrites(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if err := os.Chmod(path, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(path, 0o644) })
+		return
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AC8
+func TestDeliverFailedStateWriteExitsTwo(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		programs int // runs of the program before the write fails
+		fail     bool
+	}{{"save", 1, false}, {"park", deliverAttempts, true}} {
+		for _, mode := range []string{"oneshot", "follow"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				e := newDeliverEnv(t, queuedHook)
+				a := e.newTask("a")
+				e.pass()
+				e.note(a)
+				broken := false
+				e.fake.reset()
+				e.fake.fn = func(call) error {
+					if !broken {
+						broken = true
+						breakWrites(t, e.statePath())
+					}
+					if tc.fail {
+						return errors.New("boom")
+					}
+					return nil
+				}
+				args := []string{}
+				if mode == "follow" {
+					args = append(args, "--follow")
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				defer cancel()
+				r := e.deliver(ctx, args...)
+				if r.code != 2 || ctx.Err() != nil {
+					t.Fatalf("exit %d (timed out %v), want 2: %s", r.code, ctx.Err() != nil, r.errOut)
+				}
+				if n := len(e.fake.events()); n != tc.programs {
+					t.Fatalf("%d programs ran, want %d", n, tc.programs)
+				}
+				if _, err := os.Stat(filepath.Join(filepath.Dir(e.statePath()), "q.lease")); !os.IsNotExist(err) {
+					t.Fatalf("lease not released: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// AC9
+func TestDeliverFollowLogsLeaseErrorOnce(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	e.newTask("a")
+	dir := filepath.Dir(e.statePath())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		lease := filepath.Join(dir, "q.lease")
+		if err := os.WriteFile(lease, []byte("{not json"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(lease, 0o644) })
+	} else {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores directory modes")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "q.lease.lock"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	}
+	_, err1 := hookstate.Acquire(dir, "q")
+	_, err2 := hookstate.Acquire(dir, "q")
+	if err1 == nil || err2 == nil || err1.Error() == err2.Error() {
+		t.Fatalf("setup: want two failures with different text, got %v and %v", err1, err2)
+	}
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &errOut, cwd: e.repo, now: tick(),
+		getenv: func(k string) string { return e.env[k] }}
+	a.store = a.openStore
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- a.run(ctx, []string{"hooks", "deliver", "--follow", "--repo", e.repo}) }()
+	// Passes run at 0 s, 1 s and 2 s.
+	select {
+	case code := <-done:
+		t.Fatalf("runner exited with %d: %s", code, errOut.String())
+	case <-time.After(2500 * time.Millisecond):
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if n := strings.Count(errOut.String(), "rig hooks deliver: q:"); n != 1 {
+		t.Fatalf("the lease error was logged %d times: %q", n, errOut.String())
+	}
+}
+
+// The runner's environment and the lease heartbeat.
+func TestDeliverEnvAndHeartbeat(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	old := leaseTouchEvery
+	leaseTouchEvery = 10 * time.Millisecond
+	defer func() { leaseTouchEvery = old }()
+	dir := filepath.Dir(e.statePath())
+	var first, last time.Time
+	e.fake.fn = func(call) error {
+		first, _, _ = hookstate.Beat(dir, "q")
+		time.Sleep(200 * time.Millisecond)
+		last, _, _ = hookstate.Beat(dir, "q")
+		return nil
+	}
+	e.pass()
+	if !last.After(first) {
+		t.Fatalf("no heartbeat during the hook: %v then %v", first, last)
+	}
+	c := e.fake.calls[0]
+	if c.env["RIG_HOOK_DEPTH"] != "0" || c.env["RIG_ACTOR"] != "hook:q" || c.env["RIG_HOOK_NAME"] != "q" || c.env["RIG_HOOK_TASK"] == "" || c.env["RIG_HOOK_EVENT"] != c.event {
+		t.Fatalf("env %v", c.env)
+	}
+	if c.argv[1] != a {
+		t.Fatalf("argv %v: {short} not substituted", c.argv)
+	}
+	if want, _ := filepath.EvalSymlinks(e.repo); c.dir != want && c.dir != e.repo {
+		t.Fatalf("runner dir %q, want %q", c.dir, e.repo)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "q.lease")); !os.IsNotExist(err) {
+		t.Fatalf("lease not released: %v", err)
+	}
+}
+
+// AC11
+func TestDeliverFollowDeliversAndExitsOnSIGTERM(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGTERM")
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	argv, _ := json.Marshal([]string{"sh", "-c", `cat >> "$1"; echo >> "$1"`, "sh", out})
+	hook := `{"name":"q","mode":"queued","on":"kind:*","run":` + string(argv) + `}`
+	e := newHookEnv(t, func(string, string) string { return hook })
+	a := e.newTask("a")
+	statePath := hookstate.Path(filepath.Join(e.repo, ".git"), "hk", "q")
+	bin := filepath.Join(t.TempDir(), "rig")
+	if b, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, b)
+	}
+	cmd := exec.Command(bin, "hooks", "deliver", "--follow", "--repo", e.repo)
+	cmd.Env = append(os.Environ(), "RIG_WORKFLOW="+e.env["RIG_WORKFLOW"], "RIG_ACTOR=tester", "HOME="+t.TempDir())
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	defer func() { cmd.Process.Kill() }()
+	lease := filepath.Join(filepath.Dir(statePath), "q.lease")
+	waitFor(t, 10*time.Second, func() bool { _, err := os.Stat(lease); return err == nil }, "lease")
+	waitFor(t, 5*time.Second, func() bool { st, _ := hookstate.Load(statePath); return st != nil && st.Cursor != nil }, "baseline")
+	start := time.Now()
+	e.mustRig("note", "add", a, "--kind", "decision", "--text", "t")
+	waitFor(t, 3*time.Second, func() bool { b, _ := os.ReadFile(out); return len(b) > 0 }, "delivery")
+	t.Logf("delivered after %v", time.Since(start))
+	cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("exit: %v\n%s", err, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("did not exit on SIGTERM")
+	}
+	if _, err := os.Stat(lease); !os.IsNotExist(err) {
+		t.Fatalf("lease file remains: %v", err)
+	}
+}
+
+func waitFor(t *testing.T, d time.Duration, ok func() bool, what string) {
+	t.Helper()
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}

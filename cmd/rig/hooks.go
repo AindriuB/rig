@@ -9,17 +9,28 @@ import (
 	"github.com/AindriuB/rig/internal/proc"
 )
 
-const hooksUsage = "usage: rig hooks start [--json] [--] <cmd> [args...]"
+const (
+	hooksDeliverUsage = "usage: rig hooks deliver [--follow] [--repo <dir>]"
+	hooksStartUsage   = "usage: rig hooks start [--json] [--] <cmd> [args...]"
+)
 
-func (a *app) hooks(_ context.Context, args []string) int {
+func (a *app) hooks(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return a.fail("hooks", "%s", hooksUsage)
+		return a.groupHelp("hooks", "")
 	}
 	switch args[0] {
+	case "deliver":
+		return a.hooksDeliver(ctx, args[1:])
 	case "start":
 		return a.hooksStart(args[1:])
+	case "status":
+		return a.hooksStatus(ctx, args[1:])
+	case "retry":
+		return a.hooksRetry(ctx, args[1:])
+	case "skip":
+		return a.hooksSkip(ctx, args[1:])
 	}
-	return a.fail("hooks", "unknown subcommand %q\n%s", args[0], hooksUsage)
+	return a.groupHelp("hooks", args[0])
 }
 
 // hooksStart starts a detached program without the RIG_HOOK_* variables and
@@ -39,7 +50,7 @@ func (a *app) hooksStart(args []string) int {
 		}
 	}
 	if len(args) == 0 {
-		return a.fail("hooks start", "no command given; %s", hooksUsage)
+		return a.fail("hooks start", "no command given; %s", hooksStartUsage)
 	}
 	pid, refused, err := proc.Start(proc.Options{Dir: a.cwd}, args[0], args[1:]...)
 	if err != nil {

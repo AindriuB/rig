@@ -58,10 +58,33 @@ func Load(path string) (*State, error) {
 	if s.Format != Format {
 		return nil, fmt.Errorf("read hook state %s: format %d is not one this rig reads", path, s.Format)
 	}
+	if s.Cursor != nil {
+		if s.Cursor.Format != store.CursorFormat {
+			return nil, fmt.Errorf("read hook state %s: cursor format %d is not one this rig reads", path, s.Cursor.Format)
+		}
+		if s.Cursor.Logs == nil {
+			s.Cursor.Logs = map[string]store.LogPos{}
+		}
+	}
 	if s.Parked == nil {
 		s.Parked = map[string]map[string]Parked{}
 	}
 	return &s, nil
+}
+
+// LoadLocked is Load under the same lock Update holds, so a read never lands
+// between an Update's temporary file and its rename (which fails on Windows
+// while the file is open). A missing state directory returns nil and no error.
+func LoadLocked(path string) (*State, error) {
+	if _, err := os.Stat(filepath.Dir(path)); os.IsNotExist(err) {
+		return nil, nil
+	}
+	unlock, err := lockFile(path + ".lock")
+	if err != nil {
+		return nil, fmt.Errorf("read hook state: %w", err)
+	}
+	defer unlock()
+	return Load(path)
 }
 
 // Update reads the state (a new one if none), applies fn and writes the
