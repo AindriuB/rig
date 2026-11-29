@@ -83,13 +83,13 @@ func (a *app) trackerPush(ctx context.Context, args []string) int {
 		TreeViews:   treeViews,
 		OwnedValues: ownedValues,
 		CheckKey:    checkIssueKey,
-		Task:        pos[0],
-		Tree:        *tree,
-		DryRun:      *dry,
+		OnMessage: func(m string) {
+			_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, m)
+		},
+		Task:   pos[0],
+		Tree:   *tree,
+		DryRun: *dry,
 	})
-	for _, m := range res.Messages {
-		_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, m)
-	}
 	var se *trackersync.StoreError
 	switch {
 	case errors.As(err, &se):

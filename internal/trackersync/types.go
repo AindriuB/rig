@@ -31,6 +31,10 @@ type Input struct {
 	OwnedValues  func(*workflow.Workflow, tracker.Issue, []string) map[string]any
 	CheckKey     func(what, key string) error
 
+	// OnMessage, when set, is called with each message as it arises, in
+	// order. Result.Messages holds the same messages either way.
+	OnMessage func(string)
+
 	Task   string
 	Tree   bool
 	DryRun bool

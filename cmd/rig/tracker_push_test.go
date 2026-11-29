@@ -1494,3 +1494,37 @@ func TestTrackerPushMarkerFoundChildResumesAttach(t *testing.T) {
 		})
 	}
 }
+
+// creatingTracker snapshots stderr at each Create call.
+type creatingTracker struct {
+	tracker.Tracker
+	onCreate func()
+}
+
+func (c creatingTracker) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
+	c.onCreate()
+	return c.Tracker.Create(ctx, ni)
+}
+
+// AC4: the possible-duplicate warning reaches stderr before the Create that
+// follows it runs, not after Push returns.
+func TestTrackerPushWarnsBeforeCreate(t *testing.T) {
+	e := newPushEnv(t, pushCaps)
+	epic := e.task("epic", "")
+	e.fk.FailCreateN = 1
+	if code := e.run("tracker", "push", epic); code != 2 {
+		t.Fatalf("exit %d", code)
+	}
+	e.fk.FailCreateN = 0
+	e.err.Reset()
+	base := e.a.now()
+	e.a.now = func() time.Time { return base.Add(pushSettle + time.Minute) }
+	var seen string
+	e.tr = creatingTracker{Tracker: e.fk, onCreate: func() { seen = e.err.String() }}
+	if code := e.run("tracker", "push", epic); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.err.String())
+	}
+	if !strings.Contains(seen, "duplicate is possible") {
+		t.Fatalf("stderr at Create: %q", seen)
+	}
+}
