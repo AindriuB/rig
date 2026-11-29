@@ -49,7 +49,7 @@ func TestHelpScreenLayout(t *testing.T) {
 		{head: "  rig next", desc: "List the tasks that are ready to work on"},
 		{head: "  rig context <task>", desc: "Print the context an agent needs for a task"},
 		{head: "  rig status", desc: "Show a summary of tasks by state"},
-		{head: "  rig push <task-id|branch>", desc: "Push a task or record branch to origin"},
+		{head: "  rig push <task|branch>", desc: "Push a task or record branch to origin"},
 		{head: "  rig pr <subcommand>", desc: "View, list, open and wait for pull requests"},
 		{head: "  rig tracker <subcommand>", desc: "Pull, push, refresh and report tracker issues"},
 		{head: "  rig hooks <subcommand>", desc: "Start, deliver and inspect queued hooks"},

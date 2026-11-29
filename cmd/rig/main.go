@@ -94,7 +94,7 @@ Tasks:
       --field <name>=<value>... [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig task count <task> <counter>           Increment a task counter
       [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-  rig task start <slug>                     Create the task's branch and worktree
+  rig task start <task>                     Create the task's branch and worktree
       [--task-file <path>] [--json] [--repo <dir>]
   rig task finish <task>                    Merge a task's verified commit, remove worktree
       --sha <sha> [--json] [--repo <dir>]
@@ -129,7 +129,7 @@ Planning:
       [--json]
 
 Branches and pull requests:
-  rig push <task-id|branch>                 Push a task or record branch to origin
+  rig push <task|branch>                    Push a task or record branch to origin
       [--worktree <path>]
   rig pr view                               Show a pull request
       [<pr|branch> | --task <id>] [--json] [--repo <dir>]
@@ -162,7 +162,7 @@ Hooks:
   rig hooks start <cmd> [<args>...]         Start long-running work that outlives the hook
       [--json]
   rig hooks deliver                         Deliver queued hooks' events, at least once
-      [--follow] [--repo <dir>]
+      [--follow | --json] [--repo <dir>]
   rig hooks status                          Show queued hooks' runners and parked events
       [--json] [--repo <dir>]
   rig hooks retry <hook>                    Release a hook's parked events for another try
