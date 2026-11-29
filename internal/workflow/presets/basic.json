@@ -7,12 +7,14 @@
     "open":    { "action": "start" },
     "active":  { "action": "finish" },
     "done":    { "final": true },
+    "dropped": { "final": true, "drop": true },
     "stopped": { "action": "decide", "who": "human" }
   },
   "transitions": [
     { "from": "open", "to": "active" },
     { "from": "active", "to": "done" },
     { "from": "*", "to": "stopped", "takes": "reason" },
+    { "from": "*", "to": "dropped", "takes": "reason" },
     { "from": "stopped", "to": "$previous" }
   ],
   "findings": {

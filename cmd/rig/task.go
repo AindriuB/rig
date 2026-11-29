@@ -53,6 +53,8 @@ func (a *app) task(ctx context.Context, args []string) int {
 		return a.taskList(ctx, rest)
 	case "move":
 		return a.taskMove(ctx, rest)
+	case "drop":
+		return a.taskDrop(ctx, rest)
 	case "set":
 		return a.taskSet(ctx, rest)
 	case "count":

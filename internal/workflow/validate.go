@@ -73,6 +73,7 @@ func (w *Workflow) Validate() []Problem {
 		add("states", "declares no states")
 	}
 	bound := false
+	var dropper string
 	for _, n := range names {
 		s := w.States[n]
 		path := "states." + n
@@ -84,6 +85,16 @@ func (w *Workflow) Validate() []Problem {
 		}
 		if s.Final && s.ShaBound {
 			add(path+".shaBound", "a final state cannot be sha-bound")
+		}
+		if s.Drop {
+			if !s.Final {
+				add(path+".drop", "a drop state must be final")
+			}
+			if dropper != "" {
+				add(path+".drop", "state %q is already the drop state; only one state may set it", dropper)
+			} else {
+				dropper = n
+			}
 		}
 		bound = bound || s.ShaBound
 	}
@@ -168,6 +179,9 @@ func (w *Workflow) Validate() []Problem {
 		case "", TakesSha, TakesPR, TakesReason:
 		default:
 			add(path+".takes", "is %q; want %q, %q or %q", tr.Takes, TakesSha, TakesPR, TakesReason)
+		}
+		if dropper != "" && tr.To == dropper && tr.Takes != TakesReason {
+			add(path+".takes", "a transition into the drop state %q must take %q", dropper, TakesReason)
 		}
 		if tr.Count != "" && !counters[tr.Count] {
 			add(path+".count", "counter %q is not declared", tr.Count)
