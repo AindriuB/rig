@@ -40,6 +40,7 @@ var shortSections = []shortSection{
 		{"rig events", "List events across all tasks, from a cursor"},
 	}},
 	{"Setup:", []shortEntry{
+		{"rig init --template <name>", "Write a starter workflow file"},
 		{"rig config <subcommand>", "Get, set and list config values"},
 		{"rig login [<service>]", "Log in to github, gitlab or jira, or show login status"},
 		{"rig logout <service>", "Log out of jira; github/gitlab print the gh/glab command"},

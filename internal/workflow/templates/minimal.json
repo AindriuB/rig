@@ -1,0 +1,18 @@
+{
+  "name": "minimal",
+  "version": 1,
+  "initial": "open",
+  "branch": "task/{short}-{slug}",
+  "states": {
+    "open":    { "action": "work" },
+    "done":    { "final": true },
+    "dropped": { "final": true, "drop": true }
+  },
+  "transitions": [
+    { "from": "open", "to": "done" },
+    { "from": "open", "to": "dropped", "takes": "reason" }
+  ],
+  "findings": {
+    "severities": ["blocking", "info"]
+  }
+}
