@@ -413,7 +413,10 @@ func TestDeliverExitCodeAfterPark(t *testing.T) {
 	if r := e.deliver(context.Background()); r.code != 0 {
 		t.Fatalf("nothing new parked: %+v", r)
 	}
-	// An exit-2 cause wins over a park.
+}
+
+// AC1
+func TestDeliverExitCodeExit2CauseWinsOverPark(t *testing.T) {
 	f := newDeliverEnv(t, twoHooks)
 	f.newTask("t")
 	f.brokenState("a")
@@ -454,6 +457,11 @@ func TestDeliverJSON(t *testing.T) {
 		!strings.Contains(p["reason"].(string), "boom") {
 		t.Fatalf("parked item %v", p)
 	}
+}
+
+// AC2
+func TestDeliverJSONFollowIsUsageError(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
 	if r := e.deliver(context.Background(), "--json", "--follow"); r.code != 2 {
 		t.Fatalf("--json --follow exit %d", r.code)
 	}
