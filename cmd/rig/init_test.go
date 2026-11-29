@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -116,12 +115,42 @@ func TestInitIgnoresDotRig(t *testing.T) {
 	if !strings.Contains(string(gi), "/.rig/") {
 		t.Errorf(".gitignore lacks /.rig/: %q", gi)
 	}
-	st, err := exec.Command("git", "-C", repo, "status", "--porcelain", "--untracked-files=all").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := gitc(t, repo, "status", "--porcelain", "--untracked-files=all")
 	if strings.Contains(string(st), ".rig") {
 		t.Errorf(".rig shows in git status:\n%s", st)
+	}
+}
+
+func TestInitRefusesSymlinkedGitignore(t *testing.T) {
+	repo, _ := newRepo(t)
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, []byte("orig\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(repo, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal"}); code == 0 {
+		t.Fatal("init succeeded through a symlinked .gitignore")
+	}
+	if got, _ := os.ReadFile(target); string(got) != "orig\n" {
+		t.Errorf("target modified: %q", got)
+	}
+}
+
+func TestInitRefusesSymlinkedRigDir(t *testing.T) {
+	repo, _ := newRepo(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(repo, ".rig")); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal"}); code == 0 {
+		t.Fatal("init succeeded through a symlinked .rig")
+	}
+	if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+		t.Errorf("files written outside the repo: %v", ents)
 	}
 }
 
@@ -133,11 +162,8 @@ func TestInitLeavesGitignoreWhenRigTracked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, ".rig", "keep"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"add", ".rig/keep"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "track"}} {
-		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
+	gitc(t, repo, "add", ".rig/keep")
+	gitc(t, repo, "commit", "-qm", "track")
 	if err := os.RemoveAll(filepath.Join(repo, ".rig")); err != nil {
 		t.Fatal(err)
 	}

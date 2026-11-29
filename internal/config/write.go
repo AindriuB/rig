@@ -213,6 +213,9 @@ func (l *Layers) makeLocalDir() error { return MakeLocalDir(l.root) }
 // directory and nothing under it is tracked, /.rig/ is added to
 // <root>/.gitignore unless a line there already ignores it.
 func MakeLocalDir(root string) error {
+	if err := checkLocalPaths(root); err != nil {
+		return err
+	}
 	dir := filepath.Join(root, Dir)
 	if _, err := os.Stat(dir); err == nil {
 		return nil
@@ -269,25 +272,32 @@ func addIgnoreLine(path string) error {
 // repository can ship these as symlinks, and writing through one would reach
 // outside the repository.
 func (l *Layers) checkLocalFiles() error {
-	check := func(path string, wantDir bool) error {
-		fi, err := os.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if (wantDir && !fi.IsDir()) || (!wantDir && !fi.Mode().IsRegular()) {
-			return fmt.Errorf("refusing to write: %s is not a regular %s", path,
-				map[bool]string{true: "directory", false: "file"}[wantDir])
-		}
+	if err := checkLocalPaths(l.root); err != nil {
+		return err
+	}
+	return checkRegular(l.localPath, false)
+}
+
+// checkLocalPaths refuses when <root>/.rig or <root>/.gitignore exists and is
+// a symlink or the wrong kind of file.
+func checkLocalPaths(root string) error {
+	if err := checkRegular(filepath.Join(root, Dir), true); err != nil {
+		return err
+	}
+	return checkRegular(filepath.Join(root, ".gitignore"), false)
+}
+
+func checkRegular(path string, wantDir bool) error {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err := check(filepath.Join(l.root, Dir), true); err != nil {
+	if err != nil {
 		return err
 	}
-	if err := check(l.localPath, false); err != nil {
-		return err
+	if (wantDir && !fi.IsDir()) || (!wantDir && !fi.Mode().IsRegular()) {
+		return fmt.Errorf("refusing to write: %s is not a regular %s", path,
+			map[bool]string{true: "directory", false: "file"}[wantDir])
 	}
-	return check(filepath.Join(l.root, ".gitignore"), false)
+	return nil
 }
