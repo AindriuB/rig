@@ -103,3 +103,25 @@ func TestTryUnreachableStateNamedByGate(t *testing.T) {
 		t.Errorf("%+v", rep)
 	}
 }
+
+func TestTryUnreachedStateNamedByTrackerReport(t *testing.T) {
+	rep := tryFile(t, `{"name":"x","version":1,"initial":"a",
+ "states":{"a":{},"b":{},"done":{"final":true},"merged":{"final":true}},
+ "transitions":[{"from":"a","to":"b"},{"from":"b","to":"done"}],
+ "tracker":{"report":{"status":{"merged":"Done","done":"Done"}}},
+ "findings":{"severities":["p1"]}}`)
+	if rep.OK() || len(rep.Unreached) != 1 || rep.Unreached[0] != "merged" {
+		t.Errorf("%+v", rep)
+	}
+}
+
+func TestTryUnreachedStateWithShaBoundInitial(t *testing.T) {
+	rep := tryFile(t, `{"name":"x","version":1,"initial":"a",
+ "states":{"a":{"shaBound":true},"b":{},"c":{},"done":{"final":true}},
+ "onNewCommit":"c",
+ "transitions":[{"from":"a","to":"b","takes":"sha"},{"from":"b","to":"done"},{"from":"c","to":"a","takes":"sha"}],
+ "findings":{"severities":["p1"]}}`)
+	if rep.OK() || len(rep.Unreached) != 1 || rep.Unreached[0] != "c" {
+		t.Errorf("%+v", rep)
+	}
+}

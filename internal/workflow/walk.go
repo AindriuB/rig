@@ -88,15 +88,30 @@ type walker struct {
 // problems are states no move reaches is walked all the same, and those
 // states are reported; any other problem is returned as an *InvalidError.
 func (w *Workflow) Try(ctx context.Context, sc Scratch) (TryReport, error) {
-	sw := w
-	if ps := w.Validate(); len(ps) > 0 {
-		sw = w.withoutUnreached()
-		if ps := sw.Validate(); len(ps) > 0 {
-			return TryReport{}, &InvalidError{Name: w.Name, Problems: ps}
+	var bad []Problem
+	for _, p := range w.Validate() {
+		if !strings.HasPrefix(p.Message, "is not reachable from ") {
+			bad = append(bad, p)
 		}
 	}
+	if len(bad) > 0 {
+		return TryReport{}, &InvalidError{Name: w.Name, Problems: bad}
+	}
+	// Check refuses a workflow with an unreachable state, so the walker
+	// gets a copy with one extra move from the initial state to each such
+	// state. Every reference to those states stays valid, and the walk, which
+	// follows only the moves of w, never takes the extra moves.
+	sw := w
+	if gone := w.unreachable(); len(gone) > 0 {
+		c := *w
+		c.AllTransitions = slices.Clone(w.AllTransitions)
+		for _, n := range gone {
+			c.AllTransitions = append(c.AllTransitions, Transition{From: StateList{w.Initial}, To: n, Takes: TakesReason})
+		}
+		sw = &c
+	}
 	wk := &walker{w: sw, sc: sc, args: Args{Sha: "0000000000000000000000000000000000000000", PR: 1, Reason: "try"}, field: map[string]any{}}
-	for _, tr := range sw.AllTransitions {
+	for _, tr := range w.AllTransitions {
 		for _, g := range tr.Gates {
 			if g.Kind == GateFieldSet {
 				wk.field[g.Field] = "x"
@@ -108,12 +123,12 @@ func (w *Workflow) Try(ctx context.Context, sc Scratch) (TryReport, error) {
 		state string
 		path  []step
 	}
-	seen := map[string]bool{sw.Initial: true}
-	queue := []item{{state: sw.Initial}}
+	seen := map[string]bool{w.Initial: true}
+	queue := []item{{state: w.Initial}}
 	for len(queue) > 0 {
 		it := queue[0]
 		queue = queue[1:]
-		for _, tr := range sw.Transitions(it.state) {
+		for _, tr := range w.Transitions(it.state) {
 			m := TryMove{From: it.state, To: tr.To, Takes: tr.Takes}
 			chk := tr
 			chk.Gates = nil
@@ -173,59 +188,6 @@ func (w *Workflow) Try(ctx context.Context, sc Scratch) (TryReport, error) {
 		}
 	}
 	return rep, nil
-}
-
-// withoutUnreached returns a copy of w with the states no move reaches, the
-// transitions through them and the hooks removed.
-func (w *Workflow) withoutUnreached() *Workflow {
-	gone := w.unreachable()
-	c := *w
-	c.Hooks = nil
-	if slices.Contains(gone, c.OnNewCommit) {
-		c.OnNewCommit = w.Initial
-	}
-	c.States = map[string]State{}
-	for n, s := range w.States {
-		if !slices.Contains(gone, n) {
-			c.States[n] = s
-		}
-	}
-	c.AllTransitions = nil
-	for _, tr := range w.AllTransitions {
-		if slices.Contains(gone, tr.To) {
-			continue
-		}
-		var from StateList
-		for _, f := range tr.From {
-			if !slices.Contains(gone, f) {
-				from = append(from, f)
-			}
-		}
-		if len(from) == 0 {
-			continue
-		}
-		tr.From = from
-		tr.Gates = slices.Clone(tr.Gates)
-		for i, g := range tr.Gates {
-			// Gates on the outside world are assumed, so a state they name
-			// that was removed is pointed at the initial state to keep the
-			// copy valid.
-			if slices.Contains(gone, g.State) {
-				tr.Gates[i].State = w.Initial
-			}
-			if slices.ContainsFunc(g.States, func(n string) bool { return slices.Contains(gone, n) }) {
-				ns := slices.Clone(g.States)
-				for k, n := range ns {
-					if slices.Contains(gone, n) {
-						ns[k] = w.Initial
-					}
-				}
-				tr.Gates[i].States = ns
-			}
-		}
-		c.AllTransitions = append(c.AllTransitions, tr)
-	}
-	return &c
 }
 
 // replay creates a scratch task at the initial state and takes path.
