@@ -1092,3 +1092,110 @@ func waitFor(t *testing.T, d time.Duration, ok func() bool, what string) {
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }
+
+// hookNameOf is the hook a fake-runner call was made for.
+func hookNameOf(c call) string { return c.env["RIG_HOOK_NAME"] }
+
+// AC1 (task 78)
+func TestDeliverFailingHookDoesNotDelayAnother(t *testing.T) {
+	e := newDeliverEnv(t, twoHooks)
+	e.newTask("t")
+	bRan := make(chan struct{})
+	var once sync.Once
+	var mu sync.Mutex
+	bBeforePark := false
+	e.fake.fn = func(c call) error {
+		if hookNameOf(c) == "b" {
+			once.Do(func() { close(bRan) })
+			return nil
+		}
+		return errors.New("boom")
+	}
+	// a's retry wait lasts until b has run; it gives up after 5 s.
+	deliverSleep = func(ctx context.Context, _ time.Duration) bool {
+		select {
+		case <-bRan:
+			mu.Lock()
+			bBeforePark = true
+			mu.Unlock()
+		case <-time.After(5 * time.Second):
+		case <-ctx.Done():
+			return false
+		}
+		return true
+	}
+	r := e.deliver(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if !bBeforePark {
+		t.Fatalf("b did not run while a was retrying: %+v", r)
+	}
+	if r.code != 1 || e.callsBy("a") != deliverAttempts {
+		t.Fatalf("exit %d, a ran %d times: %+v", r.code, e.callsBy("a"), r)
+	}
+}
+
+// AC3 (task 78)
+func TestDeliverExitCodeIsHighestOfWorkers(t *testing.T) {
+	e := newDeliverEnv(t, twoHooks)
+	e.newTask("t")
+	e.fake.fn = func(c call) error {
+		if hookNameOf(c) == "a" {
+			return errors.New("boom")
+		}
+		return nil
+	}
+	if r := e.deliver(context.Background()); r.code != 1 {
+		t.Fatalf("a parked, b clean: %+v", r)
+	}
+	e.brokenState("b")
+	e.note(e.newTask("u"))
+	if r := e.deliver(context.Background()); r.code != 2 {
+		t.Fatalf("a parked, b broken: %+v", r)
+	}
+}
+
+// AC5 (task 78)
+func TestDeliverFollowCancelReleasesEveryLeaseOnce(t *testing.T) {
+	e := newDeliverEnv(t, twoHooks)
+	e.newTask("t")
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &syncWriter{w: &errOut}, cwd: e.repo, now: tick(),
+		getenv: func(k string) string { return e.env[k] }}
+	a.store = a.openStore
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- a.run(ctx, []string{"hooks", "deliver", "--follow", "--repo", e.repo}) }()
+	waitFor(t, 5*time.Second, func() bool { return e.callsBy("a") > 0 && e.callsBy("b") > 0 }, "both hooks to deliver")
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("runner did not return after cancel")
+	}
+	dir := filepath.Dir(hookstate.Path(filepath.Join(e.repo, ".git"), "hk", "a"))
+	for _, n := range []string{"a", "b"} {
+		if _, err := os.Stat(filepath.Join(dir, n+".lease")); !os.IsNotExist(err) {
+			t.Fatalf("lease %s not released: %v", n, err)
+		}
+	}
+	if strings.Contains(errOut.String(), "release lease") {
+		t.Fatalf("release failed: %q", errOut.String())
+	}
+}
+
+// syncWriter serialises writes so a test can read a buffer other goroutines write.
+type syncWriter struct {
+	mu sync.Mutex
+	w  *bytes.Buffer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
