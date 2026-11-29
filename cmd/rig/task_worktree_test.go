@@ -940,3 +940,166 @@ func TestTaskStartFromADetachedHead(t *testing.T) {
 		t.Fatalf("json start: %+v %v want baseSha %s", r, err, sha)
 	}
 }
+
+// startWorkflowEnv points RIG_WORKFLOW at the review-loop fixture with a string spec
+// field added, and returns the env for rig.
+func startWorkflowEnv(t *testing.T) map[string]string {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "workflow", "testdata", "review-loop.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Replace(string(src), `"depends":`, `"spec": { "type": "string" }, "depends":`, 1)
+	p := filepath.Join(t.TempDir(), "wf.json")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{"RIG_WORKFLOW": p}
+}
+
+func markerOf(t *testing.T, wt string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(gitc(t, wt, "rev-parse", "--absolute-git-dir"), "kit-task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func newStoreTask(t *testing.T, repo string, env map[string]string, slug string, fields ...string) {
+	t.Helper()
+	args := []string{"task", "new", "--slug", slug, "--title", "t"}
+	for _, f := range fields {
+		args = append(args, "--field", f)
+	}
+	if r := rig(t, repo, nil, env, args...); r.code != 0 {
+		t.Fatalf("task new: %+v", r)
+	}
+}
+
+// AC1, AC2, AC3, AC7.
+func TestTaskStartStoreTask(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	env := startWorkflowEnv(t)
+	newStoreTask(t, repo, env, "store-only", "owns=src/**")
+	var shown struct{ Short, Branch string }
+	r := rig(t, repo, nil, env, "task", "show", "store-only", "--format", "json")
+	if err := json.Unmarshal([]byte(r.out), &shown); err != nil || shown.Branch == "" {
+		t.Fatalf("show: %+v %v", r, err)
+	}
+
+	r = rig(t, repo, nil, env, "task", "start", "store-only")
+	wt := filepath.Join(repo, ".worktrees", "repo", "store-only")
+	if r.code != 0 || !strings.Contains(r.out, "BRANCH:   "+shown.Branch+"\n") {
+		t.Fatalf("start: %+v want branch %s", r, shown.Branch)
+	}
+	if shown.Branch == "task/store-only" {
+		t.Fatalf("branch is the slug form: %s", shown.Branch)
+	}
+	if got := gitc(t, wt, "rev-parse", "--abbrev-ref", "HEAD"); got != shown.Branch {
+		t.Fatalf("worktree branch = %q", got)
+	}
+	m := markerOf(t, wt)
+	b, err := os.ReadFile(filepath.FromSlash(m))
+	if err != nil || !strings.Contains(string(b), "**Owns:**\n- src/**\n") {
+		t.Fatalf("generated file %s: %q %v", m, b, err)
+	}
+	if out := gitc(t, wt, "status", "--porcelain"); out != "" {
+		t.Fatalf("status: %q", out)
+	}
+
+	// AC3: the short id names the same branch, which is now taken.
+	r = rig(t, repo, nil, env, "task", "start", shown.Short)
+	if r.code != 1 || !strings.Contains(r.errOut, "already exists") {
+		t.Fatalf("start by short id: %+v", r)
+	}
+
+	// AC7
+	sha := commitIn(t, wt, "a.txt", "a\n")
+	r = rig(t, repo, nil, env, "task", "finish", "store-only", "--sha", sha)
+	if r.code != 0 || exists(wt) {
+		t.Fatalf("finish: %+v", r)
+	}
+}
+
+// AC3: ULID and short id start the same branch and worktree path.
+func TestTaskStartStoreTaskByIDs(t *testing.T) {
+	isolate(t)
+	env := startWorkflowEnv(t)
+	var branches []string
+	for _, ref := range []string{"ulid", "short"} {
+		repo, _ := newRepo(t)
+		newStoreTask(t, repo, env, "same", "owns=src/**")
+		var shown struct{ ID, Short string }
+		r := rig(t, repo, nil, env, "task", "show", "same", "--format", "json")
+		if err := json.Unmarshal([]byte(r.out), &shown); err != nil {
+			t.Fatal(err)
+		}
+		h := shown.Short
+		if ref == "ulid" {
+			h = shown.ID
+		}
+		if r = rig(t, repo, nil, env, "task", "start", h); r.code != 0 {
+			t.Fatalf("start %s: %+v", h, r)
+		}
+		wt := filepath.Join(repo, ".worktrees", "repo", "same")
+		if !exists(wt) {
+			t.Fatalf("no worktree for %s", h)
+		}
+		branches = append(branches, gitc(t, wt, "rev-parse", "--abbrev-ref", "HEAD"))
+	}
+	// The short id is derived from the ULID, so only its suffix is the same
+	// across two repositories; both branches are task/<short>-same.
+	for _, b := range branches {
+		if !strings.HasPrefix(b, "task/") || !strings.HasSuffix(b, "-same") || b == "task/same" {
+			t.Fatalf("branch = %q", b)
+		}
+	}
+}
+
+// AC4.
+func TestTaskStartStoreTaskSpec(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	env := startWorkflowEnv(t)
+	writeTask(t, repo, "the-spec.md")
+	newStoreTask(t, repo, env, "has-spec", "spec=docs/plan/tasks/the-spec.md")
+	r := rig(t, repo, nil, env, "task", "start", "has-spec")
+	wt := filepath.Join(repo, ".worktrees", "repo", "has-spec")
+	if r.code != 0 || markerOf(t, wt) != filepath.ToSlash(taskPath(repo, "the-spec")) {
+		t.Fatalf("spec start: %+v marker %q", r, markerOf(t, wt))
+	}
+
+	newStoreTask(t, repo, env, "has-both", "spec=docs/plan/tasks/the-spec.md")
+	other := filepath.Join(t.TempDir(), "x.md")
+	if err := os.WriteFile(other, []byte("# x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = rig(t, repo, nil, env, "task", "start", "has-both", "--task-file", other)
+	if r.code != 0 || markerOf(t, filepath.Join(repo, ".worktrees", "repo", "has-both")) != filepath.ToSlash(other) {
+		t.Fatalf("override start: %+v", r)
+	}
+}
+
+// AC5 and AC6.
+func TestTaskStartStoreTaskWithoutAFileOrOwns(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	env := startWorkflowEnv(t)
+	newStoreTask(t, repo, env, "bare")
+	r := rig(t, repo, nil, env, "task", "start", "bare")
+	if r.code != 1 || !strings.Contains(r.errOut, "--task-file") || !strings.Contains(r.errOut, "--field owns=") {
+		t.Fatalf("bare: %+v", r)
+	}
+	if exists(filepath.Join(repo, ".worktrees", "repo", "bare")) {
+		t.Fatal("worktree made")
+	}
+	if out := gitc(t, repo, "branch", "--list", "task/*bare*"); out != "" {
+		t.Fatalf("branch made: %q", out)
+	}
+	// A slug the store does not know still needs its own task file.
+	if r := rig(t, repo, nil, env, "task", "start", "unknown-one"); r.code != 1 {
+		t.Fatalf("unknown: %+v", r)
+	}
+}
