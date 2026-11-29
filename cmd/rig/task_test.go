@@ -895,7 +895,22 @@ func TestTaskTextMoveCountFindingsSlugFirst(t *testing.T) {
 		t.Errorf("duplicate add text: %q", r.out)
 	}
 	r = e.rig("task", "show", "my-slug", "--findings")
-	if !strings.Contains(r.out, "- Add a guard against the nil pointer in the loader (f-") || !strings.Contains(r.out, "\n    "+sum+"\n") {
+	if !strings.Contains(r.out, "## Findings\n\nAdd a guard against the nil pointer in the loader (f-") || !strings.Contains(r.out, "\n    "+sum+"\n") {
 		t.Errorf("show --findings text: %q", r.out)
+	}
+}
+
+// task list --tree names each task as <slug> (<short>) and indents children.
+func TestTaskListTreeText(t *testing.T) {
+	e := newTaskEnv(t)
+	p := e.newTask("parent-one")["short"].(string)
+	c := e.newTask("child-one")["short"].(string)
+	if r := e.rig("task", "parent", c, p); r.code != 0 {
+		t.Fatalf("parent: %+v", r)
+	}
+	r := e.rig("task", "list", "--tree")
+	lines := strings.Split(strings.TrimRight(r.out, "\n"), "\n")
+	if r.code != 0 || len(lines) != 2 || !strings.HasPrefix(lines[0], "parent-one ("+p+")") || !strings.HasPrefix(lines[1], "  child-one ("+c+")") {
+		t.Fatalf("tree text: %+v", r)
 	}
 }

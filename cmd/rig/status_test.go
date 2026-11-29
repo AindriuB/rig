@@ -285,7 +285,7 @@ func TestStatusOpenTasksStatesAndFindings(t *testing.T) {
 		t.Fatalf("findings = %+v", fi)
 	}
 	r = e.statusRun(f, e.repo)
-	parts := []string{as + ": 1", bs + ": 2"}
+	parts := []string{"aa (" + as + "): 1", "bb (" + bs + "): 2"}
 	sort.Strings(parts) // by short id
 	if !strings.Contains(r.out, "STORE TASKS (3):\n") || !strings.Contains(r.out, "STORE FINDINGS: 3 open ("+strings.Join(parts, ", ")+")\n") ||
 		strings.Contains(r.out, cs+"  ") {
@@ -318,5 +318,18 @@ func TestStatusStoreTextCapAndEscapes(t *testing.T) {
 	r = e.statusRun(&forgetest.Forge{}, e.repo, "--json")
 	if err := json.Unmarshal([]byte(r.out), &got); err != nil || len(got.Store.Tasks) != 52 {
 		t.Fatalf("json is uncapped: %v, %d", err, len(got.Store.Tasks))
+	}
+}
+
+// The STORE FINDINGS line names each task as <slug> (<short>); JSON keys stay short ids.
+func TestStatusStoreFindingsNamesSlug(t *testing.T) {
+	e := newTaskEnv(t)
+	as := e.newTask("alpha")["short"].(string)
+	if r := e.rig("finding", "add", as, "--severity", "P1", "--summary", "one"); r.code != 0 {
+		t.Fatalf("finding add: %+v", r)
+	}
+	r := e.statusRun(&forgetest.Forge{}, e.repo)
+	if want := "STORE FINDINGS: 1 open (alpha (" + as + "): 1)\n"; !strings.Contains(r.out, want) {
+		t.Fatalf("want %q in:\n%s", want, r.out)
 	}
 }

@@ -301,10 +301,14 @@ func printStoreView(w io.Writer, v storeView) {
 		_, _ = fmt.Fprintf(w, "  %s  %-10s  %s\n", taskName(t.Slug, t.Short), t.State, escapeControl(t.Title))
 	}
 	if v.Findings.Open > 0 {
+		slugs := map[string]string{}
+		for _, t := range v.Tasks {
+			slugs[t.Short] = t.Slug
+		}
 		shorts := sortedNames(v.Findings.ByTask)
 		parts := make([]string, len(shorts))
 		for i, s := range shorts {
-			parts[i] = fmt.Sprintf("%s: %d", s, v.Findings.ByTask[s])
+			parts[i] = fmt.Sprintf("%s: %d", taskName(slugs[s], s), v.Findings.ByTask[s])
 		}
 		_, _ = fmt.Fprintf(w, "STORE FINDINGS: %d open (%s)\n", v.Findings.Open, strings.Join(parts, ", "))
 	}
