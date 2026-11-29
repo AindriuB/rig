@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -27,7 +28,8 @@ func TestInitWritesEachTemplate(t *testing.T) {
 			if _, err := os.Stat(file); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(out.String(), `"workflow": "`+file+`"`) || !strings.Contains(out.String(), "~/.rig/config.json") {
+			enc, _ := json.Marshal(file)
+			if !strings.Contains(out.String(), `"workflow": `+string(enc)) || !strings.Contains(out.String(), "~/.rig/config.json") {
 				t.Errorf("next steps lack the config.json instruction with %s:\n%s", file, out)
 			}
 			if strings.Contains(out.String(), "rig config set workflow") {
@@ -332,5 +334,70 @@ func TestInitOutUpperCaseRigRefusesSymlinkedRigDir(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(outside); len(ents) != 0 {
 		t.Errorf("files written outside the repo: %v", ents)
+	}
+}
+
+func TestInitNextStepsPerRepoForm(t *testing.T) {
+	repo, _ := newRepo(t)
+	gitc(t, repo, "remote", "set-url", "origin", "git@Example.com:org/proj.git")
+	a, out, errOut := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	enc, _ := json.Marshal(filepath.Join(repo, ".rig", "workflow.json"))
+	want := `add "repos": {"example.com/org/proj": {"workflow": ` + string(enc) + `}} to ~/.rig/config.json by hand`
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("missing %s:\n%s", want, out)
+	}
+	if strings.Contains(out.String(), "all repositories") {
+		t.Errorf("per-repo form must not carry the all-repos warning:\n%s", out)
+	}
+}
+
+func TestInitNextStepsFallbackWithoutOrigin(t *testing.T) {
+	repo, _ := newRepo(t)
+	gitc(t, repo, "remote", "remove", "origin")
+	a, out, errOut := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	enc, _ := json.Marshal(filepath.Join(repo, ".rig", "workflow.json"))
+	if !strings.Contains(out.String(), `add "workflow": `+string(enc)+` to ~/.rig/config.json`) ||
+		!strings.Contains(out.String(), "applies to all repositories") || strings.Contains(out.String(), `"repos"`) {
+		t.Errorf("bad fallback:\n%s", out)
+	}
+}
+
+func TestInitNextStepsEscapePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a double quote is not valid in a Windows file name")
+	}
+	repo, _ := newRepo(t)
+	dir := filepath.Join(repo, `we"ird`)
+	a, out, errOut := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal", "--out", filepath.Join(dir, "w.json"), "--json"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	enc, _ := json.Marshal(filepath.Join(dir, "w.json"))
+	if string(enc) == `"`+filepath.Join(dir, "w.json")+`"` {
+		t.Fatal("test path needs escaping")
+	}
+	var got struct{ Next []string }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.Next[0], `"workflow": `+string(enc)) {
+		t.Errorf("path not JSON-encoded: %s", got.Next[0])
+	}
+}
+
+func TestInitOutDotRigItselfRefused(t *testing.T) {
+	repo, _ := newRepo(t)
+	a, _, errOut := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal", "--out", ".rig"}); code != 2 {
+		t.Fatalf("exit %d, want 2: %s", code, errOut)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, ".rig")); err == nil {
+		t.Error(".rig was created")
 	}
 }

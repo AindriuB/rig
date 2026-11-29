@@ -72,6 +72,9 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 		path = filepath.Clean(path)
 		if main, err := a.mainCheckout(ctx, ""); err == nil {
 			if r, ok := underLocalDir(main.Dir, path); ok {
+				if r == "" {
+					return a.fail(cmd, "--out %s is the %s directory itself; name a file in it", path, config.Dir)
+				}
 				localRoot, rel = main.Dir, r
 			}
 		}
@@ -106,8 +109,20 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 		return a.fail(cmd, "%v", err)
 	}
 
+	encPath, err := json.Marshal(path)
+	if err != nil {
+		return a.fail(cmd, "%v", err)
+	}
+	hint := "add \"workflow\": " + string(encPath) + " to ~/.rig/config.json by hand; it applies to all repositories"
+	if key := a.repoKey(ctx); key != "" {
+		encKey, err := json.Marshal(key)
+		if err != nil {
+			return a.fail(cmd, "%v", err)
+		}
+		hint = "add \"repos\": {" + string(encKey) + ": {\"workflow\": " + string(encPath) + "}} to ~/.rig/config.json by hand"
+	}
 	next := []string{
-		"add \"workflow\": \"" + path + "\" to ~/.rig/config.json by hand",
+		hint,
 		"rig workflow show",
 		"rig task new --slug <s> --title <t>",
 	}
@@ -130,7 +145,26 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 	return 0
 }
 
-// underLocalDir reports path relative to <root>/.rig when path lies under it.
+// repoKey is the repo key of the current repository's origin, or "" when
+// there is no repository, no origin or the origin has no key.
+func (a *app) repoKey(ctx context.Context) string {
+	main, err := a.mainCheckout(ctx, "")
+	if err != nil {
+		return ""
+	}
+	remote, err := main.RemoteURL(ctx, "origin")
+	if err != nil {
+		return ""
+	}
+	key, err := config.RepoKey(remote)
+	if err != nil {
+		return ""
+	}
+	return key
+}
+
+// underLocalDir reports path relative to <root>/.rig when path lies under it,
+// or "" when path is <root>/.rig itself.
 // It never resolves the leaf: it walks up the existing parent directories of
 // path and takes the first one that is the same directory as root (os.SameFile),
 // so another spelling of the repo (a symlinked parent, a different case) is
@@ -149,8 +183,11 @@ func underLocalDir(root, path string) (string, bool) {
 				return "", false
 			}
 			parts := strings.Split(r, string(filepath.Separator))
-			if len(parts) < 2 || !isLocalDirName(root, p, parts[0]) {
+			if !isLocalDirName(root, p, parts[0]) {
 				return "", false
+			}
+			if len(parts) == 1 {
+				return "", true // <root>/.rig itself
 			}
 			return filepath.Join(parts[1:]...), true
 		}
