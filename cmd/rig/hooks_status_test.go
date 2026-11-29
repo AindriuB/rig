@@ -766,9 +766,14 @@ func TestHooksSkipFromNowPassDeliversWhatStatusCounted(t *testing.T) {
 	_, parked := e.parkAt(t, a, 0)
 	e.note(a)
 	e.note(a)
+	counted, raw := e.pending(t)
+	if counted.Hooks[0].Pending.Count != 2 {
+		t.Fatalf("status = %s", raw)
+	}
 	e.mustRig("hooks", "skip", "q", parked)
 	e.pass()
-	if got := e.fake.events(); !eq(sorted(got), sorted(e.ids(a)[1:])) {
-		t.Fatalf("delivered %v, want %v", got, e.ids(a)[1:])
+	got := e.fake.events()
+	if len(got) != counted.Hooks[0].Pending.Count || !eq(sorted(got), sorted(e.ids(a)[1:])) {
+		t.Fatalf("delivered %v, status counted %d, want %v", got, counted.Hooks[0].Pending.Count, e.ids(a)[1:])
 	}
 }
