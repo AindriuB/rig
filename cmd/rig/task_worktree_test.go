@@ -977,13 +977,13 @@ func newStoreTask(t *testing.T, repo string, env map[string]string, slug string,
 	}
 }
 
-// AC1, AC2, AC3, AC7.
+// AC1, AC2.
 func TestTaskStartStoreTask(t *testing.T) {
 	isolate(t)
 	repo, _ := newRepo(t)
 	env := startWorkflowEnv(t)
 	newStoreTask(t, repo, env, "store-only", "owns=src/**")
-	var shown struct{ Short, Branch string }
+	var shown struct{ Branch string }
 	r := rig(t, repo, nil, env, "task", "show", "store-only", "--format", "json")
 	if err := json.Unmarshal([]byte(r.out), &shown); err != nil || shown.Branch == "" {
 		t.Fatalf("show: %+v %v", r, err)
@@ -1008,7 +1008,6 @@ func TestTaskStartStoreTask(t *testing.T) {
 	if out := gitc(t, wt, "status", "--porcelain"); out != "" {
 		t.Fatalf("status: %q", out)
 	}
-
 }
 
 // AC3: after a start, the short id names the same branch, which is now taken.
@@ -1056,7 +1055,7 @@ func TestTaskStartStoreTaskByIDs(t *testing.T) {
 	for _, ref := range []string{"ulid", "short"} {
 		repo, _ := newRepo(t)
 		newStoreTask(t, repo, env, "same", "owns=src/**")
-		var shown struct{ ID, Short string }
+		var shown struct{ ID, Short, Branch string }
 		r := rig(t, repo, nil, env, "task", "show", "same", "--format", "json")
 		if err := json.Unmarshal([]byte(r.out), &shown); err != nil {
 			t.Fatal(err)
@@ -1072,7 +1071,11 @@ func TestTaskStartStoreTaskByIDs(t *testing.T) {
 		if !exists(wt) {
 			t.Fatalf("no worktree for %s", h)
 		}
-		branches = append(branches, gitc(t, wt, "rev-parse", "--abbrev-ref", "HEAD"))
+		got := gitc(t, wt, "rev-parse", "--abbrev-ref", "HEAD")
+		if got != shown.Branch {
+			t.Fatalf("start %s: branch = %q, task show prints %q", h, got, shown.Branch)
+		}
+		branches = append(branches, got)
 	}
 	// The short id is derived from the ULID, so only its suffix is the same
 	// across two repositories; both branches are task/<short>-same.
