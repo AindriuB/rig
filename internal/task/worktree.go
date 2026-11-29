@@ -189,3 +189,22 @@ func MainCheckoutBusy(ctx context.Context, repo git.Repo) (string, error) {
 	}
 	return "", nil
 }
+
+// WriteOwnsFile writes <worktree git dir>/kit-task.md for a store task and
+// returns its path: a title line and an **Owns:** list of the task's globs.
+func WriteOwnsFile(ctx context.Context, wt, slug, title string, globs []string) (string, error) {
+	gitDir, err := git.Repo{Dir: wt}.AbsGitDir(ctx)
+	if err != nil {
+		return "", fmt.Errorf("write task file: %w", err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s \u2014 %s\n\n**Owns:**\n", slug, title)
+	for _, g := range globs {
+		fmt.Fprintf(&b, "- %s\n", g)
+	}
+	p := filepath.Join(filepath.FromSlash(gitDir), "kit-task.md")
+	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+		return "", fmt.Errorf("write task file: %w", err)
+	}
+	return filepath.ToSlash(p), nil
+}

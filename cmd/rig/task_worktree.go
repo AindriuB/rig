@@ -147,7 +147,7 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 
 	if taskFile == "" {
 		// A store task with an owns field and no task file: generate one.
-		gen, err := writeOwnsFile(ctx, wt, slug, st, a.ownsFieldName(ctx, main))
+		gen, err := task.WriteOwnsFile(ctx, wt, slug, st.Title, stringList(st.Fields[a.ownsFieldName(ctx, main)]))
 		if err != nil {
 			return a.fail(cmd, "%s", task.RollBack(ctx, repo, wt, branch, sha, false, false, err))
 		}
@@ -192,25 +192,6 @@ func (a *app) ownsFieldName(ctx context.Context, main string) string {
 		}
 	}
 	return "owns"
-}
-
-// writeOwnsFile writes <worktree git dir>/kit-task.md for a store task and
-// returns its path: a title line and an **Owns:** list of the task's globs.
-func writeOwnsFile(ctx context.Context, wt, slug string, t *store.Task, field string) (string, error) {
-	gitDir, err := git.Repo{Dir: wt}.AbsGitDir(ctx)
-	if err != nil {
-		return "", fmt.Errorf("write task file: %w", err)
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s \u2014 %s\n\n**Owns:**\n", slug, t.Title)
-	for _, g := range stringList(t.Fields[field]) {
-		fmt.Fprintf(&b, "- %s\n", g)
-	}
-	p := filepath.Join(filepath.FromSlash(gitDir), markerName+".md")
-	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
-		return "", fmt.Errorf("write task file: %w", err)
-	}
-	return filepath.ToSlash(p), nil
 }
 
 // startTaskFile finds the task file for slug: --task-file, else (for a store
