@@ -424,18 +424,20 @@ func TestFindingTitle(t *testing.T) {
 		"short":          "nil deref",
 		"first sentence": "Lock leaks. It also hangs the next caller for a very long time indeed",
 		"long cut":       long,
+		"cut in a word":  "The dispatcher forgets to release the lock when a hook failed halfway through",
 	}
 	want := map[string]string{
 		"short":          "nil deref",
 		"first sentence": "Lock leaks",
 		"long cut":       "The dispatcher forgets to release the lock when a hook fails…",
+		"cut in a word":  "The dispatcher forgets to release the lock when a hook…",
 	}
 	for name, in := range cases {
 		got := findingTitle(in)
 		if got != want[name] {
 			t.Errorf("%s: %q, want %q", name, got, want[name])
 		}
-		if name == "long cut" && len([]rune(got)) > maxTitleRunes+1 {
+		if strings.Contains(name, "cut") && len([]rune(got)) > maxTitleRunes+1 {
 			t.Errorf("%s: title too long: %q", name, got)
 		}
 	}
@@ -466,29 +468,5 @@ func TestFindingTextNamesTitleFirst(t *testing.T) {
 	_, out, _ = runIn(a, "finding", "set", task.Short, f.Short, "--status", "fixed")
 	if out != "Lock leaks ("+f.Short+") is fixed\n" {
 		t.Errorf("set text: %q", out)
-	}
-}
-
-func TestTaskTextNamesSlugFirst(t *testing.T) {
-	st := memstore.New(store.Options{Now: tick()})
-	a, _ := workApp(t, st)
-	code, out, e := runIn(a, "task", "new", "--title", "T", "--slug", "my-slug")
-	if code != 0 {
-		t.Fatalf("new: %d %s", code, e)
-	}
-	if !strings.HasPrefix(out, "my-slug (t-") {
-		t.Errorf("new text: %q", out)
-	}
-	_, out, _ = runIn(a, "task", "list")
-	if !strings.HasPrefix(out, "my-slug (t-") {
-		t.Errorf("list text: %q", out)
-	}
-	_, out, _ = runIn(a, "task", "show", "my-slug")
-	if !strings.Contains(out, "\nmy-slug (t-") || !strings.Contains(out, ")  state: ") {
-		t.Errorf("show text: %q", out)
-	}
-	_, out, _ = runIn(a, "next")
-	if !strings.HasPrefix(out, "my-slug (t-") {
-		t.Errorf("next text: %q", out)
 	}
 }

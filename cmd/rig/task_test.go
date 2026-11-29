@@ -849,3 +849,27 @@ func TestTaskEditCRLFSavedOneChange(t *testing.T) {
 		t.Fatalf("body %q", got["body"])
 	}
 }
+
+func TestTaskTextNamesSlugFirst(t *testing.T) {
+	st := memstore.New(store.Options{Now: tick()})
+	a, _ := workApp(t, st)
+	code, out, e := runIn(a, "task", "new", "--title", "T", "--slug", "my-slug")
+	if code != 0 {
+		t.Fatalf("new: %d %s", code, e)
+	}
+	if !strings.HasPrefix(out, "my-slug (t-") {
+		t.Errorf("new text: %q", out)
+	}
+	_, out, _ = runIn(a, "task", "list")
+	if !strings.HasPrefix(out, "my-slug (t-") {
+		t.Errorf("list text: %q", out)
+	}
+	_, out, _ = runIn(a, "task", "show", "my-slug")
+	if !strings.Contains(out, "\nmy-slug (t-") || !strings.Contains(out, ")  state: ") {
+		t.Errorf("show text: %q", out)
+	}
+	_, out, _ = runIn(a, "next")
+	if !strings.HasPrefix(out, "my-slug (t-") {
+		t.Errorf("next text: %q", out)
+	}
+}
