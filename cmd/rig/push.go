@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/AindriuB/rig/internal/config"
 	"github.com/AindriuB/rig/internal/git"
+	"github.com/AindriuB/rig/internal/store"
 )
 
 // push implements `rig push <task-id|branch> [--worktree <path>]`.
@@ -72,8 +74,14 @@ func (a *app) push(ctx context.Context, args []string) int {
 
 	branch := target
 	if !strings.Contains(target, "/") {
-		if branch, err = taskBranch(ctx, repo, target); err != nil {
+		found := false
+		if branch, found, err = a.storeBranch(ctx, top, target); err != nil {
 			return refuse("%v", err)
+		}
+		if !found {
+			if branch, err = taskBranch(ctx, repo, target); err != nil {
+				return refuse("%v", err)
+			}
 		}
 	}
 	if err := checkBranch(branch, prefixes); err != nil {
@@ -94,4 +102,32 @@ func (a *app) push(ctx context.Context, args []string) int {
 	}
 	_, _ = fmt.Fprintf(a.stdout, "pushed %s to origin\n", branch)
 	return 0
+}
+
+// storeBranch is the branch of the store task that target names exactly (a
+// ULID, short id or slug): the branch the task records, else the workflow's
+// template, else task/<slug>. found is false when no store task matches, and
+// the caller falls back to the task-file lookup. Any other store error is
+// returned. The branch still goes through every check in push.
+func (a *app) storeBranch(ctx context.Context, dir, target string) (branch string, found bool, err error) {
+	w, err := a.openWorkPlain(ctx, dir, false)
+	if err != nil {
+		return "", false, err
+	}
+	t, err := w.st.Task(ctx, target)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if b := t.Branch; b != "" {
+		return b, true, nil
+	}
+	if w.wf != nil {
+		if b := w.wf.BranchFor(t); b != "" {
+			return b, true, nil
+		}
+	}
+	return "task/" + t.Slug, true, nil
 }

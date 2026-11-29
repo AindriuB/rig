@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -372,4 +373,78 @@ func TestPushWithoutHomeFailsClosed(t *testing.T) {
 	if gitc(t, remote, "for-each-ref") != before {
 		t.Fatal("a push reached the remote")
 	}
+}
+
+// pushStoreTask makes a store task through the CLI and returns its slug, short id,
+// ULID and the branch rig task show prints.
+func pushStoreTask(t *testing.T, repo, slug string) (short, ulid, branch string) {
+	t.Helper()
+	if r := rig(t, repo, nil, nil, "task", "new", "--slug", slug, "--title", "T "+slug); r.code != 0 {
+		t.Fatalf("task new: %+v", r)
+	}
+	var v struct {
+		ID     string `json:"id"`
+		Short  string `json:"short"`
+		Branch string `json:"branch"`
+	}
+	r := rig(t, repo, nil, nil, "task", "show", slug, "--json")
+	if r.code != 0 {
+		t.Fatalf("task show: %+v", r)
+	}
+	if err := json.Unmarshal([]byte(r.out), &v); err != nil || v.Branch == "" {
+		t.Fatalf("task show json %q: %v", r.out, err)
+	}
+	return v.Short, v.ID, v.Branch
+}
+
+func TestPushByStoreHandles(t *testing.T) {
+	repo, remote := newRepo(t)
+	short, ulid, branch := pushStoreTask(t, repo, "zeta")
+	gitc(t, repo, "branch", branch)
+	for _, h := range []string{"zeta", short, ulid} {
+		r := rig(t, repo, nil, nil, "push", h)
+		if r.code != 0 || r.out != "pushed "+branch+" to origin\n" {
+			t.Fatalf("push %s: %+v", h, r)
+		}
+	}
+	gitc(t, remote, "rev-parse", branch)
+}
+
+func TestPushStoreBranchOutsidePrefixesRefused(t *testing.T) {
+	repo, _ := newRepo(t)
+	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "workflow", "testdata", "review-loop.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := filepath.Join(t.TempDir(), "wf.json")
+	custom := strings.Replace(string(src), `"branch": "task/{short}-{slug}"`, `"branch": "feature/{slug}"`, 1)
+	if custom == string(src) {
+		t.Fatal("fixture has no branch template to replace")
+	}
+	if err := os.WriteFile(wf, []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"RIG_WORKFLOW": wf}
+	if r := rig(t, repo, nil, env, "task", "new", "--slug", "odd", "--title", "Odd"); r.code != 0 {
+		t.Fatalf("task new: %+v", r)
+	}
+	gitc(t, repo, "branch", "feature/odd")
+	ran := hook(t, repo)
+	r := rig(t, repo, nil, env, "push", "odd")
+	if r.code != 2 || ran() || !strings.Contains(r.errOut, "is not under") {
+		t.Fatalf("push odd: %+v", r)
+	}
+}
+
+func TestPushByExactTaskFileSlug(t *testing.T) {
+	repo, remote := newRepo(t)
+	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "69-push-messages-live.md"), []byte("# 69\n"), 0o644)
+	gitc(t, repo, "add", ".")
+	gitc(t, repo, "commit", "-q", "-m", "task file")
+	gitc(t, repo, "branch", "task/69-push-messages-live")
+	r := rig(t, repo, nil, nil, "push", "69-push-messages-live")
+	if r.code != 0 || r.out != "pushed task/69-push-messages-live to origin\n" {
+		t.Fatalf("push: %+v", r)
+	}
+	gitc(t, remote, "rev-parse", "task/69-push-messages-live")
 }
