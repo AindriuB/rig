@@ -19,7 +19,11 @@ func Push(ctx context.Context, input Input) (Result, error) {
 	in := &input
 	var res Result
 	note := func(format string, args ...any) {
-		res.Messages = append(res.Messages, fmt.Sprintf(format, args...))
+		m := fmt.Sprintf(format, args...)
+		res.Messages = append(res.Messages, m)
+		if in.OnMessage != nil {
+			in.OnMessage(m)
+		}
 	}
 	root, err := in.Store.Task(ctx, in.Task)
 	if err != nil {
