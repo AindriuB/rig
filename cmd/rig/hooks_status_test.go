@@ -422,3 +422,114 @@ func TestHooksNoWarningWhenNothingMatches(t *testing.T) {
 		t.Fatalf("warned: %q", r.errOut)
 	}
 }
+
+type pendingJSON struct {
+	Hooks []struct {
+		Started bool
+		Pending struct {
+			Count  int
+			Oldest string
+		}
+	}
+}
+
+func (e *deliverEnv) pending(t *testing.T) (pendingJSON, string) {
+	t.Helper()
+	var got pendingJSON
+	r := e.mustRig("hooks", "status", "--json")
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil || len(got.Hooks) != 1 {
+		t.Fatalf("%v: %s", err, r.out)
+	}
+	return got, r.out
+}
+
+// AC1
+func TestHooksStatusPendingCountsUnparkedAfterCursor(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	e.note(a)
+	e.pass()
+	before := len(e.ids(a))
+	e.note(a)
+	e.note(a)
+	e.note(a)
+	ids := e.ids(a)[before:]
+	e.fake.fn = func(c call) error {
+		if c.event == ids[0] {
+			return errors.New("boom")
+		}
+		return nil
+	}
+	e.pass()
+	got, raw := e.pending(t)
+	if got.Hooks[0].Pending.Count != 2 {
+		t.Fatalf("status = %s", raw)
+	}
+	var want time.Time
+	for _, ev := range e.events(a) {
+		if ev.ID == ids[1] {
+			want = ev.Time
+		}
+	}
+	at, err := time.Parse(time.RFC3339, got.Hooks[0].Pending.Oldest)
+	if err != nil || !at.Equal(want.Truncate(time.Second)) {
+		t.Fatalf("oldest %q, want %v (%v)", got.Hooks[0].Pending.Oldest, want, err)
+	}
+	text := e.mustRig("hooks", "status").out
+	if !strings.Contains(text, ", 1 parked, 2 pending (oldest "+want.Format(time.RFC3339)+")") {
+		t.Fatalf("text = %q", text)
+	}
+}
+
+// AC2
+func TestHooksStatusPendingZero(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	e.note(a)
+	e.pass()
+	got, raw := e.pending(t)
+	if got.Hooks[0].Pending.Count != 0 || !strings.Contains(raw, `"pending":{"count":0}`) {
+		t.Fatalf("status = %s", raw)
+	}
+	if text := e.mustRig("hooks", "status").out; !strings.Contains(text, ", 0 pending\n") {
+		t.Fatalf("text = %q", text)
+	}
+}
+
+// AC3
+func TestHooksStatusPendingWithNoCursor(t *testing.T) {
+	for _, tc := range []struct {
+		hook string
+		want int
+	}{{fromStart(queuedHook), 2}, {queuedHook, 0}} {
+		e := newDeliverEnv(t, tc.hook)
+		a := e.newTask("a")
+		e.note(a)
+		e.note(a)
+		got, raw := e.pending(t)
+		if got.Hooks[0].Pending.Count < tc.want || (tc.want == 0 && got.Hooks[0].Pending.Count != 0) {
+			t.Fatalf("%s: status = %s", tc.hook, raw)
+		}
+	}
+}
+
+// AC5 (f-w34n)
+func TestHooksSkipFromNowDoesNotReplayHistory(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(b)
+	e.note(b)
+	e.note(a)
+	idsA := e.ids(a)
+	if err := hookstate.Update(e.statePath(), func(s *hookstate.State) error {
+		s.Parked = map[string]map[string]hookstate.Parked{idsA[0]: {idsA[len(idsA)-1]: {Attempts: 5, Reason: "boom"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRig("hooks", "skip", "q", idsA[len(idsA)-1])
+	e.pass()
+	if got := e.fake.events(); len(got) != 0 {
+		t.Fatalf("delivered %v after skip, want none", got)
+	}
+}

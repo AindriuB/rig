@@ -45,6 +45,16 @@ func (a *app) queuedHook(ctx context.Context, w *work, name string) (hookCtx, bo
 	return hookCtx{}, false, nil
 }
 
+// hookIndex is the index of the workflow's hook called name.
+func (w *work) hookIndex(name string) int {
+	for _, i := range w.wf.QueuedHooks() {
+		if w.wf.HookName(i) == name {
+			return i
+		}
+	}
+	return -1
+}
+
 type parkedOut struct {
 	Task     string `json:"task"`
 	Event    string `json:"event"`
@@ -59,6 +69,59 @@ type hookOut struct {
 	Heartbeat *time.Time  `json:"heartbeat,omitempty"`
 	Started   bool        `json:"started"`
 	Parked    []parkedOut `json:"parked"`
+	Pending   pendingOut  `json:"pending"`
+}
+
+// pendingOut counts the events a hook would deliver next: after its cursor,
+// matching, and not parked.
+type pendingOut struct {
+	Count  int        `json:"count"`
+	Oldest *time.Time `json:"oldest,omitempty"`
+}
+
+// pendingFor counts hook i's pending events. A hook with no cursor counts
+// every matching event under from: start and none under from: now.
+func (w *work) pendingFor(ctx context.Context, i int, st *hookstate.State) (pendingOut, error) {
+	var p pendingOut
+	var cur *store.Cursor
+	if st != nil {
+		cur = st.Cursor
+	}
+	if cur == nil {
+		if w.wf.Hooks[i].From != "start" {
+			return p, nil
+		}
+		cur = store.NewCursor()
+	}
+	feeder, ok := w.st.(store.Feeder)
+	if !ok {
+		return p, errors.New("this store cannot list events across tasks")
+	}
+	res, err := feeder.Feed(ctx, cur)
+	if err != nil {
+		return p, err
+	}
+	parked := map[string]bool{}
+	if st != nil {
+		for _, m := range st.Parked {
+			for id := range m {
+				parked[id] = true
+			}
+		}
+	}
+	for _, it := range res.Items {
+		if it.Task != nil && it.Task.Workflow.Name != w.wf.Name {
+			continue
+		}
+		if m, err := w.wf.QueuedMatches(i, it.Event); err != nil || !m || parked[it.Event.ID] {
+			continue
+		}
+		p.Count++
+		if t := it.Event.Time; p.Oldest == nil || t.Before(*p.Oldest) {
+			p.Oldest = &t
+		}
+	}
+	return p, nil
 }
 
 func (a *app) hooksStatus(ctx context.Context, args []string) int {
@@ -91,6 +154,9 @@ func (a *app) hooksStatus(ctx context.Context, args []string) int {
 			o.Runner, o.Pid = "running", holder.PID
 			beat := holder.Beat
 			o.Heartbeat = &beat
+		}
+		if o.Pending, err = w.pendingFor(ctx, i, st); err != nil {
+			return a.fail("hooks status", "%v", err)
 		}
 		if st != nil {
 			o.Started = st.Cursor != nil || len(st.Parked) > 0
@@ -142,12 +208,19 @@ func (a *app) hooksStatus(ctx context.Context, args []string) int {
 		if o.Started {
 			started = "started"
 		}
-		_, _ = fmt.Fprintf(a.stdout, "%s: runner %s, %s, %d parked\n", o.Name, runner, started, len(o.Parked))
+		_, _ = fmt.Fprintf(a.stdout, "%s: runner %s, %s, %d parked, %s\n", o.Name, runner, started, len(o.Parked), pendingText(o.Pending))
 		for _, p := range o.Parked {
 			_, _ = fmt.Fprintf(a.stdout, "  %s  %s  attempts %d  %s\n", p.Task, p.Event, p.Attempts, p.Reason)
 		}
 	}
 	return 0
+}
+
+func pendingText(p pendingOut) string {
+	if p.Count == 0 || p.Oldest == nil {
+		return fmt.Sprintf("%d pending", p.Count)
+	}
+	return fmt.Sprintf("%d pending (oldest %s)", p.Count, p.Oldest.Format(time.RFC3339))
 }
 
 // hooksRetry unparks every parked event of a hook.
@@ -237,9 +310,6 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 	if !found {
 		return notParked()
 	}
-	if st.Cursor == nil {
-		st.Cursor = store.NewCursor()
-	}
 	feeder, ok := w.st.(store.Feeder)
 	if !ok {
 		return a.fail("hooks skip", "this store cannot list events across tasks")
@@ -255,16 +325,35 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 	}
 	defer func() { _ = lease.Release() }()
 	log := logName(store.FeedItem{Task: taskFor(key)})
-	pos2, err := skipPos(ctx, feeder, st.Cursor, log, event)
-	if err != nil {
-		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: %v\n", err)
-		return 1
+	// With no saved cursor the runner's first pass would seed one for the
+	// hook's from; skip seeds the same, so it never replays other history.
+	seed, fromNow := st.Cursor, false
+	if seed == nil {
+		seed = store.NewCursor()
+		if w.wf.Hooks[w.hookIndex(h.name)].From != "start" {
+			res, err := feeder.Feed(ctx, nil)
+			if err != nil {
+				return a.fail("hooks skip", "%v", err)
+			}
+			seed, fromNow = res.Next, true
+		}
+	}
+	pos2, has := seed.Logs[log]
+	if !fromNow || !has {
+		var err error
+		if pos2, err = skipPos(ctx, feeder, seed, log, event); err != nil {
+			_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: %v\n", err)
+			return 1
+		}
 	}
 	err = hookstate.Update(h.path, func(s *hookstate.State) error {
 		if _, has := s.Parked[key][event]; !has {
 			return fmt.Errorf("event %s is no longer parked", event)
 		}
 		c := cloneCursor(s.Cursor)
+		if s.Cursor == nil {
+			c = cloneCursor(seed)
+		}
 		c.Logs[log] = pos2
 		s.Cursor = c
 		delete(s.Parked[key], event)
