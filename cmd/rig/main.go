@@ -123,6 +123,12 @@ Planning:
       [--json] [--repo <dir>]
   rig workflow validate [<file>]            Check a workflow file for errors
       [--json] [--repo <dir>]
+  rig workflow explain [<file>]             Say in plain words what a workflow does
+      [--json] [--repo <dir>]
+  rig workflow try [<file>]                 Walk every move; report any that cannot be taken
+      [--json] [--repo <dir>]
+  rig workflow diff <file>                  List tasks a new workflow file would strand
+      [--json] [--repo <dir>]
   rig next                                  List the tasks that are ready to work on
       [--who agent|human] [--limit <n>] [--json] [--repo <dir>]
   rig context <task>                        Print the context an agent needs for a task
