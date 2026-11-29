@@ -111,6 +111,8 @@ Hooks:
       [--repo <dir>]
   rig hooks skip <hook> <event>             Drop a parked event so it is never delivered
       [--repo <dir>]
+  rig hooks init <hook>                     Start a new hook's cursor at the current tips
+      [--json] [--repo <dir>]
   rig events                                List events across all tasks, from a cursor
       [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
 
