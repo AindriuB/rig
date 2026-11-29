@@ -27,8 +27,11 @@ func TestInitWritesEachTemplate(t *testing.T) {
 			if _, err := os.Stat(file); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(out.String(), "rig config set workflow "+file+" --global") {
-				t.Errorf("next steps lack the config command with %s:\n%s", file, out)
+			if !strings.Contains(out.String(), `"workflow": "`+file+`"`) || !strings.Contains(out.String(), "~/.rig/config.json") {
+				t.Errorf("next steps lack the config.json instruction with %s:\n%s", file, out)
+			}
+			if strings.Contains(out.String(), "rig config set workflow") {
+				t.Errorf("next steps still mention rig config set workflow:\n%s", out)
 			}
 			v, _, verr := initApp(t, repo)
 			if code := v.run(ctx, []string{"workflow", "validate", file}); code != 0 {

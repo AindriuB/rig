@@ -107,7 +107,7 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 	}
 
 	next := []string{
-		"rig config set workflow " + path + " --global",
+		"add \"workflow\": \"" + path + "\" to ~/.rig/config.json by hand",
 		"rig workflow show",
 		"rig task new --slug <s> --title <t>",
 	}
