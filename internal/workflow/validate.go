@@ -180,6 +180,9 @@ func (w *Workflow) Validate() []Problem {
 		default:
 			add(path+".takes", "is %q; want %q, %q or %q", tr.Takes, TakesSha, TakesPR, TakesReason)
 		}
+		if dropper != "" && tr.To == dropper && tr.Takes != TakesReason {
+			add(path+".takes", "a transition into the drop state %q must take %q", dropper, TakesReason)
+		}
 		if tr.Count != "" && !counters[tr.Count] {
 			add(path+".count", "counter %q is not declared", tr.Count)
 		}

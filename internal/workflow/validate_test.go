@@ -282,7 +282,7 @@ func TestHookKeysValid(t *testing.T) {
 
 func TestDropStateRules(t *testing.T) {
 	parse := func(states string) []Problem {
-		w, err := Parse([]byte(`{"name":"w","version":1,"initial":"a","states":{` + states + `},"transitions":[{"from":"a","to":"z"}]}`))
+		w, err := Parse([]byte(`{"name":"w","version":1,"initial":"a","states":{` + states + `},"transitions":[{"from":"a","to":"z","takes":"reason"}]}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -290,6 +290,15 @@ func TestDropStateRules(t *testing.T) {
 	}
 	if ps := parse(`"a":{},"z":{"final":true,"drop":true}`); len(ps) != 0 {
 		t.Fatalf("valid drop state: %v", ps)
+	}
+	for _, takes := range []string{"", `,"takes":"sha"`} {
+		w, err := Parse([]byte(`{"name":"w","version":1,"initial":"a","states":{"a":{},"z":{"final":true,"drop":true}},"transitions":[{"from":"*","to":"z"` + takes + `}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ps := w.Validate(); len(ps) != 1 || ps[0].Path != "transitions[0].takes" {
+			t.Fatalf("drop transition %q: %v", takes, ps)
+		}
 	}
 	if ps := parse(`"a":{"drop":true},"z":{"final":true}`); len(ps) != 1 || ps[0].Path != "states.a.drop" {
 		t.Fatalf("non-final: %v", ps)

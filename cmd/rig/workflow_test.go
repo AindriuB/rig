@@ -322,8 +322,10 @@ func TestWorkflowValidateDropState(t *testing.T) {
 		return writeWF(t, dir, name, `{"name":"w","version":1,"initial":"a","states":{`+states+`},"transitions":[{"from":"a","to":"z"}]}`)
 	}
 	cases := map[string]string{
-		mk("nonfinal.json", `"a":{"drop":true},"z":{"final":true}`):                            "states.a.drop",
-		mk("two.json", `"a":{},"y":{"final":true,"drop":true},"z":{"final":true,"drop":true}`): "states.z.drop",
+		mk("nonfinal.json", `"a":{"drop":true},"z":{"final":true}`): "states.a.drop",
+		writeWF(t, dir, "nodroptakes.json", `{"name":"w","version":1,"initial":"a","states":{"a":{},"z":{"final":true,"drop":true}},"transitions":[{"from":"*","to":"z"}]}`):           "transitions[0].takes",
+		writeWF(t, dir, "dropsha.json", `{"name":"w","version":1,"initial":"a","states":{"a":{},"z":{"final":true,"drop":true}},"transitions":[{"from":"*","to":"z","takes":"sha"}]}`): "transitions[0].takes",
+		mk("two.json", `"a":{},"y":{"final":true,"drop":true},"z":{"final":true,"drop":true}`):                                                                                         "states.z.drop",
 	}
 	for f, want := range cases {
 		a, out, _ := wfApp(t, st, "basic", "")
