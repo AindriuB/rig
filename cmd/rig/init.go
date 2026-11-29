@@ -53,21 +53,43 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 		return a.fail(cmd, "no template %q; templates are:\n%s", *tmpl, templateList())
 	}
 
-	path := *out
-	localRoot := ""
+	path, localRoot, rel := *out, "", ""
 	if path == "" {
 		main, err := a.mainCheckout(ctx, "")
 		if err != nil {
 			return a.fail(cmd, "%v (use --out outside a repository)", err)
 		}
-		path = filepath.Join(main.Dir, ".rig", "workflow.json")
-		localRoot = main.Dir
-	} else if !filepath.IsAbs(path) {
-		path = filepath.Join(a.cwd, path)
+		localRoot, rel = main.Dir, "workflow.json"
+		path = filepath.Join(main.Dir, config.Dir, rel)
+	} else {
+		cwd := a.cwd
+		if r, err := filepath.EvalSymlinks(cwd); err == nil {
+			cwd = r
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+		path = filepath.Clean(path)
+		if main, err := a.mainCheckout(ctx, ""); err == nil {
+			roots := []string{main.Dir}
+			if r, err := filepath.EvalSymlinks(main.Dir); err == nil {
+				roots = append(roots, r)
+			}
+			for _, root := range roots {
+				if r, ok := underLocalDir(root, path); ok {
+					localRoot, rel = main.Dir, r
+					break
+				}
+			}
+		}
 	}
-	path = filepath.Clean(path)
 
-	if _, err := os.Stat(path); err == nil && !*force {
+	if localRoot != "" {
+		if err := config.CheckLocalFile(localRoot, rel); err != nil {
+			return a.fail(cmd, "%v", err)
+		}
+	}
+	if _, err := os.Lstat(path); err == nil && !*force {
 		_, _ = fmt.Fprintf(a.stderr, "rig init: %s exists; use --force to replace it\n", path)
 		return 1
 	}
@@ -113,4 +135,13 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 		_, _ = fmt.Fprintf(a.stdout, "  %s\n", n)
 	}
 	return 0
+}
+
+// underLocalDir reports path relative to <root>/.rig when path lies under it.
+func underLocalDir(root, path string) (string, bool) {
+	r, err := filepath.Rel(filepath.Join(root, config.Dir), path)
+	if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return r, true
 }

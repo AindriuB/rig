@@ -402,3 +402,26 @@ func TestUpdateAutoScopeGlobalAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCheckLocalFileRefusesLinks(t *testing.T) {
+	root := t.TempDir()
+	rig := filepath.Join(root, Dir)
+	if err := os.MkdirAll(filepath.Join(rig, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckLocalFile(root, "real/new.json"); err != nil {
+		t.Fatalf("absent leaf refused: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(rig, "dangling.json")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if err := CheckLocalFile(root, "dangling.json"); err == nil {
+		t.Error("dangling leaf link accepted")
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(rig, "sub")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if err := CheckLocalFile(root, "sub/x.json"); err == nil {
+		t.Error("symlinked subdirectory accepted")
+	}
+}

@@ -275,7 +275,26 @@ func (l *Layers) checkLocalFiles() error {
 	if err := checkLocalPaths(l.root); err != nil {
 		return err
 	}
-	return checkRegular(l.localPath, false)
+	return CheckLocalFile(l.root, ConfigFile)
+}
+
+// CheckLocalFile refuses a write to <root>/.rig/<rel> when .rig or .gitignore
+// is a symlink or the wrong kind of file, when any existing directory between
+// .rig and the file is not a real directory, or when the file exists and is
+// not a regular file. A dangling link counts as existing.
+func CheckLocalFile(root, rel string) error {
+	if err := checkLocalPaths(root); err != nil {
+		return err
+	}
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
+	p := filepath.Join(root, Dir)
+	for i, part := range parts {
+		p = filepath.Join(p, part)
+		if err := checkRegular(p, i < len(parts)-1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkLocalPaths refuses when <root>/.rig or <root>/.gitignore exists and is

@@ -128,7 +128,7 @@ func TestInitRefusesSymlinkedGitignore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, filepath.Join(repo, ".gitignore")); err != nil {
-		t.Fatal(err)
+		t.Skip("symlinks unavailable:", err)
 	}
 	a, _, _ := initApp(t, repo)
 	if code := a.run(ctx, []string{"init", "--template", "minimal"}); code == 0 {
@@ -143,7 +143,7 @@ func TestInitRefusesSymlinkedRigDir(t *testing.T) {
 	repo, _ := newRepo(t)
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(repo, ".rig")); err != nil {
-		t.Fatal(err)
+		t.Skip("symlinks unavailable:", err)
 	}
 	a, _, _ := initApp(t, repo)
 	if code := a.run(ctx, []string{"init", "--template", "minimal"}); code == 0 {
@@ -173,5 +173,82 @@ func TestInitLeavesGitignoreWhenRigTracked(t *testing.T) {
 	}
 	if gi, err := os.ReadFile(filepath.Join(repo, ".gitignore")); err == nil && strings.Contains(string(gi), ".rig") {
 		t.Errorf(".gitignore changed: %q", gi)
+	}
+}
+
+// linkedWorkflow makes <repo>/.rig/workflow.json a symlink to target.
+func linkedWorkflow(t *testing.T, repo, target string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(repo, ".rig"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(repo, ".rig", "workflow.json")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+}
+
+func TestInitRefusesDanglingWorkflowLink(t *testing.T) {
+	for _, args := range [][]string{
+		{"init", "--template", "minimal"},
+		{"init", "--template", "minimal", "--out", ".rig/workflow.json"},
+	} {
+		repo, _ := newRepo(t)
+		target := filepath.Join(t.TempDir(), "missing")
+		linkedWorkflow(t, repo, target)
+		a, _, _ := initApp(t, repo)
+		if code := a.run(ctx, args); code == 0 {
+			t.Fatalf("%v succeeded through a dangling link", args)
+		}
+		if _, err := os.Lstat(target); err == nil {
+			t.Errorf("%v created %s outside the repo", args, target)
+		}
+	}
+}
+
+func TestInitRefusesLinkToOutsideFileEvenForced(t *testing.T) {
+	for _, args := range [][]string{
+		{"init", "--template", "minimal", "--force"},
+		{"init", "--template", "minimal", "--force", "--out", ".rig/workflow.json"},
+	} {
+		repo, _ := newRepo(t)
+		target := filepath.Join(t.TempDir(), "target")
+		if err := os.WriteFile(target, []byte("orig\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		linkedWorkflow(t, repo, target)
+		a, _, _ := initApp(t, repo)
+		if code := a.run(ctx, args); code == 0 {
+			t.Fatalf("%v succeeded through a link", args)
+		}
+		if got, _ := os.ReadFile(target); string(got) != "orig\n" {
+			t.Errorf("%v modified the target: %q", args, got)
+		}
+	}
+}
+
+func TestInitOutUnderRigIgnoresDotRig(t *testing.T) {
+	repo, _ := newRepo(t)
+	a, _, errOut := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal", "--out", ".rig/workflow.json"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
+	if !strings.Contains(string(gi), "/.rig/") {
+		t.Errorf(".gitignore lacks /.rig/: %q", gi)
+	}
+}
+
+func TestInitOutRefusesSymlinkedRigDir(t *testing.T) {
+	repo, _ := newRepo(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(repo, ".rig")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	a, _, _ := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal", "--out", ".rig/workflow.json"}); code == 0 {
+		t.Fatal("init --out succeeded through a symlinked .rig")
+	}
+	if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+		t.Errorf("files written outside the repo: %v", ents)
 	}
 }
