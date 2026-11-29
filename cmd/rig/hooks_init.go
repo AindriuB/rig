@@ -10,7 +10,7 @@ import (
 	"github.com/AindriuB/rig/internal/store"
 )
 
-const hooksInitUsage = "usage: rig hooks init <hook> [--repo <dir>] [--json]"
+const hooksInitUsage = "usage: rig hooks init <hook> [--json] [--repo <dir>]"
 
 var errHasCursor = errors.New("hook already has a cursor")
 
