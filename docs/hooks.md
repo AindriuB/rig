@@ -32,7 +32,8 @@ Hooks run in file order. `rig workflow validate` checks every key below.
 | `timeout` | A Go duration above zero, such as `10s` or `1m`. | How long the hook may run. An inline hook defaults to 30 seconds, which is also its longest. A queued hook defaults to 2 minutes and may have up to 30 minutes. |
 | `env` | A list of variable names, or `PREFIX*` entries such as `GH_*`. | Variables of rig's own environment the hook may also see. See [The environment](#the-environment). `*` alone and empty entries are refused. |
 | `from` | `start` or `now`. | Where a queued hook begins the first time a runner sees it. `now` (the default) starts at the end of every log, so old events are not delivered. `start` delivers every event already written. Queued hooks only. |
-| `maxDepth` | An integer, 1 or more. | The deepest `cause.depth` a queued hook runs for. An event caused at a greater depth is parked, not run. With no `maxDepth` a queued hook is uncapped. Queued hooks only. |
+| `maxDepth` | An integer, 1 or more. | The deepest `cause.depth` a queued hook runs for. An event caused at a greater depth is skipped, not run. With no `maxDepth` a queued hook is uncapped. Queued hooks only. |
+| `when` | `linked`. | The hook fires only for a task that is linked to a tracker issue. An inline hook does not match an event whose task has no link; a queued hook counts such an event delivered without running the program. An event with no task (a repository note) never matches. Any other value is a validate error at `hooks[<i>].when`. |
 
 ### Selectors
 
@@ -300,7 +301,11 @@ event.
   `<common>/rig/hooks/<workflow>/`, where `<common>` is the repository's git
   common directory. The file is named for the hook, so **renaming a hook resets
   its cursor**: it starts again, from `from`, as a new hook.
-- **Where it starts.** `from`, as in the key table: `now` by default.
+- **Where it starts.** `from`, as in the key table: `now` by default. A hook
+  with `from: now` that you add later starts at the tips the first time a runner
+  sees it, so events written before that are not delivered. Run
+  `rig hooks init <hook>` when you add the hook to save its place at once; see
+  [Operating queued hooks](#operating-queued-hooks).
 - **Workflow filter.** A queued hook sees only the events of tasks in its own
   workflow, and repository notes.
 - **Payload and environment.** Standard input is `{"format": 1, "event": ...,
@@ -315,14 +320,20 @@ event.
   so order is kept, and carries on with every other task. A parked event waits
   for you: see [Operating queued hooks](#operating-queued-hooks).
 - **`maxDepth`.** An event whose `cause.depth` is greater than `maxDepth` is
-  parked with the reason `depth <n> exceeds maxDepth <m>`. A hook with no
-  `maxDepth` is uncapped.
+  **skipped**, with the reason `depth <n> exceeds maxDepth <m>`. A hook with no
+  `maxDepth` is uncapped. A selector error is skipped the same way. Both fail
+  the same way on every try, so they are not retried or parked: the runner moves
+  past the event, prints `rig hooks deliver: <hook>: skipped <event> of <task>:
+  <reason>` on standard error, and the task's later events go on.
+- **Parallel.** Each queued hook has its own worker, so a slow or failing hook
+  does not hold the others back. Within one hook the order is as above, and its
+  place is written only by its own worker.
 - **Timeout.** 2 minutes by default, 30 minutes at most.
 
 ### The runner
 
 ```
-rig hooks deliver [--follow] [--repo <dir>]
+rig hooks deliver [--follow | --json] [--repo <dir>]
 ```
 
 `rig hooks deliver` delivers every queued hook's pending events once and
@@ -331,12 +342,26 @@ lease per hook, so a second runner skips a hook the first holds, with one
 warning, and a hook is never delivered twice at once. The one exception is a
 lost lease: if another runner takes the lease over while an event's program is
 already running, that program can finish beside the new holder's delivery, but
-this runner writes nothing for it and delivers nothing further. A one-shot run
-exits 2 when a hook's lease, state or feed could not be read; the other hooks
-are still delivered. A program that exits non-zero is retried and then parked,
-and the run still exits 0. Either mode exits 2 when a hook's state cannot be
-written after a delivery or a park, because the same event would otherwise run
-again on every pass.
+this runner writes nothing for it and delivers nothing further. Hooks are
+delivered in parallel, one worker per hook, each in its own order.
+
+A one-shot run exits:
+
+- 0 when nothing was parked or skipped in the pass;
+- 1 when at least one event was parked (a program that kept failing) or skipped
+  (`maxDepth` or a selector error) in the pass;
+- 2 when a hook's lease, state or feed could not be read, or its state could not
+  be written after a delivery or a park, because the same event would otherwise
+  run again on every pass. The other hooks are still delivered, and 2 wins over
+  1.
+
+A program that exits non-zero is retried and then parked; that makes the run
+exit 1, so a script can branch on it. `--follow` has no such code: it delivers
+until interrupted, and exits 2 when a hook's state cannot be written.
+
+`--json` (one-shot only; with `--follow` it is exit 2) prints one object,
+`{"parked": [...], "skipped": [...]}`. Each item is `{"hook", "task", "event",
+"attempts", "reason"}`, with `task` the task's slug. An empty list is `[]`.
 
 **rig never starts the runner itself.** A runner started by a write would run
 your hook programs, with your credentials, as a side effect of a command that
@@ -353,13 +378,22 @@ rig task move: warning: queued hook <name> has undelivered events and no runner;
 
 A hook that has never run, and has no `"from": "start"`, prints this line
 instead, because a runner started now begins at the newest events and would not
-deliver these:
+deliver these. Run `rig hooks init <hook>` to start it at the current tips
+before the events you want delivered are written:
 
 ```
 rig task move: warning: queued hook <name> has not started and no runner, so these events will not be delivered; a runner started now begins at the newest events
 ```
 
 A runner counts as alive while its heartbeat is less than 2 minutes old.
+
+The first time a runner sees a `from: now` hook that has no saved place, and the
+feed already holds events the hook matches, it starts at the tips and prints
+this once, on standard error:
+
+```
+rig hooks deliver: <hook>: starting at the current tips; <n> earlier matching events will not be delivered (run rig hooks init <hook> when you add a hook, or set "from": "start")
+```
 
 **launchd (macOS).** Save as `~/Library/LaunchAgents/dev.rig.hooks.plist`, with
 your own repository, then `launchctl load` it:
@@ -419,19 +453,37 @@ restart is safe: the runner picks up from each hook's saved place.
 rig hooks status [--json] [--repo <dir>]
 rig hooks retry <hook> [--repo <dir>]
 rig hooks skip <hook> <event> [--repo <dir>]
+rig hooks init <hook> [--json] [--repo <dir>]
 ```
 
 - **`rig hooks status`** prints one line per queued hook, such as
-  `report: runner running (pid 412, last heartbeat ...), started, 1 parked`,
+  `report: runner running (pid 412, last heartbeat ...), started, 1 parked, 2 pending (oldest 2026-11-29T09:00:00Z)`,
   then one line per parked event: task, event id, attempts and the last error.
-  `runner none` means no live runner. `--json` prints `{"hooks": [...]}`.
+  `runner none` means no live runner. Each line ends with the hook's pending
+  work: `, <n> pending (oldest <time>)`, or `, 0 pending`. Pending events are
+  the ones after the hook's saved place that it matches and that are not parked;
+  with no saved place, `from: start` counts every matching event and
+  `from: now` counts 0. A hook with parked events counts as started even with no
+  saved place. `--json` prints `{"hooks": [...]}`, and each hook has
+  `"pending": {"count": n, "oldest": "<RFC 3339>"}`, with `oldest` left out when
+  `count` is 0. Status reads only; it takes no lease and writes nothing.
 - **`rig hooks retry <hook>`** releases every event parked for that hook so the
   runner tries them again, with fresh attempts. It prints
   `<hook>: released <n> parked events`.
 - **`rig hooks skip <hook> <event>`** drops one parked event for good: that hook
   never receives it, and the task's later events follow. **Stop the hook's
   runner first.** `skip` refuses while a live runner holds the hook's lease,
-  because the runner would undo it.
+  because the runner would undo it. With no saved place it starts from where
+  the hook's `from` says, so a `from: now` hook never replays history. An
+  unknown hook, or an inline hook, exits 1, as `retry` does.
+- **`rig hooks init <hook>`** saves a `from: now` hook's place at the current
+  tips, so every event written after it is delivered. It prints
+  `<hook>: cursor set at the current tips` and exits 0. Run it when you add the
+  hook, before the events you want delivered. It exits 1, and changes nothing,
+  when the hook already has a place (`<hook> already has a cursor; it delivers
+  from there`), when it is `from: start` (it needs no init), and for an unknown
+  or inline hook. `--json` prints the result as one object. It takes no lease
+  and runs no program.
 
 ## rig events
 

@@ -141,7 +141,7 @@ anything in the tables below raises the major version.
 |---|---|
 | `rig version` | 0 |
 | `rig update [--check] [--to <version>] [--json]` | 0 updated, or already current (with `--check`: no newer release, or the target is before 0.5.2); 1 refused (the latest release is older than the running rig, `--to` names a version before 0.5.2 or one that is not a version, or the binary's directory is not writable, or another update is in progress), or with `--check` a newer release exists; 2 a usage error (an extra argument, an unknown flag, or `--to` with no value), a network error, a failed check, or with `--check` a `--to` that is not a version |
-| `rig push <task-id\|branch> [--worktree <path>]` | 0 pushed; 1 git ran and the push failed; 2 refused, git push never started |
+| `rig push <task\|branch> [--worktree <path>]` | 0 pushed; 1 git ran and the push failed; 2 refused, git push never started |
 | `rig pr view [<pr\|branch> \| --task <id>] [--json] [--repo <dir>]` | 0; 2 on any error, including no such pull request |
 | `rig pr checks [<pr\|branch> \| --task <id>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig pr list [--mine] [--head <branch>] [--state open\|closed\|merged] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
@@ -156,11 +156,12 @@ anything in the tables below raises the major version.
 | `rig task parent <task> <parent\|none> [--json] [--repo <dir>]` | 0; 1 the parent does not exist or would make a cycle, nothing written; 2 on any error |
 | `rig task link <task> [<kind>:]<key> [--json] [--repo <dir>]` | 0; 1 the issue is already linked to another task, nothing written; 2 on any error. If the link is written and the refresh after it fails, exit 2 and the link stays |
 | `rig task unlink <task> [--json] [--repo <dir>]` | 0; 1 the task is not linked; 2 on any error |
-| `rig task start <slug> [--task-file <path>] [--json] [--repo <dir>]` | 0 made; 1 refused (no task file, or the path or branch is taken), nothing created; 2 usage or any other error, and what was half made is removed again |
+| `rig task start <task> [--task-file <path>] [--json] [--repo <dir>]` | 0 made; 1 refused (no task file and no `owns` field, or the path or branch is taken), nothing created; 2 usage or any other error, and what was half made is removed again |
 | `rig task finish <task> --sha <sha> [--json] [--repo <dir>]` | 0 merged (the worktree is kept, with the reason, when it could not be removed); 1 refused, or a merge conflict that was aborted, nothing changed; 2 usage (`<sha>` must be the full commit id, 40 or 64 lowercase hex; a branch name, `HEAD` or an abbreviated id is refused) or any other error |
 | `rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--json] [--repo <dir>]` | 0 moved; 1 refused by a gate or the workflow, nothing written; 2 on any error |
 | `rig task set <task> --field <name>=<value>… [--json] [--repo <dir>]` | 0; 1 a field changed underneath, or the field is owned by the tracker the task is linked to, nothing written; 2 on any error |
 | `rig task count <task> <counter> [--json] [--repo <dir>]` | 0; 2 on any error |
+| `rig task drop <task> --reason <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]` | as `rig task move` to the workflow's drop state: 0 moved; 1 refused (no drop state, no transition into it, or a gate), nothing written; 2 on any error, including no `--reason` |
 | `rig task is <task> <state> [--repo <dir>]` | 0 the effective state is `<state>`; 1 it is not; 2 on any error |
 | `rig task log <task> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]… [--json] [--repo <dir>]` | 0, also for a duplicate; 2 on any error |
@@ -170,6 +171,9 @@ anything in the tables below raises the major version.
 | `rig note list [<task>] [--kind <k>] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig workflow show [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig workflow validate [<file>] [--json] [--repo <dir>]` | 0 valid; 1 invalid; 2 on any error |
+| `rig workflow explain [<file>] [--json] [--repo <dir>]` | 0; 2 invalid file or any error |
+| `rig workflow try [<file>] [--json] [--repo <dir>]` | 0 every move can be taken, every state is reached and none is a dead end; 1 a move is unreachable, a state has no move reaching it or a non-final state has no way out; 2 on any error. Gates that need the outside world are assumed to pass and reported as `assumed` |
+| `rig workflow diff <file> [--json] [--repo <dir>]` | 0 no task stranded; 1 some task stranded; 2 on any error |
 | `rig next [--who agent\|human] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig context <task> [--budget <tokens>] [--format <text\|json\|markdown> \| --json \| --markdown] [--repo <dir>]` | 0; 2 on any error, including two different formats |
 | `rig config get <key> [--global\|--repo\|--local] [--json]` | 0; 1 not set; 2 error or unknown key |
@@ -178,10 +182,17 @@ anything in the tables below raises the major version.
 | `rig config list [--global\|--repo\|--local] [--show-origin] [--json]` | 0; 2 on any error |
 | `rig tracker pull <key> \| --query <q> \| --label <l> [--children[=<depth>]] [--limit <n>] [--state <s>] [--json] [--repo <dir>]` | 0; 1 `--state` is not an intake state, before anything is read; 2 on any error, and at the end if any issue failed (the others are still made) |
 | `rig tracker refresh [<task> \| --all] [--dry-run] [--json] [--repo <dir>]` | 0; 2 on any error, and at the end if any task failed (the others are still refreshed) |
-| `rig tracker report <task> [--status] [--comment pr\|state\|summary] [--include findings\|notes]… [--dry-run] [--actor <name>] [--json] [--repo <dir>]` | 0, also when an earlier report already sent the same (skipped); 1 the task's state has no `tracker.report.status` entry, the tracker has no transition to that status, or `--comment pr` and the task has no pull request, with nothing sent; 2 on any other error, including no tracker, an unlinked task, and a comment that failed after the status was sent (the status is recorded) |
+| `rig tracker report <task> [--status] [--comment pr\|state\|summary] [--include findings\|notes]… [--dry-run] [--actor <name>] [--once <k>] [--if-linked] [--json] [--repo <dir>]` | 0, also when an earlier report already sent the same (skipped), and with `--if-linked` when the task has no tracker link or the repository has no tracker (nothing sent, nothing written); 1 the task's state has no `tracker.report.status` entry, the tracker has no transition to that status, or `--comment pr` and the task has no pull request, with nothing sent; 2 on any other error, including no tracker, an unlinked task, and a comment that failed after the status was sent (the status is recorded) |
 | `rig tracker push <task> [--tree] [--dry-run] [--actor <name>] [--json] [--repo <dir>]` | 0 pushed, or nothing to push (every selected task already linked, and no linked child still waits to be attached to its parent); 1 refused before anything is created: a type outside `tracker.push.types`, a depth beyond `tracker.push.levels`, a type the tracker lacks or places not below its parent's, an unlinked parent not in the run, a tracker that cannot create; 2 on any other error, including a create that failed part way (what was made stays linked) and a linked child whose parent attach is still incomplete or cannot be confirmed |
 | `rig tracker show <key> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig tracker status [--json] [--repo <dir>]` | 0, also when the login does not work (it says so); 2 on any other error |
+| `rig hooks start [--json] [--] <cmd> [args...]` | 0; 2 on any error |
+| `rig hooks deliver [--follow \| --json] [--repo <dir>]` | one-shot: 0 nothing parked or skipped; 1 at least one event parked or skipped; 2 on any error (2 wins); `--follow` with `--json` is 2 |
+| `rig hooks status [--json] [--repo <dir>]` | 0; 2 on any error |
+| `rig hooks retry <hook> [--repo <dir>]` | 0; 1 an unknown or inline hook; 2 on any error |
+| `rig hooks skip <hook> <event> [--repo <dir>]` | 0; 1 an unknown or inline hook, no such parked event, or a live runner holds the hook; 2 on any error |
+| `rig hooks init <hook> [--json] [--repo <dir>]` | 0 saved at the current tips; 1 an unknown or inline hook, one that already has a cursor, or a `from: start` hook; 2 on any error |
+| `rig init --template <name> [--out <file>] [--force] [--json]` | 0 written; 1 the file exists and no `--force`; 2 no or unknown template, an invalid result, or any other error |
 | `rig login` | 0; 1 a login failed; 2 on any error |
 | `rig login github\|gitlab\|jira [--url <site>] [--user <email>] [--token] [--repo] [--store keychain\|file]` | 0; 1 the login failed or Jira rejected the token, nothing stored; 2 on any error |
 | `rig login status [--json]` | 0; 2 on any error |
@@ -259,10 +270,18 @@ plus `RIG_ACTOR=hook:<name>` and `RIG_HOOK_*`. The full reference is
 
   ```text
   WORKTREE: <worktree path>
-  BRANCH:   task/<slug>
+  BRANCH:   <branch>
   BASE:     <base branch> @ <short sha> (<local|origin/<base branch>>)
   OWNS:     enforced from <task file path>
   ```
+
+  `<branch>` is `task/<slug>` for a task with a `<slug>.md` task file, and for a
+  name the store does not know. A store task with no such file starts on the
+  branch it records, else the workflow's template branch (for example
+  `task/<short>-<slug>`): the one `rig task show` prints. `OWNS` names the
+  task file, or, for a store task with no file but an `owns` field, a
+  generated file in the worktree's git directory. `<task>` is any handle the
+  store knows (id, short id or slug).
 
   The base branch is `origin`'s default branch, else `main`, `master`,
   `trunk` or `develop`, else the current branch. The task starts from the
@@ -454,6 +473,11 @@ state`.
   (`"skipped": true` in JSON). `skipped` means the repeat check dropped a part:
   when the tracker's capabilities alone empty the request, the run exits 0 with
   the warnings and the normal (or dry-run) line, and `skipped` is false.
+  `--if-linked` is a different skip: for a task with no tracker link, or a
+  repository with no tracker, it sends nothing, writes no event and exits 0,
+  printing `skipped: <slug> is not linked` or `skipped: no tracker configured`.
+  With `--json` it prints `{"skipReason": "not linked"}` or `{"skipReason":
+  "no tracker"}` and does not set `skipped`, which stays the boolean above.
 - `--dry-run` calls no tracker method that writes, and writes nothing; it prints
   `status: <name>` and `comment (<kind>):` followed by the exact body a real run
   would send, with the same skip rules and warnings applied (a tracker that
@@ -567,18 +591,29 @@ least one check, else `none`.
 
 | Command | What it does | Exit codes |
 |---|---|---|
-| `rig push <task-id\|branch> [--worktree <path>]` | Pushes one loop branch to `origin` | 0 pushed, 1 rejected by the remote, 2 refused |
+| `rig push <task\|branch> [--worktree <path>]` | Pushes one loop branch to `origin` | 0 pushed, 1 rejected by the remote, 2 refused |
 | `rig pr view\|list\|checks` | Prints neutral output from the forge | 0, 2 on error |
 | `rig pr open --head <branch> …` | Opens a pull request. Never pushes, and takes its body only from `--body`, never from a file | 0, 2 on error |
 | `rig pr wait <pr>` or `--run <id>` | Blocks until CI finishes | 0 green, 1 red, 2 error or timeout |
 | `rig status [--json]` | The session brief, worktrees and one line per open PR | 0 |
 
-**`rig push` is the security-relevant command.** It resolves a task id to its
-branch (`task/<id>-<slug>`, the slug taken from `docs/plan/tasks/<id>-*.md`,
-the same lookup as `derive_slug` in `scripts/_wt-common.sh`). It then refuses,
-with exit 2 and without running git, anything that is not a plain branch name
-under a configured prefix: a refspec (`a:b`), a `+` prefix, a `..` segment, a
-tag, any force or delete flag, and any unknown flag. What remains is run as
+**`rig push` is the security-relevant command.** It resolves a task to its
+branch, trying in order: (1) a task in the store that matches the target
+exactly (id, short id or slug): `task/<slug>` when it has a task file named
+`<slug>.md`, else its recorded branch, else the workflow's template branch,
+else `task/<slug>`; (2) a task file named exactly `<target>.md`:
+`task/<target>`; (3) the prefix lookup, `task/<target>-<slug>` from
+`docs/plan/tasks/<target>-*.md` (the same lookup as `derive_slug` in
+`scripts/_wt-common.sh`), then a local `task/<target>-*` branch. A store match
+that is ambiguous (two tasks share the slug) falls through to step 2: if
+`<target>.md` exists the push is `task/<target>`, otherwise it is refused with
+exit 2 naming the ambiguity. Any other store error is exit 2; a repository with
+no store yet skips step 1. A target with a `/` is a branch name and skips
+this resolution. The result then goes through the checks below, unchanged. It
+refuses, with exit 2 and without running git, anything that is not a plain
+branch name under a configured prefix: a refspec (`a:b`), a `+` prefix, a `..`
+segment, a tag, any force or delete flag, and any unknown flag. What remains is
+run as
 `git -C <worktree> push -u origin <branch>:<branch>` — an argument vector, so
 there is nothing for a shell to reinterpret.
 
