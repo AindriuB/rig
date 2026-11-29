@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-29
+
+### Added
+
+- `rig task drop <task> --reason <text>` ends a task that will not be merged by moving it to the workflow's drop state, as `rig task move` does. A workflow marks one final state `"drop": true`; with none, the command exits 1 and writes nothing.
+- `rig workflow explain [<file>]` says in plain words what a workflow's states, moves, gates and hooks do. `rig workflow try [<file>]` walks every move on a scratch task in memory and exits 1 when a move cannot be taken, a state is not reached or a state has no way out. `rig workflow diff <file>` exits 1 when a new workflow file would strand a task in flight.
+- `rig init --template minimal|pr-gated|kit-loop [--out <file>] [--force] [--json]` writes a starter workflow file, `.rig/workflow.json` by default, checks it and prints how to point rig at it. It exits 1 when the file exists without `--force`, and 2 for a missing or unknown template or a file that fails the check.
+- `rig tracker report --if-linked` exits 0 and sends nothing when the task has no tracker link or no tracker is configured; `--json` prints `skipReason`. A hook with `"when": "linked"` fires only for a task linked to a tracker issue.
+- `rig hooks init <hook> [--json]` saves a `from: now` hook's cursor at the current tips, so events written after it are delivered. It exits 1 and writes nothing when the hook already has a cursor, is `from: start`, or is unknown or inline.
+- `rig hooks deliver --json` (one-shot only) prints `{"parked":[…],"skipped":[…]}`. With `--follow` it exits 2.
+- `rig hooks status` shows each hook's pending events, as `<n> pending (oldest <time>)` in text and `"pending": {"count", "oldest"}` in `--json`.
+- The first `rig hooks deliver` pass on a `from: now` hook with no cursor warns once when earlier matching events will not be delivered.
+
+### Changed
+
+- The text output of `rig next`, `rig status`, and the `rig task` and `rig finding` commands names a task by its slug first, as `<slug> (<short>)`, and a finding by its title, as `<title> (<f-short>)`, with the full summary on the next line when the title is cut. `--json` and markdown output are unchanged.
+- `rig task start <task>` takes any task the store knows, by ULID, short id or slug. A store task starts on `task/<slug>` when it has a `<slug>.md` task file, else on the branch it records. A store task with no task file uses its `owns` field, and exits 1 when it has neither.
+- `rig push <task|branch>` resolves a store task by ULID, short id or slug, and a task file named exactly `<task>.md` to `task/<task>`, before the old prefix lookup. A slug two store tasks share, with no such task file, exits 2.
+- A one-shot `rig hooks deliver` exits 1 when it parked or skipped an event (it exited 0). An exit 2 still wins.
+- `rig hooks deliver` runs each queued hook in its own worker, so a failing hook no longer holds the others back. A one-shot run exits with the highest worker's exit code.
+- An event past a queued hook's `maxDepth`, or one whose selector fails, is skipped instead of parked: the runner prints `rig hooks deliver: <hook>: skipped <event> of <task>: <reason>` and goes on with the task's later events.
+- `rig tracker push` resumes a parent attach that failed on an earlier push instead of listing the task `skipped`. The child is listed `created-not-attached`, and the next push lists it `verified`, `attached`, `attach-failed`, `not-verified` or `wrong-parent` without creating a second issue; the last three exit 2.
+- The `basic` workflow preset gains a final `dropped` state that needs a reason, and `rig next` leaves drop states out when it works out how near a task is to done.
+
+### Fixed
+
+- `rig hooks skip` on a hook with no saved cursor starts where the hook's `from` says, so skipping on a `from: now` hook no longer replays earlier history.
+- `rig hooks deliver` saves its cursor per log, so it no longer undoes a `rig hooks skip`.
+- A `from: now` hook with parked events and no saved cursor starts before its earliest parked event, so changing `from` from `start` to `now` after a park no longer loses the parked event.
+- `rig hooks status` shows a hook with parked events but no saved cursor as started.
+
 ## [0.9.0] - 2026-11-28
 
 ### Added
@@ -151,7 +182,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/AindriuB/rig/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/AindriuB/rig/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/AindriuB/rig/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/AindriuB/rig/compare/v0.6.0...v0.7.0
