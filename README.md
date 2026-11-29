@@ -123,7 +123,7 @@ rig login status [--json]
 rig logout <service> [--url <site>] [--repo]   (jira; github and gitlab print the gh/glab command)
 rig version
 rig events [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
-rig hooks start <cmd> [<args>...] [--json]
+rig hooks start [--json] [--] <cmd> [args...]
 rig hooks deliver [--follow | --json] [--repo <dir>]
 rig hooks status [--json] [--repo <dir>]
 rig hooks retry <hook> [--repo <dir>]

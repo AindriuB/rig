@@ -186,7 +186,7 @@ anything in the tables below raises the major version.
 | `rig tracker push <task> [--tree] [--dry-run] [--actor <name>] [--json] [--repo <dir>]` | 0 pushed, or nothing to push (every selected task already linked, and no linked child still waits to be attached to its parent); 1 refused before anything is created: a type outside `tracker.push.types`, a depth beyond `tracker.push.levels`, a type the tracker lacks or places not below its parent's, an unlinked parent not in the run, a tracker that cannot create; 2 on any other error, including a create that failed part way (what was made stays linked) and a linked child whose parent attach is still incomplete or cannot be confirmed |
 | `rig tracker show <key> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig tracker status [--json] [--repo <dir>]` | 0, also when the login does not work (it says so); 2 on any other error |
-| `rig hooks start <cmd> [<args>...] [--json]` | 0; 2 on any error |
+| `rig hooks start [--json] [--] <cmd> [args...]` | 0; 2 on any error |
 | `rig hooks deliver [--follow \| --json] [--repo <dir>]` | one-shot: 0 nothing parked or skipped; 1 at least one event parked or skipped; 2 on any error (2 wins); `--follow` with `--json` is 2 |
 | `rig hooks status [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig hooks retry <hook> [--repo <dir>]` | 0; 1 an unknown or inline hook; 2 on any error |
