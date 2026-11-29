@@ -181,6 +181,9 @@ func (w *Workflow) withoutUnreached() *Workflow {
 	gone := w.unreachable()
 	c := *w
 	c.Hooks = nil
+	if slices.Contains(gone, c.OnNewCommit) {
+		c.OnNewCommit = w.Initial
+	}
 	c.States = map[string]State{}
 	for n, s := range w.States {
 		if !slices.Contains(gone, n) {
@@ -202,6 +205,24 @@ func (w *Workflow) withoutUnreached() *Workflow {
 			continue
 		}
 		tr.From = from
+		tr.Gates = slices.Clone(tr.Gates)
+		for i, g := range tr.Gates {
+			// Gates on the outside world are assumed, so a state they name
+			// that was removed is pointed at the initial state to keep the
+			// copy valid.
+			if slices.Contains(gone, g.State) {
+				tr.Gates[i].State = w.Initial
+			}
+			if slices.ContainsFunc(g.States, func(n string) bool { return slices.Contains(gone, n) }) {
+				ns := slices.Clone(g.States)
+				for k, n := range ns {
+					if slices.Contains(gone, n) {
+						ns[k] = w.Initial
+					}
+				}
+				tr.Gates[i].States = ns
+			}
+		}
 		c.AllTransitions = append(c.AllTransitions, tr)
 	}
 	return &c

@@ -92,3 +92,14 @@ func TestTryAssumedGates(t *testing.T) {
 		t.Errorf("%+v", rep)
 	}
 }
+
+func TestTryUnreachableStateNamedByGate(t *testing.T) {
+	rep := tryFile(t, `{"name":"x","version":1,"initial":"a",
+ "states":{"a":{},"b":{},"done":{"final":true},"merged":{"final":true}},
+ "fields":{"depends":{"type":"tasks"}},
+ "transitions":[{"from":"a","to":"b","gates":[{"dependsIn":["merged"]}]},{"from":"b","to":"done"}],
+ "findings":{"severities":["p1"]}}`)
+	if rep.OK() || len(rep.Unreached) != 1 || rep.Unreached[0] != "merged" {
+		t.Errorf("%+v", rep)
+	}
+}
