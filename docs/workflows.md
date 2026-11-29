@@ -34,8 +34,8 @@ open -> active -> done        any -> stopped        stopped -> (the state before
 
 States are `open` (action `start`), `active` (action `finish`), `done` (final),
 `stopped` (action `decide`, for a human) and `dropped` (final, the drop state).
-Moving to `stopped` or `dropped` needs a reason. There are no gates. Findings have two severities, `blocking` and
-`info`. Use `rig workflow show --json` to see the exact file.
+Moving to `stopped` or `dropped` needs a reason. There are no gates.
+Findings have two severities, `blocking` and `info`. Use `rig workflow show --json` to see the exact file.
 
 ## The file
 
@@ -434,7 +434,7 @@ effect, and each takes `--json` and `--repo <dir>`:
 | Command | Prints | Exit |
 |---|---|---|
 | `rig workflow explain [<file>]` | Each state (initial, final, drop, who, action, sha-bound), each move with its gates in plain words, and each hook. | 0; 2 invalid or error |
-| `rig workflow try [<file>]` | Each move as `ok`, or `unreachable` with why, and each non-final state with no way out. | 0 every move can be taken and no state is a dead end; 1 otherwise; 2 error |
+| `rig workflow try [<file>]` | Each move as `ok`, or `unreachable` with why, each state no move reaches, and each non-final state with no way out. | 0 every move can be taken, every state is reached and none is a dead end; 1 otherwise; 2 error |
 | `rig workflow diff <file>` | Each non-final task the file would strand, with the reason. | 0 none stranded; 1 some; 2 error |
 
 `try` starts at the initial state and takes every move in turn on a scratch

@@ -172,7 +172,7 @@ anything in the tables below raises the major version.
 | `rig workflow show [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig workflow validate [<file>] [--json] [--repo <dir>]` | 0 valid; 1 invalid; 2 on any error |
 | `rig workflow explain [<file>] [--json] [--repo <dir>]` | 0; 2 invalid file or any error |
-| `rig workflow try [<file>] [--json] [--repo <dir>]` | 0 every move can be taken and no state is a dead end; 1 a move is unreachable or a non-final state has no way out; 2 on any error. Gates that need the outside world are assumed to pass and reported as `assumed` |
+| `rig workflow try [<file>] [--json] [--repo <dir>]` | 0 every move can be taken, every state is reached and none is a dead end; 1 a move is unreachable, a state has no move reaching it or a non-final state has no way out; 2 on any error. Gates that need the outside world are assumed to pass and reported as `assumed` |
 | `rig workflow diff <file> [--json] [--repo <dir>]` | 0 no task stranded; 1 some task stranded; 2 on any error |
 | `rig next [--who agent\|human] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig context <task> [--budget <tokens>] [--format <text\|json\|markdown> \| --json \| --markdown] [--repo <dir>]` | 0; 2 on any error, including two different formats |
