@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -420,5 +422,263 @@ func TestHooksNoWarningWhenNothingMatches(t *testing.T) {
 	r := e.mustRig("note", "add", a, "--kind", "decision", "--text", "t")
 	if strings.Contains(r.errOut, "no runner") {
 		t.Fatalf("warned: %q", r.errOut)
+	}
+}
+
+type pendingJSON struct {
+	Hooks []struct {
+		Started bool
+		Pending struct {
+			Count  int
+			Oldest string
+		}
+	}
+}
+
+func (e *deliverEnv) pending(t *testing.T) (pendingJSON, string) {
+	t.Helper()
+	var got pendingJSON
+	r := e.mustRig("hooks", "status", "--json")
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil || len(got.Hooks) != 1 {
+		t.Fatalf("%v: %s", err, r.out)
+	}
+	return got, r.out
+}
+
+// AC1
+func TestHooksStatusPendingCountsUnparkedAfterCursor(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	e.note(a)
+	e.pass()
+	before := len(e.ids(a))
+	e.note(a)
+	e.note(a)
+	e.note(a)
+	ids := e.ids(a)[before:]
+	e.fake.fn = func(c call) error {
+		if c.event == ids[0] {
+			return errors.New("boom")
+		}
+		return nil
+	}
+	e.pass()
+	got, raw := e.pending(t)
+	if got.Hooks[0].Pending.Count != 2 {
+		t.Fatalf("status = %s", raw)
+	}
+	var want time.Time
+	for _, ev := range e.events(a) {
+		if ev.ID == ids[1] {
+			want = ev.Time
+		}
+	}
+	at, err := time.Parse(time.RFC3339, got.Hooks[0].Pending.Oldest)
+	if err != nil || !at.Equal(want.Truncate(time.Second)) {
+		t.Fatalf("oldest %q, want %v (%v)", got.Hooks[0].Pending.Oldest, want, err)
+	}
+	text := e.mustRig("hooks", "status").out
+	if !strings.Contains(text, ", 1 parked, 2 pending (oldest "+want.Format(time.RFC3339)+")") {
+		t.Fatalf("text = %q", text)
+	}
+}
+
+// AC2
+func TestHooksStatusPendingZero(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	e.note(a)
+	e.pass()
+	got, raw := e.pending(t)
+	if got.Hooks[0].Pending.Count != 0 || !strings.Contains(raw, `"pending":{"count":0}`) {
+		t.Fatalf("status = %s", raw)
+	}
+	if text := e.mustRig("hooks", "status").out; !strings.Contains(text, ", 0 pending\n") {
+		t.Fatalf("text = %q", text)
+	}
+}
+
+// AC3
+func TestHooksStatusPendingWithNoCursor(t *testing.T) {
+	for _, tc := range []struct {
+		hook string
+		want int
+	}{{fromStart(queuedHook), 2}, {queuedHook, 0}} {
+		e := newDeliverEnv(t, tc.hook)
+		a := e.newTask("a")
+		e.note(a)
+		e.note(a)
+		got, raw := e.pending(t)
+		if got.Hooks[0].Pending.Count < tc.want || (tc.want == 0 && got.Hooks[0].Pending.Count != 0) {
+			t.Fatalf("%s: status = %s", tc.hook, raw)
+		}
+	}
+}
+
+// AC5 (f-w34n)
+func TestHooksSkipFromNowDoesNotReplayHistory(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(b)
+	e.note(b)
+	e.note(a)
+	idsA := e.ids(a)
+	if err := hookstate.Update(e.statePath(), func(s *hookstate.State) error {
+		s.Parked = map[string]map[string]hookstate.Parked{idsA[0]: {idsA[len(idsA)-1]: {Attempts: 5, Reason: "boom"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRig("hooks", "skip", "q", idsA[len(idsA)-1])
+	e.pass()
+	if got := e.fake.events(); len(got) != 0 {
+		t.Fatalf("delivered %v after skip, want none", got)
+	}
+}
+
+// AC8 (f-t6rm)
+func TestHooksSkipFromNowLaterEventsFollow(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	a := e.newTask("a")
+	e.note(a)
+	ids := e.ids(a)
+	parked := ids[len(ids)-1]
+	e.note(a)
+	e.note(a)
+	if err := hookstate.Update(e.statePath(), func(s *hookstate.State) error {
+		s.Parked = map[string]map[string]hookstate.Parked{ids[0]: {parked: {Attempts: 5, Reason: "boom"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRig("hooks", "skip", "q", parked)
+	e.pass()
+	if got := e.fake.events(); len(got) != 2 {
+		t.Fatalf("delivered %v after skip, want the 2 later events", got)
+	}
+}
+
+// parkAt parks event id (index i of the task's events) under the task's key.
+func (e *deliverEnv) parkAt(t *testing.T, task string, i int) (key, id string) {
+	t.Helper()
+	ids := e.ids(task)
+	key, id = ids[0], ids[i]
+	if err := hookstate.Update(e.statePath(), func(s *hookstate.State) error {
+		if s.Parked == nil {
+			s.Parked = map[string]map[string]hookstate.Parked{}
+		}
+		if s.Parked[key] == nil {
+			s.Parked[key] = map[string]hookstate.Parked{}
+		}
+		s.Parked[key][id] = hookstate.Parked{Attempts: 5, Reason: "boom"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return key, id
+}
+
+func sorted(s []string) []string {
+	s = append([]string(nil), s...)
+	sort.Strings(s)
+	return s
+}
+
+// twoParked is a hook with no cursor and tasks a and b, each with a parked
+// note followed by one later note. It returns the parked and later ids.
+func twoParked(t *testing.T, hook string) (e *deliverEnv, parked, later [2]string) {
+	t.Helper()
+	e = newDeliverEnv(t, hook)
+	names := [2]string{e.newTask("a"), e.newTask("b")}
+	for _, n := range names {
+		e.note(n)
+	}
+	for i, n := range names {
+		_, parked[i] = e.parkAt(t, n, 1)
+	}
+	for _, n := range names {
+		e.note(n)
+	}
+	for i, n := range names {
+		ids := e.ids(n)
+		later[i] = ids[len(ids)-1]
+	}
+	return e, parked, later
+}
+
+func (e *deliverEnv) statusLists(t *testing.T, id string) bool {
+	t.Helper()
+	return strings.Contains(e.mustRig("hooks", "status").out, id)
+}
+
+func skipTwoParked(t *testing.T, first, second int) {
+	t.Helper()
+	e, parked, later := twoParked(t, queuedHook)
+	e.mustRig("hooks", "skip", "q", parked[first])
+	if !e.statusLists(t, parked[second]) {
+		t.Fatal("status no longer lists the other parked event")
+	}
+	e.mustRig("hooks", "skip", "q", parked[second])
+	e.pass()
+	if got := e.fake.events(); !eq(sorted(got), sorted(later[:])) {
+		t.Fatalf("delivered %v, want %v", got, later)
+	}
+}
+
+// AC9 (T1)
+func TestHooksSkipFromNowTwoParkedAFirst(t *testing.T) { skipTwoParked(t, 0, 1) }
+
+// AC10 (T2)
+func TestHooksSkipFromNowTwoParkedBFirst(t *testing.T) { skipTwoParked(t, 1, 0) }
+
+// AC11 (T3)
+func TestHooksSkipFromNowHoldsOtherParkedLogBack(t *testing.T) {
+	e, parked, later := twoParked(t, queuedHook)
+	e.mustRig("hooks", "skip", "q", parked[0])
+	e.pass()
+	if got := e.fake.events(); !eq(got, []string{later[0]}) {
+		t.Fatalf("delivered %v, want only %v", got, later[0])
+	}
+	e.fake.reset()
+	e.mustRig("hooks", "skip", "q", parked[1])
+	e.pass()
+	if got := e.fake.events(); !eq(got, []string{later[1]}) {
+		t.Fatalf("delivered %v, want only %v", got, later[1])
+	}
+}
+
+// AC12 (T4)
+func TestHooksSkipFromNowMidLogParkedNeverReplaysEarlier(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(a)
+	e.note(b)
+	e.note(b)
+	e.note(b)
+	_, pa := e.parkAt(t, a, 1)
+	_, pb := e.parkAt(t, b, 2)
+	idsB := e.ids(b)
+	e.mustRig("hooks", "skip", "q", pa)
+	e.mustRig("hooks", "skip", "q", pb)
+	e.pass()
+	if got := e.fake.events(); !eq(got, []string{idsB[3]}) {
+		t.Fatalf("delivered %v, want only %v", got, idsB[3])
+	}
+}
+
+// AC13 (T5)
+func TestHooksSkipFromStartTwoParkedFirstEvents(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(a)
+	e.note(b)
+	_, pa := e.parkAt(t, a, 0)
+	_, pb := e.parkAt(t, b, 0)
+	e.mustRig("hooks", "skip", "q", pa)
+	e.mustRig("hooks", "skip", "q", pb)
+	e.pass()
+	want := slices.Concat(e.ids(a)[1:], e.ids(b)[1:])
+	if got := e.fake.events(); !eq(sorted(got), sorted(want)) {
+		t.Fatalf("delivered %v, want %v", got, want)
 	}
 }
