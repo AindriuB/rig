@@ -873,3 +873,29 @@ func TestTaskTextNamesSlugFirst(t *testing.T) {
 		t.Errorf("next text: %q", out)
 	}
 }
+
+func TestTaskTextMoveCountFindingsSlugFirst(t *testing.T) {
+	e := newTaskEnv(t)
+	e.newTask("my-slug")
+	r := e.rig("task", "move", "my-slug", "stopped", "--reason", "x")
+	if r.code != 0 || !strings.HasPrefix(r.out, "my-slug (t-") {
+		t.Errorf("move text: %+v", r)
+	}
+	r = e.rig("task", "count", "my-slug", "rounds")
+	if r.code != 0 || !strings.HasPrefix(r.out, "my-slug (t-") {
+		t.Errorf("count text: %+v", r)
+	}
+	sum := "Add a guard against the nil pointer in the loader. It panics when the config is empty and nothing else is set"
+	args := []string{"finding", "add", "my-slug", "--severity", "P1", "--summary", sum}
+	if r := e.rig(args...); r.code != 0 {
+		t.Fatalf("finding add: %+v", r)
+	}
+	r = e.rig(args...)
+	if !strings.HasPrefix(r.out, "Add a guard against the nil pointer in the loader (f-") || !strings.Contains(r.out, "already open on my-slug (t-") || !strings.Contains(r.out, "\n    "+sum+"\n") {
+		t.Errorf("duplicate add text: %q", r.out)
+	}
+	r = e.rig("task", "show", "my-slug", "--findings")
+	if !strings.Contains(r.out, "- Add a guard against the nil pointer in the loader (f-") || !strings.Contains(r.out, "\n    "+sum+"\n") {
+		t.Errorf("show --findings text: %q", r.out)
+	}
+}
