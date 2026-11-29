@@ -109,6 +109,8 @@ Hooks:
       [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
 
 Setup:
+  rig init --template <name>                Write a starter workflow file
+      [--out <file>] [--force] [--json]
   rig config get <key>                      Print a config value
       [--global|--repo|--local] [--json]
   rig config set <key> <value>              Set a config value

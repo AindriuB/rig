@@ -175,6 +175,8 @@ Hooks:
       [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
 
 Setup:
+  rig init --template <name>                Write a starter workflow file
+      [--out <file>] [--force] [--json]
   rig config get <key>                      Print a config value
       [--global|--repo|--local] [--json]
   rig config set <key> <value>              Set a config value
@@ -248,6 +250,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.next(ctx, args[1:])
 	case "context":
 		return a.context(ctx, args[1:])
+	case "init":
+		return a.initCmd(ctx, args[1:])
 	case "config":
 		return a.config(ctx, args[1:])
 	case "tracker":

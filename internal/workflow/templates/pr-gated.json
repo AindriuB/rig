@@ -1,0 +1,26 @@
+{
+  "name": "pr-gated",
+  "version": 1,
+  "initial": "planned",
+  "branch": "task/{short}-{slug}",
+  "states": {
+    "planned":      { "action": "start" },
+    "implementing": { "action": "open-pr" },
+    "pr_open":      { "action": "merge" },
+    "merged":       { "final": true },
+    "stopped":      { "action": "decide", "who": "human" },
+    "dropped":      { "final": true, "drop": true }
+  },
+  "transitions": [
+    { "from": "planned", "to": "implementing", "takes": "sha" },
+    { "from": "implementing", "to": "pr_open", "takes": "pr" },
+    { "from": "pr_open", "to": "merged", "takes": "sha",
+      "gates": [{ "shaIs": "implementing" }] },
+    { "from": "*", "to": "stopped", "takes": "reason" },
+    { "from": "*", "to": "dropped", "takes": "reason" },
+    { "from": "stopped", "to": "$previous" }
+  ],
+  "findings": {
+    "severities": ["blocking", "info"]
+  }
+}

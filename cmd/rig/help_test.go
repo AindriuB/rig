@@ -54,6 +54,7 @@ func TestHelpScreenLayout(t *testing.T) {
 		{head: "  rig tracker <subcommand>", desc: "Pull, push, refresh and report tracker issues"},
 		{head: "  rig hooks <subcommand>", desc: "Start, deliver and inspect queued hooks"},
 		{head: "  rig events", desc: "List events across all tasks, from a cursor"},
+		{head: "  rig init --template <name>", desc: "Write a starter workflow file"},
 		{head: "  rig config <subcommand>", desc: "Get, set and list config values"},
 		{head: "  rig login [<service>]", desc: "Log in to github, gitlab or jira, or show login status"},
 		{head: "  rig logout <service>", desc: "Log out of jira; github/gitlab print the gh/glab command"},
@@ -61,8 +62,8 @@ func TestHelpScreenLayout(t *testing.T) {
 		{head: "  rig version", desc: "Print the rig version"},
 		{head: "  rig help [<command> | --all]", desc: "Show a command's forms, or every command"},
 	}
-	if len(entries) != 18 || len(want) != 18 {
-		t.Fatalf("%d entries, want 18", len(entries))
+	if len(entries) != 19 || len(want) != 19 {
+		t.Fatalf("%d entries, want 19", len(entries))
 	}
 	for i, w := range want {
 		if strings.TrimRight(entries[i].head, " ") != w.head || entries[i].desc != w.desc {
@@ -95,8 +96,8 @@ func firstWords(t *testing.T) []string {
 // TestHelpCommand: every first word has command help on all three forms (AC4).
 func TestHelpCommand(t *testing.T) {
 	ws := firstWords(t)
-	if len(ws) != 17 {
-		t.Fatalf("%d first words, want 17: %v", len(ws), ws)
+	if len(ws) != 18 {
+		t.Fatalf("%d first words, want 18: %v", len(ws), ws)
 	}
 	for _, w := range ws {
 		want, ok := commandHelp(w)

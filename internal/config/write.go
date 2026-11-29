@@ -207,8 +207,16 @@ func writeAtomic(path string, data []byte) (err error) {
 // makeLocalDir creates <root>/.rig. Only when it creates it, and nothing
 // under .rig is tracked, it appends /.rig/ to <root>/.gitignore unless a
 // line there already ignores it.
-func (l *Layers) makeLocalDir() error {
-	dir := filepath.Join(l.root, Dir)
+func (l *Layers) makeLocalDir() error { return MakeLocalDir(l.root) }
+
+// MakeLocalDir creates <root>/.rig by the local-dir rule: when it creates the
+// directory and nothing under it is tracked, /.rig/ is added to
+// <root>/.gitignore unless a line there already ignores it.
+func MakeLocalDir(root string) error {
+	if err := checkLocalPaths(root); err != nil {
+		return err
+	}
+	dir := filepath.Join(root, Dir)
 	if _, err := os.Stat(dir); err == nil {
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -216,7 +224,7 @@ func (l *Layers) makeLocalDir() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Options{Dir: l.root}, "git", "ls-files", "-z", "--", Dir)
+	res, err := proc.Run(ctx, proc.Options{Dir: root}, "git", "ls-files", "-z", "--", Dir)
 	if err != nil {
 		return fmt.Errorf("git ls-files %s: %w", Dir, err)
 	}
@@ -227,7 +235,7 @@ func (l *Layers) makeLocalDir() error {
 	if tracked {
 		return nil
 	}
-	return addIgnoreLine(filepath.Join(l.root, ".gitignore"))
+	return addIgnoreLine(filepath.Join(root, ".gitignore"))
 }
 
 // addIgnoreLine appends /.rig/ to the .gitignore at path, creating it, unless
@@ -264,25 +272,51 @@ func addIgnoreLine(path string) error {
 // repository can ship these as symlinks, and writing through one would reach
 // outside the repository.
 func (l *Layers) checkLocalFiles() error {
-	check := func(path string, wantDir bool) error {
-		fi, err := os.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
+	if err := checkLocalPaths(l.root); err != nil {
+		return err
+	}
+	return CheckLocalFile(l.root, ConfigFile)
+}
+
+// CheckLocalFile refuses a write to <root>/.rig/<rel> when .rig or .gitignore
+// is a symlink or the wrong kind of file, when any existing directory between
+// .rig and the file is not a real directory, or when the file exists and is
+// not a regular file. A dangling link counts as existing.
+func CheckLocalFile(root, rel string) error {
+	if err := checkLocalPaths(root); err != nil {
+		return err
+	}
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
+	p := filepath.Join(root, Dir)
+	for i, part := range parts {
+		p = filepath.Join(p, part)
+		if err := checkRegular(p, i < len(parts)-1); err != nil {
 			return err
 		}
-		if (wantDir && !fi.IsDir()) || (!wantDir && !fi.Mode().IsRegular()) {
-			return fmt.Errorf("refusing to write: %s is not a regular %s", path,
-				map[bool]string{true: "directory", false: "file"}[wantDir])
-		}
+	}
+	return nil
+}
+
+// checkLocalPaths refuses when <root>/.rig or <root>/.gitignore exists and is
+// a symlink or the wrong kind of file.
+func checkLocalPaths(root string) error {
+	if err := checkRegular(filepath.Join(root, Dir), true); err != nil {
+		return err
+	}
+	return checkRegular(filepath.Join(root, ".gitignore"), false)
+}
+
+func checkRegular(path string, wantDir bool) error {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err := check(filepath.Join(l.root, Dir), true); err != nil {
+	if err != nil {
 		return err
 	}
-	if err := check(l.localPath, false); err != nil {
-		return err
+	if (wantDir && !fi.IsDir()) || (!wantDir && !fi.Mode().IsRegular()) {
+		return fmt.Errorf("refusing to write: %s is not a regular %s", path,
+			map[bool]string{true: "directory", false: "file"}[wantDir])
 	}
-	return check(filepath.Join(l.root, ".gitignore"), false)
+	return nil
 }

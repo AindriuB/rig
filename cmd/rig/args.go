@@ -40,14 +40,14 @@ func (f *flagSet) boolean(name string) *bool {
 var knownOptions = map[string]bool{
 	"--actor": true, "--all": true, "--base": true, "--blocking": true, "--body": true,
 	"--body-file": true, "--budget": true, "--check": true, "--children": true, "--comment": true,
-	"--draft": true, "--dry-run": true, "--field": true, "--findings": true, "--format": true,
+	"--draft": true, "--dry-run": true, "--field": true, "--findings": true, "--force": true, "--format": true,
 	"--from": true, "--global": true, "--head": true, "--help": true, "--history": true,
 	"--include": true, "--json": true, "--key": true, "--kind": true, "--label": true, "--limit": true,
-	"--local": true, "--markdown": true, "--mine": true, "--notes": true, "--once": true, "--parent": true,
+	"--local": true, "--markdown": true, "--mine": true, "--notes": true, "--once": true, "--out": true, "--parent": true,
 	"--pat": true, "--path": true, "--pr": true, "--query": true, "--reason": true,
 	"--repo": true, "--role": true, "--roots": true, "--run": true, "--severity": true,
 	"--sha": true, "--show-origin": true, "--slug": true, "--state": true, "--status": true,
-	"--store": true, "--summary": true, "--task": true, "--task-file": true, "--text": true,
+	"--store": true, "--summary": true, "--task": true, "--task-file": true, "--template": true, "--text": true,
 	"--title": true, "--to": true, "--token": true, "--tree": true, "--url": true, "--user": true,
 	"--version": true, "--who": true, "--worktree": true, "-h": true,
 }
