@@ -102,7 +102,6 @@ Tasks:
       [--repo <dir>]
   rig task log <task>                       Show a task's history
       [--json] [--repo <dir>]
-      --reason <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
 
 Findings and notes:
   rig finding add <task>                    Record a review finding on a task
