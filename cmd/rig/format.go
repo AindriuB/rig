@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
 )
 
 // outFormat is how a command prints its result.
@@ -73,4 +75,57 @@ func (f *formatFlags) resolveArgs(args []string) (outFormat, error) {
 		}
 	}
 	return f.resolve()
+}
+
+// taskName names a task in text: the slug first with the short id beside
+// it, or the short id alone when the task has no slug.
+func taskName(slug, short string) string {
+	if slug == "" {
+		return short
+	}
+	return slug + " (" + short + ")"
+}
+
+// maxTitleRunes is the longest finding title.
+const maxTitleRunes = 60
+
+// findingTitle is a finding summary up to its first ". " or maxTitleRunes
+// runes, whichever is shorter. A cut inside a word backs up to the word
+// boundary and ends in an ellipsis.
+func findingTitle(summary string) string {
+	s := strings.TrimSpace(summary)
+	if i := strings.Index(s, ". "); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	r := []rune(s)
+	if len(r) <= maxTitleRunes {
+		return s
+	}
+	cut := r[:maxTitleRunes]
+	if !unicode.IsSpace(r[maxTitleRunes]) {
+		for k := len(cut) - 1; k > 0; k-- {
+			if unicode.IsSpace(cut[k]) {
+				cut = cut[:k]
+				break
+			}
+		}
+	}
+	return strings.TrimRight(string(cut), " \t\n.,;:") + "…"
+}
+
+// findingName names a finding in text: its title with the short id beside it.
+func findingName(summary, short string) string {
+	return findingTitle(summary) + " (" + short + ")"
+}
+
+// findingFull is the line that follows a finding's name when the title is
+// shorter than the summary: the whole summary, indented four spaces. It is
+// empty when the title is the whole summary.
+func findingFull(summary string) string {
+	s := strings.TrimSpace(summary)
+	t := findingTitle(summary)
+	if t == s {
+		return ""
+	}
+	return "    " + s + "\n"
 }

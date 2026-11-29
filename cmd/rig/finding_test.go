@@ -417,3 +417,56 @@ func TestFindingNoteEndToEnd(t *testing.T) {
 		t.Fatalf("repository notes: %s", out)
 	}
 }
+
+func TestFindingTitle(t *testing.T) {
+	long := "The dispatcher forgets to release the lock when a hook fails halfway through"
+	cases := map[string]string{
+		"short":          "nil deref",
+		"first sentence": "Lock leaks. It also hangs the next caller for a very long time indeed",
+		"long cut":       long,
+		"cut in a word":  "The dispatcher forgets to release the lock when a hook failed halfway through",
+	}
+	want := map[string]string{
+		"short":          "nil deref",
+		"first sentence": "Lock leaks",
+		"long cut":       "The dispatcher forgets to release the lock when a hook fails…",
+		"cut in a word":  "The dispatcher forgets to release the lock when a hook…",
+	}
+	for name, in := range cases {
+		got := findingTitle(in)
+		if got != want[name] {
+			t.Errorf("%s: %q, want %q", name, got, want[name])
+		}
+		if strings.Contains(name, "cut") && len([]rune(got)) > maxTitleRunes+1 {
+			t.Errorf("%s: title too long: %q", name, got)
+		}
+	}
+	if findingFull("nil deref") != "" {
+		t.Error("whole summary should have no second line")
+	}
+	if findingFull("Lock leaks. More") != "    Lock leaks. More\n" {
+		t.Errorf("full line: %q", findingFull("Lock leaks. More"))
+	}
+}
+
+func TestFindingTextNamesTitleFirst(t *testing.T) {
+	st := memstore.New(store.Options{Now: tick()})
+	a, _ := workApp(t, st)
+	task := newTask(t, st)
+	code, out, e := runIn(a, "finding", "add", task.Short, "--severity", "P2", "--summary", "Lock leaks. It hangs the next caller")
+	if code != 0 {
+		t.Fatalf("add: %d %s", code, e)
+	}
+	f := mustFindings(t, st, task.ID)[0]
+	if !strings.HasPrefix(out, "Lock leaks ("+f.Short+") P2 on ") || !strings.Contains(out, "\n    Lock leaks. It hangs the next caller\n") {
+		t.Errorf("add text: %q", out)
+	}
+	_, out, _ = runIn(a, "finding", "list", task.Short)
+	if !strings.HasPrefix(out, "Lock leaks ("+f.Short+")  P2  open") || !strings.Contains(out, "\n    Lock leaks. It hangs") {
+		t.Errorf("list text: %q", out)
+	}
+	_, out, _ = runIn(a, "finding", "set", task.Short, f.Short, "--status", "fixed")
+	if out != "Lock leaks ("+f.Short+") is fixed\n" {
+		t.Errorf("set text: %q", out)
+	}
+}

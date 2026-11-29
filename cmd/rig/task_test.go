@@ -849,3 +849,68 @@ func TestTaskEditCRLFSavedOneChange(t *testing.T) {
 		t.Fatalf("body %q", got["body"])
 	}
 }
+
+func TestTaskTextNamesSlugFirst(t *testing.T) {
+	st := memstore.New(store.Options{Now: tick()})
+	a, _ := workApp(t, st)
+	code, out, e := runIn(a, "task", "new", "--title", "T", "--slug", "my-slug")
+	if code != 0 {
+		t.Fatalf("new: %d %s", code, e)
+	}
+	if !strings.HasPrefix(out, "my-slug (t-") {
+		t.Errorf("new text: %q", out)
+	}
+	_, out, _ = runIn(a, "task", "list")
+	if !strings.HasPrefix(out, "my-slug (t-") {
+		t.Errorf("list text: %q", out)
+	}
+	_, out, _ = runIn(a, "task", "show", "my-slug")
+	if !strings.Contains(out, "\nmy-slug (t-") || !strings.Contains(out, ")  state: ") {
+		t.Errorf("show text: %q", out)
+	}
+	_, out, _ = runIn(a, "next")
+	if !strings.HasPrefix(out, "my-slug (t-") {
+		t.Errorf("next text: %q", out)
+	}
+}
+
+func TestTaskTextMoveCountFindingsSlugFirst(t *testing.T) {
+	e := newTaskEnv(t)
+	e.newTask("my-slug")
+	r := e.rig("task", "move", "my-slug", "stopped", "--reason", "x")
+	if r.code != 0 || !strings.HasPrefix(r.out, "my-slug (t-") {
+		t.Errorf("move text: %+v", r)
+	}
+	r = e.rig("task", "count", "my-slug", "rounds")
+	if r.code != 0 || !strings.HasPrefix(r.out, "my-slug (t-") {
+		t.Errorf("count text: %+v", r)
+	}
+	sum := "Add a guard against the nil pointer in the loader. It panics when the config is empty and nothing else is set"
+	args := []string{"finding", "add", "my-slug", "--severity", "P1", "--summary", sum}
+	if r := e.rig(args...); r.code != 0 {
+		t.Fatalf("finding add: %+v", r)
+	}
+	r = e.rig(args...)
+	if !strings.HasPrefix(r.out, "Add a guard against the nil pointer in the loader (f-") || !strings.Contains(r.out, "already open on my-slug (t-") || !strings.Contains(r.out, "\n    "+sum+"\n") {
+		t.Errorf("duplicate add text: %q", r.out)
+	}
+	r = e.rig("task", "show", "my-slug", "--findings")
+	if !strings.Contains(r.out, "## Findings\n\nAdd a guard against the nil pointer in the loader (f-") || !strings.Contains(r.out, "\n    "+sum+"\n") {
+		t.Errorf("show --findings text: %q", r.out)
+	}
+}
+
+// task list --tree names each task as <slug> (<short>) and indents children.
+func TestTaskListTreeText(t *testing.T) {
+	e := newTaskEnv(t)
+	p := e.newTask("parent-one")["short"].(string)
+	c := e.newTask("child-one")["short"].(string)
+	if r := e.rig("task", "parent", c, p); r.code != 0 {
+		t.Fatalf("parent: %+v", r)
+	}
+	r := e.rig("task", "list", "--tree")
+	lines := strings.Split(strings.TrimRight(r.out, "\n"), "\n")
+	if r.code != 0 || len(lines) != 2 || !strings.HasPrefix(lines[0], "parent-one ("+p+")") || !strings.HasPrefix(lines[1], "  child-one ("+c+")") {
+		t.Fatalf("tree text: %+v", r)
+	}
+}
