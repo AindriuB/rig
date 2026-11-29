@@ -88,7 +88,7 @@ Tracker:
       [<task> | --all] [--dry-run] [--actor <name>] [--json] [--repo <dir>]
   rig tracker report <task>                 Post a task's status or a comment to its tracker issue
       [--status] [--comment pr|state|summary] [--include findings|notes]... [--dry-run]
-      [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+      [--actor <name>] [--once <k>] [--if-linked] [--json] [--repo <dir>]
   rig tracker show <key>                    Show a tracker issue
       [--json] [--repo <dir>]
   rig tracker status                        Check the tracker connection and configuration

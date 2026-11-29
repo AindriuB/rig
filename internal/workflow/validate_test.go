@@ -307,3 +307,25 @@ func TestDropStateRules(t *testing.T) {
 		t.Fatalf("two: %v", ps)
 	}
 }
+
+// AC3: when takes only "linked".
+func TestHookWhenValidates(t *testing.T) {
+	src := func(when string) string {
+		return strings.Replace(valid, `"hooks": [{"on": "enter:s", "run": ["prog", "{short}", "--", "{reason}"]}]`,
+			`"hooks": [{"on": "enter:s", "run": ["p"], "when": "`+when+`"}]`, 1)
+	}
+	w, err := Parse([]byte(src("linked")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := w.Validate(); len(ps) != 0 {
+		t.Fatalf("linked: %v", ps)
+	}
+	w, err = Parse([]byte(src("other")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := w.Validate(); len(ps) != 1 || ps[0].Path != "hooks[0].when" {
+		t.Fatalf("other: %v", ps)
+	}
+}
