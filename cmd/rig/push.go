@@ -110,11 +110,24 @@ func (a *app) push(ctx context.Context, args []string) int {
 // the caller falls back to the task-file lookup. Any other store error is
 // returned. The branch still goes through every check in push.
 func (a *app) storeBranch(ctx context.Context, dir, target string) (branch string, found bool, err error) {
-	w, err := a.openWorkPlain(ctx, dir, false)
+	open := a.store
+	if open == nil {
+		open = a.openStore
+	}
+	st, err := open(ctx, dir)
 	if err != nil {
 		return "", false, err
 	}
-	t, err := w.st.Task(ctx, target)
+	tasks, err := st.Tasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return "", false, err
+	}
+	// An external issue key is not a name for a branch: match on the task's
+	// own id, short id or slug only.
+	for i := range tasks {
+		tasks[i].External = nil
+	}
+	t, err := store.Resolve(target, tasks)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", false, nil
 	}
@@ -124,8 +137,10 @@ func (a *app) storeBranch(ctx context.Context, dir, target string) (branch strin
 	if b := t.Branch; b != "" {
 		return b, true, nil
 	}
-	if w.wf != nil {
-		if b := w.wf.BranchFor(t); b != "" {
+	// A workflow that will not load only loses the template: the fallback is
+	// task/<slug>.
+	if wf, _, _ := a.loadWorkflow(ctx, dir); wf != nil {
+		if b := wf.BranchFor(t); b != "" {
 			return b, true, nil
 		}
 	}

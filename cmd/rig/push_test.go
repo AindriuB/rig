@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/AindriuB/rig/internal/forge"
+	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/store/memstore"
 )
 
 // hook installs a pre-push hook that leaves a marker, so a test can tell that
@@ -447,4 +449,39 @@ func TestPushByExactTaskFileSlug(t *testing.T) {
 		t.Fatalf("push: %+v", r)
 	}
 	gitc(t, remote, "rev-parse", "task/69-push-messages-live")
+}
+
+func TestPushIgnoresAMissingWorkflow(t *testing.T) {
+	repo, remote := newRepo(t)
+	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "69-x.md"), []byte("# 69\n"), 0o644)
+	gitc(t, repo, "add", ".")
+	gitc(t, repo, "commit", "-q", "-m", "task file")
+	gitc(t, repo, "branch", "task/69-x")
+	env := map[string]string{"RIG_WORKFLOW": filepath.Join(t.TempDir(), "missing.json")}
+	r := rig(t, repo, nil, env, "push", "69-x")
+	if r.code != 0 || r.out != "pushed task/69-x to origin\n" {
+		t.Fatalf("push: %+v", r)
+	}
+	gitc(t, remote, "rev-parse", "task/69-x")
+}
+
+func TestPushDoesNotMatchAnExternalKey(t *testing.T) {
+	repo, remote := newRepo(t)
+	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "69-x.md"), []byte("# 69\n"), 0o644)
+	gitc(t, repo, "add", ".")
+	gitc(t, repo, "commit", "-q", "-m", "task file")
+	gitc(t, repo, "branch", "task/69-x")
+	gitc(t, repo, "branch", "task/other")
+	st := memstore.New(store.Options{})
+	if _, err := st.CreateTask(ctx, store.NewTask{Slug: "other", Title: "O", Initial: "open", Workflow: store.WorkflowRef{Name: "t", Version: 1}, External: &store.External{Kind: "github", Key: "69"}}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &errOut, cwd: repo,
+		getenv: func(string) string { return "" },
+		store:  func(context.Context, string) (store.Store, error) { return st, nil }}
+	if code := a.run(ctx, []string{"push", "69"}); code != 0 || out.String() != "pushed task/69-x to origin\n" {
+		t.Fatalf("exit %d: %s%s", code, out.String(), errOut.String())
+	}
+	gitc(t, remote, "rev-parse", "task/69-x")
 }
