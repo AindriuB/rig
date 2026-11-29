@@ -15,7 +15,7 @@ import (
 	"github.com/AindriuB/rig/internal/tracker"
 )
 
-const reportUsage = "usage: rig tracker report <task> [--status] [--comment pr|state|summary] [--include findings|notes]... [--dry-run] [--actor <name>] [--once <k>] [--json] [--repo <dir>]"
+const reportUsage = "usage: rig tracker report <task> [--status] [--comment pr|state|summary] [--include findings|notes]... [--dry-run] [--actor <name>] [--once <k>] [--if-linked] [--json] [--repo <dir>]"
 
 // reportCommentOut is the comment part of `rig tracker report --json`. Body
 // is set only by --dry-run.
@@ -136,6 +136,16 @@ func reportBody(kind, short, state, prURL string, counters map[string]int, findi
 	return b.String()
 }
 
+// reportSkipped is the --if-linked exit: nothing sent, nothing written.
+func (a *app) reportSkipped(asJSON bool, why, line string) int {
+	if asJSON {
+		_, _ = fmt.Fprintf(a.stdout, "{\"skipReason\":%q}\n", why)
+	} else {
+		_, _ = fmt.Fprintln(a.stdout, line)
+	}
+	return 0
+}
+
 // trackerReport implements `rig tracker report`. Exit codes: 0 sent, or
 // skipped because an earlier report already sent the same; 1 refused (the
 // state has no report.status entry, the tracker has no such transition, or
@@ -154,6 +164,7 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 	onceOK := a.onceFlag(fs, cmd, orig)
 	repo, commentFlag := fs.str("--repo"), fs.str("--comment")
 	statusFlag, dry, asJSON := fs.boolean("--status"), fs.boolean("--dry-run"), fs.boolean("--json")
+	ifLinked := fs.boolean("--if-linked")
 	pos, err := fs.parse(args)
 	if err != nil || len(pos) != 1 {
 		return a.fail(cmd, "%s", reportUsage)
@@ -188,6 +199,9 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 	}
 	tr, spec, err := a.selectTracker(ctx, w.dir)
 	if err != nil {
+		if *ifLinked && errors.Is(err, errNoTracker) {
+			return a.reportSkipped(*asJSON, "no tracker", "skipped: no tracker configured")
+		}
 		return a.fail(cmd, "%v", err)
 	}
 	t, err := w.st.Task(ctx, pos[0])
@@ -199,6 +213,9 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 	}
 	ext := t.External
 	if ext == nil {
+		if *ifLinked {
+			return a.reportSkipped(*asJSON, "not linked", "skipped: "+t.Slug+" is not linked")
+		}
 		return a.fail(cmd, "task %s is not linked to an issue", t.Short)
 	}
 	if msg := linkMismatch(ext, spec); msg != "" {

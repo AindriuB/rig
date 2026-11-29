@@ -289,6 +289,9 @@ func (w *Workflow) Validate() []Problem {
 		if h.From != "" && h.From != "start" && h.From != "now" {
 			add(path+".from", "is %q; want start or now", h.From)
 		}
+		if h.When != "" && h.When != WhenLinked {
+			add(path+".when", "is %q; want %s", h.When, WhenLinked)
+		}
 		if h.MaxDepth != nil && *h.MaxDepth < 1 {
 			add(path+".maxDepth", "is %d; want 1 or more", *h.MaxDepth)
 		}
