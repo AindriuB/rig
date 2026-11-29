@@ -22,17 +22,19 @@ repository, so cloning a repository never makes rig run its programs.
 `rig workflow show` prints the workflow in effect and where it came from.
 `rig workflow validate [<file>]` checks a file, or the one in effect, and
 reports any task that is in a state the workflow does not have. It exits 0 when
-valid, 1 when invalid and 2 on an error.
+valid, 1 when invalid and 2 on an error. To see what a file does before you
+use it, see [Checking a workflow](#checking-a-workflow) below.
 
 ## The `basic` preset
 
 ```text
 open -> active -> done        any -> stopped        stopped -> (the state before)
+                              any -> dropped
 ```
 
-States are `open` (action `start`), `active` (action `finish`), `done` (final)
-and `stopped` (action `decide`, for a human). Moving to `stopped` needs a
-reason. There are no gates. Findings have two severities, `blocking` and
+States are `open` (action `start`), `active` (action `finish`), `done` (final),
+`stopped` (action `decide`, for a human) and `dropped` (final, the drop state).
+Moving to `stopped` or `dropped` needs a reason. There are no gates. Findings have two severities, `blocking` and
 `info`. Use `rig workflow show --json` to see the exact file.
 
 ## The file
@@ -45,7 +47,7 @@ an error and not a silent no-op.
 | `name`, `version` | A label and a positive integer. A task records both when it is created. |
 | `initial` | The state a new task starts in. |
 | `branch` | Branch name template; `{short}`, `{slug}`, `{id}` and `{key}` are replaced. Optional. A task made from an issue (`rig task new --from`, `rig tracker pull`) has its branch stamped at creation, but only when the workflow has a `branch` template (with none, nothing is stamped), with `{key}` as the issue's key, lowercased, with every run of characters outside `a-z`, `0-9` and `-` turned into one `-`; a later change to the template or the issue does not rename it. Other tasks derive the branch from the template whenever it is read, and there `{key}` is the task's short id, even after `rig task link`, so linking never renames a branch. 0.3.0 cannot load a file whose template uses `{key}`. |
-| `states` | An object: state name to `{action, who, final, shaBound}`, all optional. |
+| `states` | An object: state name to `{action, who, final, shaBound, drop}`, all optional. |
 | `onNewCommit` | The state a sha-bound task counts as in when its branch has moved on. Needed if any state is sha-bound. |
 | `transitions` | The allowed moves, in order (see below). |
 | `fields` | Typed fields on tasks. |
@@ -62,6 +64,18 @@ an error and not a silent no-op.
   tasks waiting on a person.
 - `final: true` means no transition leaves the state, and `rig task list`
   hides tasks in it unless you pass `--all`. A final state cannot be sha-bound.
+- `drop: true` marks the workflow's drop state, where `rig task drop <task>
+  --reason <text>` sends a task that will not be merged. The state must be
+  `final`, and at most one state may set it; `rig workflow validate` names
+  `states.<name>.drop` for either breach. rig hardcodes no state name. A drop
+  state is not counted as a way to finish: `rig next` leaves it out when it
+  works out how near a task is to done. `rig task drop` is exactly
+  `rig task move <task> <drop-state> --reason <text>`: the same transition
+  lookup, gates, event, hooks, `--actor`, `--once`, `--json` and exit codes, so
+  you need a transition into the drop state from the task's state, for example
+  `{ "from": "*", "to": "dropped", "takes": "reason" }`. With no drop state it
+  exits 1 and writes nothing. A dropped task is final: there is no revival, so
+  create a new task.
 - `shaBound: true` ties a task to the commit it was moved in at. When the
   task's branch head is no longer that commit, the task's effective state is
   `onNewCommit`. This is worked out when the task is read; nothing is written.
@@ -154,6 +168,15 @@ an allowlisted environment (add what it needs with `"env": ["GH_TOKEN"]`) and
 has 30 seconds by default. A hook that fails is reported on standard error, and
 in `hookErrors` with `--json`, but it never undoes the write. Something that
 must be able to refuse a move is a `command` gate, not a hook.
+
+A hook may also set `"when": "linked"`, the only value, so that it fires only
+for a task that is linked to a tracker issue. A hook that reports to a tracker
+then skips a task with no link, instead of failing for it. An inline hook does
+not match an event whose task has no link, a queued hook counts that event
+delivered without running its program, and an event with no task never matches.
+Any other value is a validate error at `hooks[<i>].when`. For one command, the
+same check is `rig tracker report <task> --if-linked`, which exits 0 and sends
+nothing when the task is not linked or no tracker is configured.
 
 Names, selectors, the payload, the environment, the loop guard, `rig hooks
 start`, `rig events` and recipes are in [hooks.md](hooks.md).
@@ -375,6 +398,54 @@ flowchart TD
   G -- "yes" --> OW["Owned fields overwritten; locally edited ones listed as replaced"]
   U["rig task unlink"] --> UL["Link dropped, fields left as they are"]
 ```
+
+## Starting from a template
+
+`rig init --template <name> [--out <file>] [--force] [--json]` writes a starter
+workflow file. There are three templates:
+
+- `minimal`: `open`, `done` and `dropped`.
+- `pr-gated`: `planned`, `implementing`, `pr_open`, `merged`, `stopped` and
+  `dropped`, with `takes sha` into `implementing` and `merged` and `takes pr`
+  into `pr_open`.
+- `kit-loop`: the kit's own review loop.
+
+`minimal` and `pr-gated` mark `dropped` with `"drop": true`. The file goes to
+`.rig/workflow.json` in the main checkout unless you give `--out`, and the
+missing directories are made. `.rig/` is added to `.gitignore` unless something
+under it is already tracked. An existing file is refused (exit 1) unless you
+pass `--force`. After writing, init checks the file as `rig workflow validate`
+does; if that fails it exits 2 and removes the file. With no template, or an
+unknown one, it exits 2 and lists the three.
+
+Templates are not presets. `workflow: pr-gated` in config does not load one:
+only `basic` is a preset, and a template is a file you own once it is written.
+Init changes no config. It prints the next steps: point rig at the file by
+adding `"repos": {"<repoKey>": {"workflow": "<path>"}}` to `~/.rig/config.json`
+by hand (or, with no origin, the top-level `"workflow": "<path>"`, which applies
+to every repository), then run `rig workflow show` and `rig task new --slug <s>
+--title <t>`. With `--json` it prints `{"template", "path", "next"}`.
+
+## Checking a workflow
+
+Three read-only commands take an optional file, or default to the workflow in
+effect, and each takes `--json` and `--repo <dir>`:
+
+| Command | Prints | Exit |
+|---|---|---|
+| `rig workflow explain [<file>]` | Each state (initial, final, drop, who, action, sha-bound), each move with its gates in plain words, and each hook. | 0; 2 invalid or error |
+| `rig workflow try [<file>]` | Each move as `ok`, or `unreachable` with why, and each non-final state with no way out. | 0 every move can be taken and no state is a dead end; 1 otherwise; 2 error |
+| `rig workflow diff <file>` | Each non-final task the file would strand, with the reason. | 0 none stranded; 1 some; 2 error |
+
+`try` starts at the initial state and takes every move in turn on a scratch
+task held in memory. It never opens the real store for writing and never runs a
+hook. It makes the gates that look only at the task true: `fieldSet` by
+writing the field, `counterBelow` by leaving the counter low, and
+`noOpenFindings` by adding no finding. A gate that needs the outside world
+cannot be tried, so `try` assumes it passes and reports the move as `ok
+[assumed gates: ...]` naming it. Those gates are `shaIsHead`, `shaIs`,
+`dependsIn` and `command`. `diff` strands a task whose state is missing from
+the file, or is not final in the file and has no move out, `*` included.
 
 ## Worked example: a review loop
 
