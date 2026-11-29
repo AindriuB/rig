@@ -1009,15 +1009,40 @@ func TestTaskStartStoreTask(t *testing.T) {
 		t.Fatalf("status: %q", out)
 	}
 
-	// AC3: the short id names the same branch, which is now taken.
+}
+
+// AC3: after a start, the short id names the same branch, which is now taken.
+func TestTaskStartStoreTaskShortIDSameBranch(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	env := startWorkflowEnv(t)
+	newStoreTask(t, repo, env, "store-only", "owns=src/**")
+	var shown struct{ Short string }
+	r := rig(t, repo, nil, env, "task", "show", "store-only", "--format", "json")
+	if err := json.Unmarshal([]byte(r.out), &shown); err != nil {
+		t.Fatal(err)
+	}
+	if r = rig(t, repo, nil, env, "task", "start", "store-only"); r.code != 0 {
+		t.Fatalf("start: %+v", r)
+	}
 	r = rig(t, repo, nil, env, "task", "start", shown.Short)
 	if r.code != 1 || !strings.Contains(r.errOut, "already exists") {
 		t.Fatalf("start by short id: %+v", r)
 	}
+}
 
-	// AC7
+// AC7.
+func TestTaskFinishStoreTask(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	env := startWorkflowEnv(t)
+	newStoreTask(t, repo, env, "store-only", "owns=src/**")
+	if r := rig(t, repo, nil, env, "task", "start", "store-only"); r.code != 0 {
+		t.Fatalf("start: %+v", r)
+	}
+	wt := filepath.Join(repo, ".worktrees", "repo", "store-only")
 	sha := commitIn(t, wt, "a.txt", "a\n")
-	r = rig(t, repo, nil, env, "task", "finish", "store-only", "--sha", sha)
+	r := rig(t, repo, nil, env, "task", "finish", "store-only", "--sha", sha)
 	if r.code != 0 || exists(wt) {
 		t.Fatalf("finish: %+v", r)
 	}
@@ -1082,7 +1107,7 @@ func TestTaskStartStoreTaskSpec(t *testing.T) {
 	}
 }
 
-// AC5 and AC6.
+// AC5.
 func TestTaskStartStoreTaskWithoutAFileOrOwns(t *testing.T) {
 	isolate(t)
 	repo, _ := newRepo(t)
@@ -1098,7 +1123,13 @@ func TestTaskStartStoreTaskWithoutAFileOrOwns(t *testing.T) {
 	if out := gitc(t, repo, "branch", "--list", "task/*bare*"); out != "" {
 		t.Fatalf("branch made: %q", out)
 	}
-	// A slug the store does not know still needs its own task file.
+}
+
+// AC6: a slug the store does not know still needs its own task file.
+func TestTaskStartUnknownSlugNeedsTaskFile(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	env := startWorkflowEnv(t)
 	if r := rig(t, repo, nil, env, "task", "start", "unknown-one"); r.code != 1 {
 		t.Fatalf("unknown: %+v", r)
 	}
