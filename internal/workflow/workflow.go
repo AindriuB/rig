@@ -65,6 +65,9 @@ type State struct {
 	Who string `json:"who,omitempty"`
 	// Final states take no transitions out.
 	Final bool `json:"final,omitempty"`
+	// Drop marks the final state `rig task drop` moves a task to. At most
+	// one state sets it, and it must be final.
+	Drop bool `json:"drop,omitempty"`
 	// ShaBound states are tied to the sha they were entered at.
 	ShaBound bool `json:"shaBound,omitempty"`
 }
