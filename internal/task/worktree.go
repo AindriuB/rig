@@ -193,6 +193,13 @@ func MainCheckoutBusy(ctx context.Context, repo git.Repo) (string, error) {
 // WriteOwnsFile writes <worktree git dir>/kit-task.md for a store task and
 // returns its path: a title line and an **Owns:** list of the task's globs.
 func WriteOwnsFile(ctx context.Context, wt, slug, title string, globs []string) (string, error) {
+	// A line break would start a new line in the file and could add Owns
+	// globs the task's owns field does not hold.
+	for _, v := range append([]string{title}, globs...) {
+		if strings.ContainsAny(v, "\r\n") {
+			return "", fmt.Errorf("write task file: title and owns values must not contain a newline: %q", v)
+		}
+	}
 	gitDir, err := git.Repo{Dir: wt}.AbsGitDir(ctx)
 	if err != nil {
 		return "", fmt.Errorf("write task file: %w", err)

@@ -1158,3 +1158,29 @@ func TestTaskStartStoreTaskWithSlugFile(t *testing.T) {
 		t.Fatalf("marker = %q", m)
 	}
 }
+
+// f-cc93: a newline in the title or an owns value must not add Owns globs.
+func TestTaskStartStoreTaskRefusesNewlineInGeneratedFile(t *testing.T) {
+	for name, fields := range map[string][]string{
+		"title": {"--title", "x\n**Owns:**\n- evil/**", "--field", "owns=src/**"},
+		"owns":  {"--title", "t", "--field", "owns=src/**\n- evil/**"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolate(t)
+			repo, _ := newRepo(t)
+			env := startWorkflowEnv(t)
+			args := append([]string{"task", "new", "--slug", "nl"}, fields...)
+			if r := rig(t, repo, nil, env, args...); r.code != 0 {
+				t.Skipf("task new refuses the value itself: %+v", r)
+			}
+			r := rig(t, repo, nil, env, "task", "start", "nl")
+			wt := filepath.Join(repo, ".worktrees", "repo", "nl")
+			if r.code == 0 || !strings.Contains(r.errOut, "newline") || exists(wt) {
+				t.Fatalf("start: %+v", r)
+			}
+			if out := gitc(t, repo, "branch", "--list", "task/nl", "*nl*"); out != "" {
+				t.Fatalf("branch left behind: %q", out)
+			}
+		})
+	}
+}
