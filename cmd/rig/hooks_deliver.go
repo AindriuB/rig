@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -62,9 +63,9 @@ func retryWait(n int) time.Duration {
 // a pass every second until interrupted.
 func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 	fs := newFlags()
-	repoFlag, follow := fs.str("--repo"), fs.boolean("--follow")
+	repoFlag, follow, asJSON := fs.str("--repo"), fs.boolean("--follow"), fs.boolean("--json")
 	pos, err := fs.parse(args)
-	if err != nil || len(pos) > 0 {
+	if err != nil || len(pos) > 0 || (*follow && *asJSON) {
 		return a.fail("hooks deliver", "%s", hooksDeliverUsage)
 	}
 	// The runner's own reads need no hooks, and it never runs inline hooks.
@@ -95,11 +96,16 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 	for {
 		failed, fatal := d.pass(ctx)
 		if fatal {
+			a.printDeliverJSON(*asJSON, d)
 			return 2
 		}
 		if !*follow || ctx.Err() != nil {
-			if failed && ctx.Err() == nil {
+			a.printDeliverJSON(*asJSON, d)
+			switch {
+			case failed && ctx.Err() == nil:
 				return 2
+			case !*follow && len(d.parkedNow)+len(d.skippedNow) > 0:
+				return 1
 			}
 			return 0
 		}
@@ -109,6 +115,31 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 		case <-time.After(followEvery):
 		}
 	}
+}
+
+// printDeliverJSON writes the one-shot pass's parked and skipped events.
+func (a *app) printDeliverJSON(on bool, d *deliverer) {
+	if !on {
+		return
+	}
+	out := struct {
+		Parked  []deliverItem `json:"parked"`
+		Skipped []deliverItem `json:"skipped"`
+	}{Parked: append([]deliverItem{}, d.parkedNow...), Skipped: append([]deliverItem{}, d.skippedNow...)}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(a.stdout, "%s\n", b)
+}
+
+// deliverItem is one event a pass parked or skipped.
+type deliverItem struct {
+	Hook     string `json:"hook"`
+	Task     string `json:"task"`
+	Event    string `json:"event"`
+	Attempts int    `json:"attempts"`
+	Reason   string `json:"reason"`
 }
 
 // deliverer is one runner: the leases it holds and what it has warned about.
@@ -127,6 +158,10 @@ type deliverer struct {
 	heldBy  map[string]bool            // hooks a live runner holds, already warned about
 	held    map[string]map[string]bool // per hook, the logs held back, already warned about
 	errSeen map[string]string          // per hook, the stage of the last error logged
+
+	// What the current pass parked or skipped, for the exit code and --json.
+	parkedNow, skippedNow []deliverItem
+	warnedStart           map[string]bool // hooks whose from: now warning is printed
 }
 
 // errLeaseLost ends a hook's pass: its lease was taken over, so nothing more
@@ -256,6 +291,7 @@ func (d *deliverer) releaseAll() {
 // reports whether any hook failed. fatal means a state write failed after a
 // delivery or park: it is logged and the runner must stop.
 func (d *deliverer) pass(ctx context.Context) (failed, fatal bool) {
+	d.parkedNow, d.skippedNow = nil, nil
 	for _, i := range d.wf.QueuedHooks() {
 		if ctx.Err() != nil {
 			return failed, false
@@ -386,7 +422,7 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 	d.warnHeld(name, res.Held)
 	if cur == nil {
 		// A new hook starts at the tips now.
-		return atStage("state", d.saveCursor(name, path, res.Next))
+		return atStage("state", d.seedCursor(ctx, i, name, path, res.Next))
 	}
 	work := cloneCursor(cur)
 	dirty := false
@@ -425,6 +461,9 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 			}
 			out := d.deliver(ctx, i, it)
 			switch out.kind {
+			case outDropped:
+				d.skippedNow = append(d.skippedNow, d.item(name, it, out))
+				d.logf("%s: skipped %s of %s: %s", name, it.Event.ID, itemTask(it), out.reason)
 			case outAborted:
 				return nil
 			case outParked:
@@ -438,6 +477,7 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 					parked[key] = map[string]hookstate.Parked{}
 				}
 				parked[key][it.Event.ID] = hookstate.Parked{Attempts: out.attempts, Reason: out.reason}
+				d.parkedNow = append(d.parkedNow, d.item(name, it, out))
 				d.logf("%s: parked event %s: %s", name, it.Event.ID, out.reason)
 				break items
 			}
@@ -451,7 +491,7 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 			work.Logs[g.name] = pos
 			dirty = true
 			if out.kind == outDelivered {
-				if err := d.saveCursor(name, path, work); err != nil {
+				if err := d.saveCursor(name, path, cur, work); err != nil {
 					if errors.Is(err, errLeaseLost) {
 						return err
 					}
@@ -463,16 +503,73 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 		}
 	}
 	if dirty {
-		return atStage("state", d.saveCursor(name, path, work))
+		return atStage("state", d.saveCursor(name, path, cur, work))
 	}
 	return nil
 }
 
-func (d *deliverer) saveCursor(name, path string, c *store.Cursor) error {
+// saveCursor stores c, merged into the stored cursor under the state lock: a
+// log this pass moved past base takes c's position, every other log keeps the
+// stored one, so an operator's hooks skip on another log survives.
+func (d *deliverer) saveCursor(name, path string, base, c *store.Cursor) error {
 	c = cloneCursor(c)
+	var was map[string]store.LogPos
+	if base != nil {
+		was = base.Logs
+	}
 	return d.update(name, path, func(s *hookstate.State) {
-		s.Cursor = c
+		merged := cloneCursor(s.Cursor)
+		for n, pos := range c.Logs {
+			if old, had := was[n]; !had || old != pos {
+				merged.Logs[n] = pos
+			}
+		}
+		s.Cursor = merged
 	})
+}
+
+// seedCursor gives a hook with no cursor its first one, at the tips next. A
+// from: now hook that already has matching events says once that they will
+// not be delivered.
+func (d *deliverer) seedCursor(ctx context.Context, i int, name, path string, next *store.Cursor) error {
+	if d.wf.Hooks[i].From != "start" && !d.warnedStart[name] {
+		all, err := d.feeder.Feed(ctx, store.NewCursor())
+		if err != nil {
+			return atStage("feed", err)
+		}
+		n := 0
+		for _, it := range all.Items {
+			if it.Task != nil && it.Task.Workflow.Name != d.wf.Name {
+				continue
+			}
+			if m, err := d.wf.QueuedMatches(i, it.Event); err == nil && m {
+				n++
+			}
+		}
+		if n > 0 {
+			if d.warnedStart == nil {
+				d.warnedStart = map[string]bool{}
+			}
+			d.warnedStart[name] = true
+			d.logf("%s: starting at the current tips; %d earlier matching events will not be delivered (run rig hooks init %s when you add a hook, or set \"from\": \"start\")", name, n, name)
+		}
+	}
+	return d.saveCursor(name, path, nil, next)
+}
+
+func itemTask(it store.FeedItem) string {
+	if it.Task == nil {
+		return "notes"
+	}
+	return it.Task.Slug
+}
+
+func (d *deliverer) item(hook string, it store.FeedItem, out outcome) deliverItem {
+	slug := ""
+	if it.Task != nil {
+		slug = it.Task.Slug
+	}
+	return deliverItem{Hook: hook, Task: slug, Event: it.Event.ID, Attempts: out.attempts, Reason: out.reason}
 }
 
 func (d *deliverer) park(name, path, key, id string, attempts int, reason string) error {
@@ -510,6 +607,7 @@ const (
 	outSkipped           // no run needed: another workflow, or no selector matched
 	outParked
 	outAborted // the runner was interrupted
+	outDropped // skipped for a cause that repeats on every try: depth or selector
 )
 
 type outcome struct {
@@ -527,7 +625,7 @@ func (d *deliverer) deliver(ctx context.Context, i int, it store.FeedItem) outco
 	ev := it.Event
 	match, err := d.wf.QueuedMatches(i, ev)
 	if err != nil {
-		return outcome{kind: outParked, reason: err.Error()}
+		return outcome{kind: outDropped, reason: err.Error()}
 	}
 	if !match {
 		return outcome{kind: outSkipped}
@@ -537,7 +635,7 @@ func (d *deliverer) deliver(ctx context.Context, i int, it store.FeedItem) outco
 		depth = ev.Cause.Depth
 	}
 	if maxDepth, capped := d.wf.QueuedMaxDepth(i); capped && depth > maxDepth {
-		return outcome{kind: outParked, reason: fmt.Sprintf("depth %d exceeds maxDepth %d", depth, maxDepth)}
+		return outcome{kind: outDropped, reason: fmt.Sprintf("depth %d exceeds maxDepth %d", depth, maxDepth)}
 	}
 	var last error
 	for n := 1; n <= deliverAttempts; n++ {

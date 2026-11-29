@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,7 +132,7 @@ func (e *deliverEnv) deliver(ctx context.Context, args ...string) result {
 func (e *deliverEnv) pass() result {
 	e.t.Helper()
 	r := e.deliver(context.Background())
-	if r.code != 0 {
+	if r.code > 1 { // 1 is a pass that parked or skipped an event
 		e.t.Fatalf("hooks deliver: %+v", r)
 	}
 	return r
@@ -204,7 +205,9 @@ func TestDeliverParksAfterFiveAttempts(t *testing.T) {
 		}
 		return nil
 	}
-	e.pass()
+	if r := e.deliver(context.Background()); r.code != 1 {
+		t.Fatalf("exit %d, want 1 after a park: %+v", r.code, r)
+	}
 	n := 0
 	for _, id := range e.fake.events() {
 		if id == idsA[1] {
@@ -328,36 +331,190 @@ func TestDeliverNewHookStartsAtTips(t *testing.T) {
 	}
 }
 
-// AC6
-func TestDeliverDepthAboveMaxDepthIsParked(t *testing.T) {
+// AC3
+func TestDeliverDepthAboveMaxDepthIsSkippedNotParked(t *testing.T) {
 	e := newDeliverEnv(t, strings.Replace(fromStart(queuedHook), `"run"`, `"maxDepth":2,"run"`, 1))
 	a := e.newTask("a")
 	e.env["RIG_HOOK_EVENT"], e.env["RIG_HOOK_TASK"], e.env["RIG_HOOK_DEPTH"] = "01ELSEWHERE", a, "2"
 	e.note(a)
 	delete(e.env, "RIG_HOOK_EVENT")
+	e.note(a)
 	ids := e.ids(a)
 	if c := e.events(a)[1].Cause; c == nil || c.Depth != 3 {
 		t.Fatalf("setup: cause %+v", c)
 	}
-	e.pass()
-	if got := e.fake.events(); !eq(got, ids[:1]) {
-		t.Fatalf("delivered %v, want only %v", got, ids[:1])
+	r := e.deliver(context.Background())
+	if r.code != 1 {
+		t.Fatalf("exit %d, want 1: %+v", r.code, r)
+	}
+	if got := e.fake.events(); !eq(got, []string{ids[0], ids[2]}) {
+		t.Fatalf("delivered %v, want the first and last of %v", got, ids)
+	}
+	if want := "rig hooks deliver: q: skipped " + ids[1] + " of a: depth 3 exceeds maxDepth 2\n"; !strings.Contains(r.errOut, want) {
+		t.Fatalf("stderr %q, want %q", r.errOut, want)
 	}
 	st, err := hookstate.Load(e.statePath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, m := range st.Parked {
-		if p, ok := m[ids[1]]; ok {
-			found = true
-			if p.Reason != "depth 3 exceeds maxDepth 2" {
-				t.Errorf("reason %q", p.Reason)
+	if len(st.Parked) != 0 {
+		t.Fatalf("parked: %+v", st.Parked)
+	}
+	if r := e.deliver(context.Background()); r.code != 0 || len(e.fake.events()) != 2 {
+		t.Fatalf("second pass %+v, deliveries %v", r, e.fake.events())
+	}
+}
+
+// AC4
+func TestDeliverSelectorErrorIsSkipped(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	e.note(a)
+	w, err := e.openWork(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &deliverer{wf: w, runner: e.fake}
+	bad := store.FeedItem{Event: store.Event{ID: "E1", Kind: store.KindTransition, Data: []byte("{nope")}}
+	if out := d.deliver(context.Background(), 0, bad); out.kind != outDropped || out.reason == "" {
+		t.Fatalf("outcome %+v, want dropped", out)
+	}
+	good := store.FeedItem{Event: e.events(a)[1]}
+	if out := d.deliver(context.Background(), 0, good); out.kind != outDelivered {
+		t.Fatalf("next event outcome %+v", out)
+	}
+}
+
+func (e *deliverEnv) openWork(t *testing.T) (*workflow.Workflow, error) {
+	t.Helper()
+	a := &app{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, cwd: e.repo, now: tick(),
+		getenv: func(k string) string { return e.env[k] }}
+	a.store = a.openStore
+	w, err := a.openWorkPlain(context.Background(), e.repo, true)
+	if err != nil {
+		return nil, err
+	}
+	return w.wf, nil
+}
+
+// AC1
+func TestDeliverExitCodeAfterPark(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	if r := e.deliver(context.Background()); r.code != 0 {
+		t.Fatalf("nothing parked: %+v", r)
+	}
+	e.note(a)
+	e.fake.fn = func(call) error { return errors.New("boom") }
+	if r := e.deliver(context.Background()); r.code != 1 {
+		t.Fatalf("parked: %+v", r)
+	}
+	// The park stays in the state, but a later pass parks nothing new.
+	if r := e.deliver(context.Background()); r.code != 0 {
+		t.Fatalf("nothing new parked: %+v", r)
+	}
+	// An exit-2 cause wins over a park.
+	f := newDeliverEnv(t, twoHooks)
+	f.newTask("t")
+	f.brokenState("a")
+	f.fake.fn = func(call) error { return errors.New("boom") }
+	if r := f.deliver(context.Background()); r.code != 2 {
+		t.Fatalf("exit-2 cause and a park: %+v", r)
+	}
+}
+
+// AC2
+func TestDeliverJSON(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	e.note(a)
+	ids := e.ids(a)
+	e.fake.fn = func(c call) error {
+		if c.event == ids[1] {
+			return errors.New("boom")
+		}
+		return nil
+	}
+	r := e.deliver(context.Background(), "--json")
+	if r.code != 1 {
+		t.Fatalf("exit %d: %+v", r.code, r)
+	}
+	var got struct {
+		Parked  []map[string]any `json:"parked"`
+		Skipped []map[string]any `json:"skipped"`
+	}
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+		t.Fatalf("%v: %q", err, r.out)
+	}
+	if len(got.Parked) != 1 || got.Skipped == nil || len(got.Skipped) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+	p := got.Parked[0]
+	if p["hook"] != "q" || p["task"] != "a" || p["event"] != ids[1] || p["attempts"] != float64(5) ||
+		!strings.Contains(p["reason"].(string), "boom") {
+		t.Fatalf("parked item %v", p)
+	}
+	if r := e.deliver(context.Background(), "--json", "--follow"); r.code != 2 {
+		t.Fatalf("--json --follow exit %d", r.code)
+	}
+}
+
+// AC5
+func TestDeliverSaveKeepsOtherLogsMoved(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a := e.newTask("a")
+	e.newTask("b")
+	e.pass()
+	e.note(a)
+	e.fake.reset()
+	aLog := ""
+	e.fake.fn = func(c call) error {
+		aLog = gitref.TasksPrefix + c.task
+		return hookstate.Update(e.statePath(), func(s *hookstate.State) error {
+			for n, pos := range s.Cursor.Logs {
+				if n != aLog {
+					pos.Count += 100 // as hooks skip moves a log
+					s.Cursor.Logs[n] = pos
+				}
 			}
+			return nil
+		})
+	}
+	e.pass()
+	st, err := hookstate.Load(e.statePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := 0
+	for n, pos := range st.Cursor.Logs {
+		if n != aLog && pos.Count >= 100 {
+			moved++
 		}
 	}
-	if !found {
-		t.Fatalf("not parked: %+v", st.Parked)
+	if moved != 1 {
+		t.Fatalf("cursor %+v: the other log's move was undone", st.Cursor.Logs)
+	}
+}
+
+// AC6
+func TestDeliverFromNowWarnsOnce(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	if r := e.pass(); strings.Contains(r.errOut, "starting at") {
+		t.Fatalf("nothing to miss, yet %q", r.errOut)
+	}
+	f := newDeliverEnv(t, queuedHook)
+	a := f.newTask("a")
+	f.note(a)
+	r := f.pass()
+	want := fmt.Sprintf("rig hooks deliver: q: starting at the current tips; %d earlier matching events will not be delivered (run rig hooks init q when you add a hook, or set \"from\": \"start\")\n", len(f.ids(a)))
+	if r.errOut != want {
+		t.Fatalf("stderr %q, want %q", r.errOut, want)
+	}
+	if got := f.fake.events(); len(got) != 0 {
+		t.Fatalf("delivered %v", got)
+	}
+	if r := f.pass(); r.errOut != "" {
+		t.Fatalf("second pass stderr %q", r.errOut)
 	}
 }
 
