@@ -508,3 +508,42 @@ func TestPushDoesNotMatchAnExternalKey(t *testing.T) {
 	}
 	gitc(t, remote, "rev-parse", "task/69-x")
 }
+
+func TestPushAmbiguousSlugFallsBackToTheExactTaskFile(t *testing.T) {
+	for _, withFile := range []bool{true, false} {
+		repo, remote := newRepo(t)
+		gitc(t, repo, "branch", "task/x")
+		if withFile {
+			_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "x.md"), []byte("# x\n"), 0o644)
+			gitc(t, repo, "add", ".")
+			gitc(t, repo, "commit", "-q", "-m", "task file")
+		}
+		st := memstore.New(store.Options{})
+		for _, title := range []string{"A", "B"} {
+			if _, err := st.CreateTask(ctx, store.NewTask{Slug: "x", Title: title, Initial: "open", Workflow: store.WorkflowRef{Name: "t", Version: 1}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ran := hook(t, repo)
+		var out, errOut bytes.Buffer
+		a := &app{stdout: &out, stderr: &errOut, cwd: repo,
+			getenv: func(k string) string {
+				if k == "RIG_WORKFLOW" {
+					return "basic"
+				}
+				return ""
+			},
+			store: func(context.Context, string) (store.Store, error) { return st, nil }}
+		code := a.run(ctx, []string{"push", "x"})
+		if withFile {
+			if code != 0 || out.String() != "pushed task/x to origin\n" {
+				t.Fatalf("with x.md: exit %d: %s%s", code, out.String(), errOut.String())
+			}
+			gitc(t, remote, "rev-parse", "task/x")
+			continue
+		}
+		if code != 2 || ran() || !strings.Contains(strings.ToLower(errOut.String()), "ambiguous") {
+			t.Fatalf("without x.md: exit %d: %s%s", code, out.String(), errOut.String())
+		}
+	}
+}

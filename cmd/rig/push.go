@@ -132,6 +132,19 @@ func (a *app) storeBranch(ctx context.Context, repo git.Repo, dir, target string
 	if errors.Is(err, store.ErrNotFound) {
 		return "", false, nil
 	}
+	if errors.Is(err, store.ErrAmbiguous) {
+		// Several store tasks share the handle: only a task file named exactly
+		// <target>.md settles it, and then the branch is task/<target>.
+		exact := target + ".md"
+		if _, inWorkspace, ok, ferr := findTaskFile(ctx, repo, func(name string) bool { return name == exact }); ferr != nil {
+			return "", false, ferr
+		} else if ok {
+			if b := "task/" + target; !inWorkspace || hasBranch(ctx, repo, b) {
+				return b, true, nil
+			}
+		}
+		return "", false, err
+	}
 	if err != nil {
 		return "", false, err
 	}
