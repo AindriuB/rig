@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AindriuB/rig/internal/hookstate"
@@ -93,28 +94,54 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 	beat := make(chan struct{})
 	go func() { defer close(beat); d.heartbeat(stop) }()
 	defer func() { close(stop); <-beat; d.releaseAll() }()
-	for {
-		failed, fatal := d.pass(ctx)
-		if fatal {
-			a.printDeliverJSON(*asJSON, d)
-			return 2
-		}
-		if !*follow || ctx.Err() != nil {
-			a.printDeliverJSON(*asJSON, d)
-			switch {
-			case failed && ctx.Err() == nil:
-				return 2
-			case !*follow && len(d.parkedNow)+len(d.skippedNow) > 0:
-				return 1
-			}
-			return 0
-		}
-		select {
-		case <-ctx.Done():
-			return 0
-		case <-time.After(followEvery):
-		}
+	if *follow {
+		return d.follow(ctx)
 	}
+	failed, fatal := d.pass(ctx)
+	a.printDeliverJSON(*asJSON, d)
+	switch {
+	case fatal:
+		return 2
+	case failed && ctx.Err() == nil:
+		return 2
+	case len(d.parkedNow)+len(d.skippedNow) > 0:
+		return 1
+	}
+	return 0
+}
+
+// follow runs one worker per queued hook for the run's life: each worker
+// delivers its hook, waits followEvery and goes again, so a hook that is
+// retrying holds no other hook back. A fatal error stops the runner (exit 2);
+// a cancelled ctx stops every worker and the run exits 0.
+func (d *deliverer) follow(ctx context.Context) int {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	var fatalHit atomic.Bool
+	for _, i := range d.wf.QueuedHooks() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				if _, fatal := d.hookPass(ctx, i); fatal {
+					fatalHit.Store(true)
+					cancel()
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(followEvery):
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if fatalHit.Load() {
+		return 2
+	}
+	return 0
 }
 
 // printDeliverJSON writes the one-shot pass's parked and skipped events.
@@ -152,7 +179,7 @@ type deliverer struct {
 
 	// Lock order: the hook state lock, then mu, then a lease's lock. Never
 	// take the state lock, or call logf, while holding mu.
-	mu      sync.Mutex // guards leases, lost and a.stderr
+	mu      sync.Mutex // guards the maps and lists below it, and a.stderr
 	leases  map[string]*hookstate.Lease
 	lost    map[string]bool            // hooks whose takeover is already logged
 	heldBy  map[string]bool            // hooks a live runner holds, already warned about
@@ -286,42 +313,73 @@ func (d *deliverer) releaseAll() {
 	}
 }
 
-// pass delivers every queued hook once over. A hook's error is logged (once
-// while it stays at the same stage) and the other hooks still run; failed
+// pass delivers every queued hook once over, each in its own goroutine so a
+// hook that is retrying holds no other back, and returns when all are done.
+// A hook's error is logged (once while it stays at the same stage); failed
 // reports whether any hook failed. fatal means a state write failed after a
-// delivery or park: it is logged and the runner must stop.
+// delivery or park: it is logged, the other workers are stopped, and the
+// runner must stop.
 func (d *deliverer) pass(ctx context.Context) (failed, fatal bool) {
+	d.mu.Lock()
 	d.parkedNow, d.skippedNow = nil, nil
+	d.mu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	var failedHit, fatalHit atomic.Bool
 	for _, i := range d.wf.QueuedHooks() {
-		if ctx.Err() != nil {
-			return failed, false
-		}
-		name := d.wf.HookName(i)
-		err := d.hook(ctx, i)
-		if err == nil {
-			delete(d.errSeen, name)
-			continue
-		}
-		if ctx.Err() != nil {
-			return failed, false
-		}
-		failed = true
-		var f *fatalError
-		if errors.As(err, &f) {
-			d.logf("%s: %v", name, err)
-			return true, true
-		}
-		stage := "other"
-		var se *stageError
-		if errors.As(err, &se) {
-			stage = se.stage
-		}
-		if d.errSeen[name] != stage {
-			d.errSeen[name] = stage
-			d.logf("%s: %v", name, err)
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f, fa := d.hookPass(ctx, i)
+			if f {
+				failedHit.Store(true)
+			}
+			if fa {
+				fatalHit.Store(true)
+				cancel()
+			}
+		}()
 	}
-	return failed, false
+	wg.Wait()
+	return failedHit.Load(), fatalHit.Load()
+}
+
+// hookPass delivers hook i once over and logs its error, once while it stays
+// at the same stage. It is one worker's whole turn.
+func (d *deliverer) hookPass(ctx context.Context, i int) (failed, fatal bool) {
+	if ctx.Err() != nil {
+		return false, false
+	}
+	name := d.wf.HookName(i)
+	err := d.hook(ctx, i)
+	if err == nil {
+		d.mu.Lock()
+		delete(d.errSeen, name)
+		d.mu.Unlock()
+		return false, false
+	}
+	if ctx.Err() != nil {
+		return false, false
+	}
+	var f *fatalError
+	if errors.As(err, &f) {
+		d.logf("%s: %v", name, err)
+		return true, true
+	}
+	stage := "other"
+	var se *stageError
+	if errors.As(err, &se) {
+		stage = se.stage
+	}
+	d.mu.Lock()
+	again := d.errSeen[name] == stage
+	d.errSeen[name] = stage
+	d.mu.Unlock()
+	if !again {
+		d.logf("%s: %v", name, err)
+	}
+	return true, false
 }
 
 func cloneCursor(c *store.Cursor) *store.Cursor {
@@ -366,8 +424,11 @@ func (d *deliverer) lease(dir, name string) (bool, error) {
 	l, err := hookstate.Acquire(dir, name)
 	var held *hookstate.HeldError
 	if errors.As(err, &held) {
-		if !d.heldBy[name] {
-			d.heldBy[name] = true
+		d.mu.Lock()
+		seen := d.heldBy[name]
+		d.heldBy[name] = true
+		d.mu.Unlock()
+		if !seen {
 			d.logf("%s: skipped: %v", name, held)
 		}
 		return false, nil
@@ -375,8 +436,8 @@ func (d *deliverer) lease(dir, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	delete(d.heldBy, name)
 	d.mu.Lock()
+	delete(d.heldBy, name)
 	delete(d.lost, name)
 	d.leases[name] = l
 	d.mu.Unlock()
@@ -462,7 +523,9 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 			out := d.deliver(ctx, i, it)
 			switch out.kind {
 			case outDropped:
+				d.mu.Lock()
 				d.skippedNow = append(d.skippedNow, d.item(name, it, out))
+				d.mu.Unlock()
 				d.logf("%s: skipped %s of %s: %s", name, it.Event.ID, itemTask(it), out.reason)
 			case outAborted:
 				return nil
@@ -477,7 +540,9 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 					parked[key] = map[string]hookstate.Parked{}
 				}
 				parked[key][it.Event.ID] = hookstate.Parked{Attempts: out.attempts, Reason: out.reason}
+				d.mu.Lock()
 				d.parkedNow = append(d.parkedNow, d.item(name, it, out))
+				d.mu.Unlock()
 				d.logf("%s: parked event %s: %s", name, it.Event.ID, out.reason)
 				break items
 			}
@@ -532,7 +597,10 @@ func (d *deliverer) saveCursor(name, path string, base, c *store.Cursor) error {
 // from: now hook that already has matching events says once that they will
 // not be delivered.
 func (d *deliverer) seedCursor(ctx context.Context, i int, name, path string, next *store.Cursor) error {
-	if d.wf.Hooks[i].From != "start" && !d.warnedStart[name] {
+	d.mu.Lock()
+	warned := d.warnedStart[name]
+	d.mu.Unlock()
+	if d.wf.Hooks[i].From != "start" && !warned {
 		all, err := d.feeder.Feed(ctx, store.NewCursor())
 		if err != nil {
 			return atStage("feed", err)
@@ -547,10 +615,12 @@ func (d *deliverer) seedCursor(ctx context.Context, i int, name, path string, ne
 			}
 		}
 		if n > 0 {
+			d.mu.Lock()
 			if d.warnedStart == nil {
 				d.warnedStart = map[string]bool{}
 			}
 			d.warnedStart[name] = true
+			d.mu.Unlock()
 			d.logf("%s: starting at the current tips; %d earlier matching events will not be delivered (run rig hooks init %s when you add a hook, or set \"from\": \"start\")", name, n, name)
 		}
 	}
@@ -584,10 +654,15 @@ func (d *deliverer) park(name, path, key, id string, attempts int, reason string
 
 // warnHeld says once when a log becomes held and once when it is released.
 func (d *deliverer) warnHeld(hook string, held []store.HeldLog) {
-	prev := d.held[hook]
 	now := map[string]bool{}
 	for _, h := range held {
 		now[h.Name] = true
+	}
+	d.mu.Lock()
+	prev := d.held[hook]
+	d.held[hook] = now
+	d.mu.Unlock()
+	for _, h := range held {
 		if !prev[h.Name] {
 			d.logf("%s: %s held: %d unreadable lines in its log", hook, h.Name, h.Skipped)
 		}
@@ -597,7 +672,6 @@ func (d *deliverer) warnHeld(hook string, held []store.HeldLog) {
 			d.logf("%s: %s no longer held", hook, n)
 		}
 	}
-	d.held[hook] = now
 }
 
 type outKind int
