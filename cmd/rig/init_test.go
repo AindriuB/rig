@@ -252,3 +252,82 @@ func TestInitOutRefusesSymlinkedRigDir(t *testing.T) {
 		t.Errorf("files written outside the repo: %v", ents)
 	}
 }
+
+// viaLink returns repo's path spelled through a symlinked parent directory.
+func viaLink(t *testing.T, repo string) string {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "lnk")
+	if err := os.Symlink(filepath.Dir(repo), link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	return filepath.Join(link, filepath.Base(repo))
+}
+
+// caseInsensitive reports whether repo's disk folds case.
+func caseInsensitive(t *testing.T, repo string) bool {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(repo, ".GIT"))
+	return err == nil
+}
+
+func TestInitOutAbsoluteViaSymlinkedParentIgnoresDotRig(t *testing.T) {
+	repo, _ := newRepo(t)
+	out := filepath.Join(viaLink(t, repo), ".rig", "workflow.json")
+	a, _, errOut := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal", "--out", out}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
+	if !strings.Contains(string(gi), "/.rig/") {
+		t.Errorf(".gitignore lacks /.rig/: %q", gi)
+	}
+}
+
+func TestInitOutAbsoluteViaSymlinkedParentRefusesSymlinkedRigDir(t *testing.T) {
+	repo, _ := newRepo(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(repo, ".rig")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	out := filepath.Join(viaLink(t, repo), ".rig", "workflow.json")
+	a, _, _ := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal", "--out", out}); code == 0 {
+		t.Fatal("init --out succeeded through a symlinked .rig")
+	}
+	if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+		t.Errorf("files written outside the repo: %v", ents)
+	}
+}
+
+func TestInitOutUpperCaseRigIgnoresDotRig(t *testing.T) {
+	repo, _ := newRepo(t)
+	if !caseInsensitive(t, repo) {
+		t.Skip("case-sensitive filesystem")
+	}
+	a, _, errOut := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal", "--out", ".RIG/workflow.json"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
+	if !strings.Contains(string(gi), "/.rig/") {
+		t.Errorf(".gitignore lacks /.rig/: %q", gi)
+	}
+}
+
+func TestInitOutUpperCaseRigRefusesSymlinkedRigDir(t *testing.T) {
+	repo, _ := newRepo(t)
+	if !caseInsensitive(t, repo) {
+		t.Skip("case-sensitive filesystem")
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(repo, ".rig")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	a, _, _ := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal", "--out", ".RIG/workflow.json"}); code == 0 {
+		t.Fatal("init --out succeeded through a symlinked .rig")
+	}
+	if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+		t.Errorf("files written outside the repo: %v", ents)
+	}
+}

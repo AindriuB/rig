@@ -71,15 +71,8 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 		}
 		path = filepath.Clean(path)
 		if main, err := a.mainCheckout(ctx, ""); err == nil {
-			roots := []string{main.Dir}
-			if r, err := filepath.EvalSymlinks(main.Dir); err == nil {
-				roots = append(roots, r)
-			}
-			for _, root := range roots {
-				if r, ok := underLocalDir(root, path); ok {
-					localRoot, rel = main.Dir, r
-					break
-				}
+			if r, ok := underLocalDir(main.Dir, path); ok {
+				localRoot, rel = main.Dir, r
 			}
 		}
 	}
@@ -138,10 +131,50 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 }
 
 // underLocalDir reports path relative to <root>/.rig when path lies under it.
+// It never resolves the leaf: it walks up the existing parent directories of
+// path and takes the first one that is the same directory as root (os.SameFile),
+// so another spelling of the repo (a symlinked parent, a different case) is
+// still recognised. The first part of the remainder is .rig when it is the same
+// directory as <root>/.rig, or, while that does not exist, when it is named
+// .rig (in any case where the filesystem folds case).
 func underLocalDir(root, path string) (string, bool) {
-	r, err := filepath.Rel(filepath.Join(root, config.Dir), path)
-	if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+	rootInfo, err := os.Stat(root)
+	if err != nil {
 		return "", false
 	}
-	return r, true
+	for p := filepath.Dir(path); ; p = filepath.Dir(p) {
+		if info, err := os.Stat(p); err == nil && os.SameFile(info, rootInfo) {
+			r, err := filepath.Rel(p, path)
+			if err != nil {
+				return "", false
+			}
+			parts := strings.Split(r, string(filepath.Separator))
+			if len(parts) < 2 || !isLocalDirName(root, p, parts[0]) {
+				return "", false
+			}
+			return filepath.Join(parts[1:]...), true
+		}
+		if filepath.Dir(p) == p {
+			return "", false
+		}
+	}
+}
+
+// isLocalDirName reports whether <parent>/<name> is <root>/.rig.
+func isLocalDirName(root, parent, name string) bool {
+	if rigInfo, err := os.Stat(filepath.Join(root, config.Dir)); err == nil {
+		got, err := os.Stat(filepath.Join(parent, name))
+		return err == nil && os.SameFile(got, rigInfo)
+	}
+	if name == config.Dir {
+		return true
+	}
+	// .rig does not exist yet: a differently cased name is the same name only
+	// where the filesystem folds case, which .git (always present) shows.
+	if !strings.EqualFold(name, config.Dir) {
+		return false
+	}
+	lower, err1 := os.Stat(filepath.Join(root, ".git"))
+	upper, err2 := os.Stat(filepath.Join(root, ".GIT"))
+	return err1 == nil && err2 == nil && os.SameFile(lower, upper)
 }
