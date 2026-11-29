@@ -105,8 +105,9 @@ func (a *app) push(ctx context.Context, args []string) int {
 }
 
 // storeBranch is the branch of the store task that target names exactly (a
-// ULID, short id or slug): task/<slug> when a task file <slug>.md exists, else the branch the task records, else the workflow's
-// template, else task/<slug>. found is false when no store task matches, and
+// ULID, short id or slug): task/<slug> when a task file <slug>.md exists,
+// else the branch the task records, else the workflow's template, else
+// task/<slug>. found is false when no store task matches, and
 // the caller falls back to the task-file lookup. Any other store error is
 // returned. The branch still goes through every check in push.
 func (a *app) storeBranch(ctx context.Context, repo git.Repo, dir, target string) (branch string, found bool, err error) {

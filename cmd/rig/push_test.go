@@ -377,11 +377,15 @@ func TestPushWithoutHomeFailsClosed(t *testing.T) {
 	}
 }
 
+// basicEnv pins the basic workflow so the user's own config cannot change the
+// branch a store task records.
+var basicEnv = map[string]string{"RIG_WORKFLOW": "basic"}
+
 // pushStoreTask makes a store task through the CLI and returns its slug, short id,
 // ULID and the branch rig task show prints.
 func pushStoreTask(t *testing.T, repo, slug string) (short, ulid, branch string) {
 	t.Helper()
-	if r := rig(t, repo, nil, nil, "task", "new", "--slug", slug, "--title", "T "+slug); r.code != 0 {
+	if r := rig(t, repo, nil, basicEnv, "task", "new", "--slug", slug, "--title", "T "+slug); r.code != 0 {
 		t.Fatalf("task new: %+v", r)
 	}
 	var v struct {
@@ -389,7 +393,7 @@ func pushStoreTask(t *testing.T, repo, slug string) (short, ulid, branch string)
 		Short  string `json:"short"`
 		Branch string `json:"branch"`
 	}
-	r := rig(t, repo, nil, nil, "task", "show", slug, "--json")
+	r := rig(t, repo, nil, basicEnv, "task", "show", slug, "--json")
 	if r.code != 0 {
 		t.Fatalf("task show: %+v", r)
 	}
@@ -404,7 +408,7 @@ func TestPushByStoreHandles(t *testing.T) {
 	short, ulid, branch := pushStoreTask(t, repo, "zeta")
 	gitc(t, repo, "branch", branch)
 	for _, h := range []string{"zeta", short, ulid} {
-		r := rig(t, repo, nil, nil, "push", h)
+		r := rig(t, repo, nil, basicEnv, "push", h)
 		if r.code != 0 || r.out != "pushed "+branch+" to origin\n" {
 			t.Fatalf("push %s: %+v", h, r)
 		}
@@ -414,13 +418,16 @@ func TestPushByStoreHandles(t *testing.T) {
 
 func TestPushStoreTaskWithTaskFilePushesTaskSlug(t *testing.T) {
 	repo, remote := newRepo(t)
-	short, _, _ := pushStoreTask(t, repo, "x")
+	short, _, storeBr := pushStoreTask(t, repo, "x")
+	if storeBr == "task/x" {
+		t.Fatalf("store branch %s must differ from task/x", storeBr)
+	}
 	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "x.md"), []byte("# x\n"), 0o644)
 	gitc(t, repo, "add", ".")
 	gitc(t, repo, "commit", "-q", "-m", "task file")
 	gitc(t, repo, "branch", "task/x")
 	for _, h := range []string{"x", short} {
-		r := rig(t, repo, nil, nil, "push", h)
+		r := rig(t, repo, nil, basicEnv, "push", h)
 		if r.code != 0 || r.out != "pushed task/x to origin\n" {
 			t.Fatalf("push %s: %+v", h, r)
 		}
