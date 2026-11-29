@@ -1,0 +1,94 @@
+package workflow
+
+import (
+	"context"
+	"testing"
+
+	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/store/memstore"
+)
+
+func tryFile(t *testing.T, data string) TryReport {
+	t.Helper()
+	w, err := Parse([]byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := w.Try(context.Background(), memstore.New(store.Options{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+func TestTryPresetAndTemplates(t *testing.T) {
+	for _, name := range []string{"basic", "kit-loop"} {
+		var w *Workflow
+		var err error
+		if name == "basic" {
+			w, _, err = Load("basic")
+		} else {
+			data, ok := Template(name)
+			if !ok {
+				t.Fatalf("no template %s", name)
+			}
+			w, err = Parse(data)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep, err := w.Try(context.Background(), memstore.New(store.Options{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !rep.OK() {
+			t.Errorf("%s: %+v", name, rep)
+		}
+		if len(rep.Moves) == 0 {
+			t.Errorf("%s: no moves", name)
+		}
+	}
+}
+
+const deadEnd = `{"name":"x","version":1,"initial":"a",
+ "states":{"a":{},"b":{},"z":{"final":true}},
+ "transitions":[{"from":"a","to":"b"},{"from":"a","to":"z"}],
+ "findings":{"severities":["p1"]}}`
+
+func TestTryDeadEnd(t *testing.T) {
+	rep := tryFile(t, deadEnd)
+	if rep.OK() || len(rep.DeadEnds) != 1 || rep.DeadEnds[0] != "b" {
+		t.Errorf("%+v", rep)
+	}
+}
+
+const orphan = `{"name":"x","version":1,"initial":"a",
+ "states":{"a":{},"o":{},"z":{"final":true}},
+ "transitions":[{"from":"a","to":"z"},{"from":"o","to":"z"}],
+ "findings":{"severities":["p1"]}}`
+
+func TestTryUnreachableState(t *testing.T) {
+	rep := tryFile(t, orphan)
+	if rep.OK() || len(rep.Unreached) != 1 || rep.Unreached[0] != "o" {
+		t.Errorf("%+v", rep)
+	}
+	found := false
+	for _, m := range rep.Moves {
+		if m.From == "o" && m.Status == MoveUnreachable {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no unreachable move out of o: %+v", rep.Moves)
+	}
+}
+
+func TestTryAssumedGates(t *testing.T) {
+	rep := tryFile(t, `{"name":"x","version":1,"initial":"a",
+ "states":{"a":{},"z":{"final":true}},
+ "transitions":[{"from":"a","to":"z","takes":"sha","gates":[{"shaIsHead":true},{"command":["true"]}]}],
+ "findings":{"severities":["p1"]}}`)
+	if !rep.OK() || len(rep.Moves) != 1 || len(rep.Moves[0].Assumed) != 2 {
+		t.Errorf("%+v", rep)
+	}
+}

@@ -22,6 +22,12 @@ func (a *app) workflow(ctx context.Context, args []string) int {
 	switch args[0] {
 	case "show":
 		return a.workflowShow(ctx, args[1:])
+	case "explain":
+		return a.workflowExplain(ctx, args[1:])
+	case "try":
+		return a.workflowTry(ctx, args[1:])
+	case "diff":
+		return a.workflowDiff(ctx, args[1:])
 	case "validate":
 		return a.workflowValidate(ctx, args[1:])
 	}
