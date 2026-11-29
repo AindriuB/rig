@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -286,7 +285,9 @@ func TestStatusOpenTasksStatesAndFindings(t *testing.T) {
 	}
 	r = e.statusRun(f, e.repo)
 	parts := []string{"aa (" + as + "): 1", "bb (" + bs + "): 2"}
-	sort.Strings(parts) // by short id
+	if bs < as { // the command orders by short id, not by slug
+		parts[0], parts[1] = parts[1], parts[0]
+	}
 	if !strings.Contains(r.out, "STORE TASKS (3):\n") || !strings.Contains(r.out, "STORE FINDINGS: 3 open ("+strings.Join(parts, ", ")+")\n") ||
 		strings.Contains(r.out, cs+"  ") {
 		t.Fatalf("text:\n%s", r.out)
