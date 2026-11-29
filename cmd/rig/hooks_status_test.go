@@ -682,3 +682,98 @@ func TestHooksSkipFromStartTwoParkedFirstEvents(t *testing.T) {
 		t.Fatalf("delivered %v, want %v", got, want)
 	}
 }
+
+// firstParked is a from: now hook with no cursor, tasks a and b whose first
+// events are parked, and one later note each. It returns the task names.
+func firstParked(t *testing.T) (e *deliverEnv, a, b string) {
+	t.Helper()
+	e = newDeliverEnv(t, queuedHook)
+	a, b = e.newTask("a"), e.newTask("b")
+	e.parkAt(t, a, 0)
+	e.parkAt(t, b, 0)
+	e.note(a)
+	e.note(b)
+	return e, a, b
+}
+
+// AC1 (task 83)
+func TestDeliverFromNowFirstPassKeepsParkedEvents(t *testing.T) {
+	e, a, b := firstParked(t)
+	e.pass()
+	if got := e.fake.events(); len(got) != 0 {
+		t.Fatalf("first pass delivered %v, want none", got)
+	}
+	e.mustRig("hooks", "retry", "q")
+	e.pass()
+	want := slices.Concat(e.ids(a), e.ids(b))
+	if got := e.fake.events(); !eq(sorted(got), sorted(want)) {
+		t.Fatalf("delivered %v, want %v", got, want)
+	}
+}
+
+// AC2 (task 83)
+func TestDeliverFromNowFirstPassSkipsUnparkedTask(t *testing.T) {
+	e, a, b := firstParked(t)
+	c := e.newTask("c")
+	e.note(c)
+	e.pass()
+	e.mustRig("hooks", "retry", "q")
+	e.pass()
+	want := slices.Concat(e.ids(a), e.ids(b))
+	got := e.fake.events()
+	if !eq(sorted(got), sorted(want)) {
+		t.Fatalf("delivered %v, want %v", got, want)
+	}
+	for _, id := range e.ids(c) {
+		if slices.Contains(got, id) {
+			t.Fatalf("delivered event %s of c", id)
+		}
+	}
+}
+
+// AC4 (task 83)
+func TestHooksStatusPendingFromNowCountsAfterParked(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(b)
+	e.parkAt(t, a, 0)
+	e.note(a)
+	e.note(a)
+	got, raw := e.pending(t)
+	if got.Hooks[0].Pending.Count != 2 {
+		t.Fatalf("status = %s", raw)
+	}
+	var want time.Time
+	for _, ev := range e.events(a) {
+		if ev.ID == e.ids(a)[1] {
+			want = ev.Time
+		}
+	}
+	at, err := time.Parse(time.RFC3339, got.Hooks[0].Pending.Oldest)
+	if err != nil || !at.Equal(want.Truncate(time.Second)) {
+		t.Fatalf("oldest %q, want %v (%v)", got.Hooks[0].Pending.Oldest, want, err)
+	}
+	if text := e.mustRig("hooks", "status").out; !strings.Contains(text, ", 1 parked, 2 pending (oldest "+want.Format(time.RFC3339)+")") {
+		t.Fatalf("text = %q", text)
+	}
+}
+
+// AC5 (task 83)
+func TestHooksSkipFromNowPassDeliversWhatStatusCounted(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(b)
+	_, parked := e.parkAt(t, a, 0)
+	e.note(a)
+	e.note(a)
+	counted, raw := e.pending(t)
+	if counted.Hooks[0].Pending.Count != 2 {
+		t.Fatalf("status = %s", raw)
+	}
+	e.mustRig("hooks", "skip", "q", parked)
+	e.pass()
+	got := e.fake.events()
+	if len(got) != counted.Hooks[0].Pending.Count || !eq(sorted(got), sorted(e.ids(a)[1:])) {
+		t.Fatalf("delivered %v, status counted %d, want %v", got, counted.Hooks[0].Pending.Count, e.ids(a)[1:])
+	}
+}

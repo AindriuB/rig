@@ -80,22 +80,26 @@ type pendingOut struct {
 }
 
 // pendingFor counts hook i's pending events. A hook with no cursor counts
-// every matching event under from: start and none under from: now.
+// from its effective cursor: every matching event under from: start, and under
+// from: now the matching events after each log's earliest parked event.
 func (w *work) pendingFor(ctx context.Context, i int, st *hookstate.State) (pendingOut, error) {
 	var p pendingOut
 	var cur *store.Cursor
 	if st != nil {
 		cur = st.Cursor
 	}
-	if cur == nil {
-		if w.wf.Hooks[i].From != "start" {
-			return p, nil
-		}
-		cur = store.NewCursor()
-	}
 	feeder, ok := w.st.(store.Feeder)
 	if !ok {
 		return p, errors.New("this store cannot list events across tasks")
+	}
+	if cur == nil {
+		if w.wf.Hooks[i].From != "start" && (st == nil || len(st.Parked) == 0) {
+			return p, nil
+		}
+		var err error
+		if cur, err = effectiveCursor(ctx, feeder, w.wf.Hooks[i].From, st); err != nil {
+			return p, err
+		}
 	}
 	res, err := feeder.Feed(ctx, cur)
 	if err != nil {

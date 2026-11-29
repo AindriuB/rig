@@ -482,8 +482,13 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 	}
 	d.warnHeld(name, res.Held)
 	if cur == nil {
-		// A new hook starts at the tips now.
-		return atStage("state", d.seedCursor(ctx, i, name, path, res.Next))
+		// A new hook starts at its effective cursor: the tips, except a log
+		// holding a parked event sits before it.
+		eff, err := effectiveCursor(ctx, d.feeder, h.From, st)
+		if err != nil {
+			return atStage("feed", err)
+		}
+		return atStage("state", d.seedCursor(ctx, i, name, path, eff))
 	}
 	work := cloneCursor(cur)
 	dirty := false
