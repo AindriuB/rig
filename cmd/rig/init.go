@@ -119,7 +119,7 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 		if err != nil {
 			return a.fail(cmd, "%v", err)
 		}
-		hint = "add \"repos\": {" + string(encKey) + ": {\"workflow\": " + string(encPath) + "}} to ~/.rig/config.json by hand"
+		hint = "add \"repos\": {" + string(encKey) + ": {\"workflow\": " + string(encPath) + "}} to ~/.rig/config.json by hand, merging the entry into any existing \"repos\" object instead of adding a second \"repos\" key"
 	}
 	next := []string{
 		hint,

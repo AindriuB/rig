@@ -35,6 +35,9 @@ func TestInitWritesEachTemplate(t *testing.T) {
 			if strings.Contains(out.String(), "rig config set workflow") {
 				t.Errorf("next steps still mention rig config set workflow:\n%s", out)
 			}
+			if !strings.Contains(out.String(), "rig workflow show") {
+				t.Errorf("next steps lack rig workflow show:\n%s", out)
+			}
 			v, _, verr := initApp(t, repo)
 			if code := v.run(ctx, []string{"workflow", "validate", file}); code != 0 {
 				t.Fatalf("validate exit %d: %s", code, verr)
@@ -345,7 +348,7 @@ func TestInitNextStepsPerRepoForm(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	enc, _ := json.Marshal(filepath.Join(repo, ".rig", "workflow.json"))
-	want := `add "repos": {"example.com/org/proj": {"workflow": ` + string(enc) + `}} to ~/.rig/config.json by hand`
+	want := `add "repos": {"example.com/org/proj": {"workflow": ` + string(enc) + `}} to ~/.rig/config.json by hand, merging the entry into any existing "repos" object instead of adding a second "repos" key`
 	if !strings.Contains(out.String(), want) {
 		t.Errorf("missing %s:\n%s", want, out)
 	}
