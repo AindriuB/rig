@@ -238,6 +238,19 @@ func TestNextOrder(t *testing.T) {
 	}
 }
 
+// A drop state is not a seed and an edge into it is not followed, so the
+// basic preset's "* -> dropped" does not make every state distance 1.
+func TestNextOrderIgnoresDropState(t *testing.T) {
+	st := memstore.New(store.Options{Now: tick()})
+	a, _, _ := wfApp(t, st, "basic", "")
+	nextTask(t, st, "older", "open")
+	nextTask(t, st, "newer", "active")
+	got := nextJSON(t, a)
+	if g := shorts(got.Items); strings.Join(g, ",") != "newer,older" {
+		t.Fatalf("order %v, want [newer older]", g)
+	}
+}
+
 func TestNextArgs(t *testing.T) {
 	st := memstore.New(store.Options{Now: tick()})
 	a, _ := workApp(t, st)

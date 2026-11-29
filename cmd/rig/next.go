@@ -203,13 +203,15 @@ func (a *app) next(ctx context.Context, args []string) int {
 }
 
 // distances returns, for each declared state with a path to a final state,
-// the length of the shortest one. $previous targets are not followed here;
+// the length of the shortest one. Drop states are not seeds and edges into
+// them are not followed, so a `* -> dropped` edge does not make every state
+// distance 1. $previous targets are not followed here;
 // distanceOf adds the one a task's previous state gives.
 func (w *work) distances() map[string]int {
 	dist := map[string]int{}
 	var queue []string
 	for name, s := range w.wf.States {
-		if s.Final {
+		if s.Final && !s.Drop {
 			dist[name] = 0
 			queue = append(queue, name)
 		}
@@ -218,7 +220,7 @@ func (w *work) distances() map[string]int {
 	rev := map[string][]string{}
 	for name := range w.wf.States {
 		for _, tr := range w.wf.Transitions(name) {
-			if _, ok := w.wf.States[tr.To]; ok {
+			if ts, ok := w.wf.States[tr.To]; ok && !ts.Drop {
 				rev[tr.To] = append(rev[tr.To], name)
 			}
 		}

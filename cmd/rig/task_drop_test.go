@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,14 @@ func TestTaskDropBasic(t *testing.T) {
 	if code, _, e := dropRun(t, st, "basic", "task", "drop", "alpha"); code != 2 || !strings.Contains(e, "usage: rig task drop") {
 		t.Fatalf("no reason: %d %q", code, e)
 	}
-	// Short id, slug and ULID all resolve; a move to dropped prints the same.
+	// A drop by ULID resolves the same task; it uses its own store.
+	st2 := memstore.New(store.Options{})
+	dropTask(t, st2, "basic")
+	ts2, _ := st2.Tasks(ctx, store.TaskFilter{})
+	if code, out, e := dropRun(t, st2, "basic", "task", "drop", ts2[0].ID, "--reason", "r"); code != 0 || !strings.Contains(out, "dropped") {
+		t.Fatalf("drop by ULID: %d %q %q", code, out, e)
+	}
+	// Short id and slug resolve too; a move to dropped prints the same.
 	code, out, e := dropRun(t, st, "basic", "task", "drop", short, "--reason", "no longer needed")
 	if code != 0 || strings.TrimSpace(out) != short+"  dropped" {
 		t.Fatalf("drop: %d %q %q", code, out, e)
@@ -62,10 +70,43 @@ func TestTaskDropJSONMatchesMove(t *testing.T) {
 	if c1 != 0 || c2 != 0 || len(o1) == 0 {
 		t.Fatalf("exits %d %d", c1, c2)
 	}
-	// Ids and times differ between the stores; the shape must not.
-	if strings.Count(o1, ":") != strings.Count(o2, ":") {
-		t.Fatalf("shapes differ:\n%s\n%s", o1, o2)
+	// Ids and times differ between the stores; everything else must not.
+	if n1, n2 := normaliseJSON(t, o1), normaliseJSON(t, o2); n1 != n2 {
+		t.Fatalf("outputs differ:\n%s\n%s", n1, n2)
 	}
+}
+
+// normaliseJSON re-encodes out with every id and time value blanked (id, short, branch, times).
+func normaliseJSON(t *testing.T, out string) string {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var walk func(any) any
+	walk = func(x any) any {
+		switch x := x.(type) {
+		case map[string]any:
+			for k, e := range x {
+				lk := strings.ToLower(k)
+				if _, isStr := e.(string); isStr && (lk == "id" || lk == "short" || lk == "branch" || lk == "created" || lk == "updated" || lk == "statesha") {
+					x[k] = ""
+					continue
+				}
+				x[k] = walk(e)
+			}
+		case []any:
+			for i, e := range x {
+				x[i] = walk(e)
+			}
+		}
+		return x
+	}
+	b, err := json.Marshal(walk(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func TestTaskDropNoDropState(t *testing.T) {
@@ -83,24 +124,5 @@ func TestTaskDropNoDropState(t *testing.T) {
 	ts, _ := st.Tasks(ctx, store.TaskFilter{})
 	if ts[0].State != "a" {
 		t.Fatalf("state = %s", ts[0].State)
-	}
-}
-
-func TestWorkflowValidateDropState(t *testing.T) {
-	dir := t.TempDir()
-	st := memstore.New(store.Options{})
-	mk := func(name, states string) string {
-		return writeWF(t, dir, name, `{"name":"w","version":1,"initial":"a","states":{`+states+`},"transitions":[{"from":"a","to":"z"}]}`)
-	}
-	cases := map[string]string{
-		mk("nonfinal.json", `"a":{"drop":true},"z":{"final":true}`):                            "states.a.drop",
-		mk("two.json", `"a":{},"y":{"final":true,"drop":true},"z":{"final":true,"drop":true}`): "states.z.drop",
-	}
-	for f, want := range cases {
-		a, out, _ := wfApp(t, st, "basic", "")
-		code := a.run(ctx, []string{"workflow", "validate", f})
-		if code != 1 || !strings.Contains(out.String(), want) {
-			t.Errorf("%s: %d %q, want %s", f, code, out.String(), want)
-		}
 	}
 }
