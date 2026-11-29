@@ -72,8 +72,11 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 	}
 	main := repo.Dir
 
-	// A handle the store knows names a task with its own slug and branch.
+	// A handle the store knows names a task with its own slug. Its branch is the
+	// one it records, unless a <slug>.md task file exists: that task is a
+	// file-based one and keeps task/<slug>.
 	branch := "task/" + slug
+	storeBranch := ""
 	var st *store.Task
 	if t, w, ok, code := a.storeTask(ctx, cmd, main, slug); code != 0 {
 		return code
@@ -82,16 +85,20 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 			return a.fail(cmd, "task %s has slug %q, which is not a task id", t.Short, t.Slug)
 		}
 		st, slug = &t, t.Slug
-		if b := w.branch(t); b != "" {
-			branch = b
-		} else {
-			branch = "task/" + slug
-		}
+		storeBranch = w.branch(t)
 	}
 
 	taskFile, code := a.startTaskFile(ctx, cmd, repo, slug, *taskFlag, st)
 	if code != 0 {
 		return code
+	}
+	if st != nil && storeBranch != "" {
+		want := slug + ".md"
+		if _, _, has, err := findTaskFile(ctx, repo, func(name string) bool { return name == want }); err != nil {
+			return a.fail(cmd, "%v", err)
+		} else if !has {
+			branch = storeBranch
+		}
 	}
 
 	remote, _ := repo.RemoteURL(ctx, "origin")

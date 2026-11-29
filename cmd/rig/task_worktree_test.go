@@ -1137,3 +1137,24 @@ func TestTaskStartUnknownSlugNeedsTaskFile(t *testing.T) {
 		t.Fatalf("unknown: %+v", r)
 	}
 }
+
+// AC9, and the <slug>.md fallback: a store task with a <slug>.md task file and
+// no spec field starts on task/<slug> with the marker on that file.
+func TestTaskStartStoreTaskWithSlugFile(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	env := startWorkflowEnv(t)
+	writeTask(t, repo, "has-file.md")
+	newStoreTask(t, repo, env, "has-file")
+	r := rig(t, repo, nil, env, "task", "start", "has-file")
+	wt := filepath.Join(repo, ".worktrees", "repo", "has-file")
+	if r.code != 0 || !strings.Contains(r.out, "BRANCH:   task/has-file\n") {
+		t.Fatalf("start: %+v", r)
+	}
+	if got := gitc(t, wt, "rev-parse", "--abbrev-ref", "HEAD"); got != "task/has-file" {
+		t.Fatalf("worktree branch = %q", got)
+	}
+	if m := markerOf(t, wt); m != filepath.ToSlash(taskPath(repo, "has-file")) {
+		t.Fatalf("marker = %q", m)
+	}
+}
