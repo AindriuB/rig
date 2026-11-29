@@ -83,6 +83,15 @@ func records(t *testing.T, path string) []helperRecord {
 	return out
 }
 
+// recordCount is how many times the helper ran; none when its file is absent.
+func recordCount(t *testing.T, path string) int {
+	t.Helper()
+	if _, err := os.Stat(path); err != nil {
+		return 0
+	}
+	return len(records(t, path))
+}
+
 // hostile is a placeholder value that a shell would split or act on.
 const hostile = `two words; echo pwned && $(id) "q" 'q' | >x`
 
@@ -376,5 +385,30 @@ func TestHookDepthEnvironment(t *testing.T) {
 		if len(got) != 1 || got[0] != c.want {
 			t.Fatalf("want %s, env %v", c.want, got)
 		}
+	}
+}
+
+// AC4: a when:linked hook runs for a linked task and not for an unlinked task
+// or a repository note.
+func TestRunHooksWhenLinked(t *testing.T) {
+	r, exe, out := helperRunner(t)
+	w := hookWF(Hook{Name: "l", On: StateList{"kind:*"}, Run: []string{exe, "l"}, When: WhenLinked})
+	ev, _ := store.NewEvent(store.KindCount, store.CountData{Counter: "n", By: 1})
+	linked := store.Task{ID: "01X", Short: "t-1", External: &store.External{Kind: "github", Key: "12"}}
+	if errs := w.RunHooks(ctx, r, ev, linked, ""); errs != nil {
+		t.Fatal(errs)
+	}
+	if n := len(records(t, out)); n != 1 {
+		t.Fatalf("linked ran %d times", n)
+	}
+	_ = os.Remove(out)
+	if errs := w.RunHooks(ctx, r, ev, store.Task{ID: "01Y", Short: "t-2"}, ""); errs != nil {
+		t.Fatal(errs)
+	}
+	if errs := w.RunRepoHooks(ctx, r, ev); errs != nil {
+		t.Fatal(errs)
+	}
+	if n := recordCount(t, out); n != 0 {
+		t.Fatalf("unlinked ran %d times", n)
 	}
 }

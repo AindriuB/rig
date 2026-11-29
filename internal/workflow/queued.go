@@ -50,6 +50,9 @@ func (w *Workflow) QueuedMaxDepth(i int) (maxDepth int, ok bool) {
 // prints it, and runs for its timeout (QueuedTimeout by default).
 func (w *Workflow) RunQueued(ctx context.Context, r Runner, i int, event store.Event, t *store.Task) error {
 	h := w.Hooks[i]
+	if h.When == WhenLinked && (t == nil || t.External == nil) {
+		return nil
+	}
 	in := hookInput{Format: 1, Event: event}
 	var values map[string]string
 	var taskID, state, reason, sha string

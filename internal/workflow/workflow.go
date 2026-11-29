@@ -146,6 +146,8 @@ const (
 // "kind:<kind>" (or "kind:*") and "final". Run is an argument vector. Name,
 // Mode, Timeout, Env, From and MaxDepth are optional. A hook with Mode
 // "queued" is delivered by rig hooks deliver, and From and MaxDepth apply to it.
+// When, if set, is "linked": the hook runs only for a task linked to a
+// tracker issue, never for an unlinked task or a repository event.
 type Hook struct {
 	Name     string    `json:"name,omitempty"`
 	On       StateList `json:"on"`
@@ -155,7 +157,11 @@ type Hook struct {
 	Env      []string  `json:"env,omitempty"`
 	From     string    `json:"from,omitempty"`
 	MaxDepth *int      `json:"maxDepth,omitempty"`
+	When     string    `json:"when,omitempty"`
 }
+
+// WhenLinked is the only value Hook.When takes.
+const WhenLinked = "linked"
 
 // HookName returns the name of hook i: its own, else "hook-<i+1>".
 func (w *Workflow) HookName(i int) string {

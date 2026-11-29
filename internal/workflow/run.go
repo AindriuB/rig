@@ -246,6 +246,9 @@ func (w *Workflow) runHooks(ctx context.Context, r Runner, event store.Event, t 
 		if h.Mode == ModeQueued || len(h.Run) == 0 || !w.hookMatches(h, event.Kind, d) {
 			continue
 		}
+		if h.When == WhenLinked && (t == nil || t.External == nil) {
+			continue
+		}
 		name := w.HookName(i)
 		env := hookEnv(name, event, taskID)
 		timeout := hookTimeout(h, limit)

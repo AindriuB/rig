@@ -617,3 +617,39 @@ func TestReportUnsupportedCommentRepeatIsSkipped(t *testing.T) {
 		t.Fatalf("%+v calls %v events %d", out, e.rec.log, len(e.reports()))
 	}
 }
+
+// AC1: --if-linked skips an unlinked task, and a repository with no tracker.
+func TestReportIfLinkedSkips(t *testing.T) {
+	r := newReportEnv(t, reportCaps, statuses3...)
+	r.mustRun("task", "new", "--slug", "plain", "--title", "Plain")
+	r.out.Reset()
+	if code := r.run("tracker", "report", "plain", "--if-linked"); code != 0 || r.out.String() != "skipped: plain is not linked\n" {
+		t.Fatalf("exit %d: %q %s", code, r.out.String(), r.err.String())
+	}
+	r.out.Reset()
+	if code := r.run("tracker", "report", "plain", "--if-linked", "--json"); code != 0 || r.out.String() != "{\"skipped\":\"not linked\"}\n" {
+		t.Fatalf("json: exit %d: %q", code, r.out.String())
+	}
+	if len(r.rec.log) != 0 || len(r.reports()) != 0 {
+		t.Fatalf("calls %v, reports %d", r.rec.log, len(r.reports()))
+	}
+
+	e := newTrkEnv(t, nil)
+	e.envVars["RIG_WORKFLOW"] = reportWorkflow(t)
+	if code := e.run("tracker", "report", "x", "--if-linked"); code != 0 || e.out.String() != "skipped: no tracker configured\n" {
+		t.Fatalf("local: exit %d: %q %s", code, e.out.String(), e.err.String())
+	}
+}
+
+// AC2: on a linked task --if-linked changes nothing.
+func TestReportIfLinkedLinkedTask(t *testing.T) {
+	r := newReportEnv(t, reportCaps, statuses3...)
+	r.mustRun("task", "move", r.task, "doing")
+	var out reportJSON
+	if code := r.json(&out, "tracker", "report", r.task, "--if-linked"); code != 0 || out.Skipped || out.Status == nil {
+		t.Fatalf("exit %d: %+v %s", code, out, r.err.String())
+	}
+	if len(r.reports()) == 0 {
+		t.Fatal("no report event written")
+	}
+}
