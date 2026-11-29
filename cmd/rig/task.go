@@ -212,7 +212,7 @@ func (a *app) printTask(ctx context.Context, cmd string, w *work, t store.Task, 
 	if asJSON {
 		return a.printJSON(v)
 	}
-	_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s\n", v.Short, v.State, v.Title)
+	_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s\n", taskName(v.Slug, v.Short), v.State, v.Title)
 	return 0
 }
 
@@ -259,7 +259,7 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 	out := a.stdout
 	_, _ = fmt.Fprintf(out, "# %s\n\n", v.Title)
 	st := w.wf.States[v.State]
-	line := fmt.Sprintf("%s (%s)  state: %s", v.Short, v.Slug, v.State)
+	line := fmt.Sprintf("%s  state: %s", taskName(v.Slug, v.Short), v.State)
 	if st.Action != "" {
 		line += "  action: " + st.Action
 	}
@@ -307,7 +307,7 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 			if f.Path != "" {
 				loc = " (" + f.Path + ")"
 			}
-			_, _ = fmt.Fprintf(out, "- %s [%s] %s: %s%s\n", f.Short, f.Severity, f.Status, f.Summary, loc)
+			_, _ = fmt.Fprintf(out, "- %s  %s  %s%s\n%s", findingName(f.Summary, f.Short), f.Severity, f.Status, loc, findingFull(f.Summary))
 		}
 		if len(fl) == 0 {
 			_, _ = fmt.Fprintln(out, "none")
@@ -476,7 +476,7 @@ func (a *app) taskList(ctx context.Context, args []string) int {
 		if depths != nil {
 			indent = strings.Repeat("  ", depths[i])
 		}
-		_, _ = fmt.Fprintf(a.stdout, "%s%s  %-10s  %s  %s\n", indent, v.Short, v.State, v.Slug, v.Title)
+		_, _ = fmt.Fprintf(a.stdout, "%s%s  %-10s  %s\n", indent, taskName(v.Slug, v.Short), v.State, v.Title)
 	}
 	return 0
 }
@@ -527,7 +527,7 @@ func (a *app) taskMove(ctx context.Context, args []string) int {
 	if *asJSON {
 		return a.printJSON(moveOut{res.view, hookErrs})
 	}
-	_, _ = fmt.Fprintf(a.stdout, "%s  %s\n", res.view.Short, res.view.State)
+	_, _ = fmt.Fprintf(a.stdout, "%s  %s\n", taskName(res.view.Slug, res.view.Short), res.view.State)
 	return 0
 }
 
@@ -609,7 +609,7 @@ func (a *app) taskCount(ctx context.Context, args []string) int {
 			Value   int    `json:"value"`
 		}{after.Short, counter, value})
 	}
-	_, _ = fmt.Fprintf(a.stdout, "%s  %s  %d\n", after.Short, counter, value)
+	_, _ = fmt.Fprintf(a.stdout, "%s  %s  %d\n", taskName(after.Slug, after.Short), counter, value)
 	return 0
 }
 

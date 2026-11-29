@@ -184,7 +184,7 @@ func (a *app) next(ctx context.Context, args []string) int {
 		return a.printJSON(out)
 	}
 	for _, it := range out.Items {
-		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s  %s (%s)\n", it.Short, it.Slug, it.State, it.Action, it.Who)
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s (%s)\n", taskName(it.Slug, it.Short), it.State, it.Action, it.Who)
 		for _, tr := range it.Transitions {
 			mark := "ok"
 			switch {

@@ -162,9 +162,9 @@ func (a *app) findingAdd(ctx context.Context, args []string) int {
 		return a.printJSON(findingAdded{Finding: out, Duplicate: dup != nil})
 	}
 	if dup != nil {
-		_, _ = fmt.Fprintf(a.stdout, "%s already open on %s: %s\n", out.Short, task.Short, out.Summary)
+		_, _ = fmt.Fprintf(a.stdout, "%s already open on %s\n%s", findingName(out.Summary, out.Short), taskName(task.Slug, task.Short), findingFull(out.Summary))
 	} else {
-		_, _ = fmt.Fprintf(a.stdout, "%s %s on %s: %s\n", out.Short, out.Severity, task.Short, out.Summary)
+		_, _ = fmt.Fprintf(a.stdout, "%s %s on %s\n%s", findingName(out.Summary, out.Short), out.Severity, taskName(task.Slug, task.Short), findingFull(out.Summary))
 	}
 	return 0
 }
@@ -239,7 +239,7 @@ func (a *app) findingList(ctx context.Context, args []string) int {
 		if f.Path != "" {
 			p = "  " + f.Path
 		}
-		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s  %s%s\n", f.Short, f.Severity, f.Status, f.Summary, p)
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s%s\n%s", findingName(f.Summary, f.Short), f.Severity, f.Status, p, findingFull(f.Summary))
 	}
 	return 0
 }
@@ -305,6 +305,6 @@ func (a *app) findingSet(ctx context.Context, args []string) int {
 	if *jsonOut {
 		return a.printJSON(all[i])
 	}
-	_, _ = fmt.Fprintf(a.stdout, "%s is %s\n", all[i].Short, all[i].Status)
+	_, _ = fmt.Fprintf(a.stdout, "%s is %s\n", findingName(all[i].Summary, all[i].Short), all[i].Status)
 	return 0
 }

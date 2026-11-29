@@ -298,7 +298,7 @@ func printStoreView(w io.Writer, v storeView) {
 			_, _ = fmt.Fprintf(w, "  … and %d more\n", len(v.Tasks)-maxStoreTasksShown)
 			break
 		}
-		_, _ = fmt.Fprintf(w, "  %s  %-10s  %s  %s\n", t.Short, t.State, t.Slug, escapeControl(t.Title))
+		_, _ = fmt.Fprintf(w, "  %s  %-10s  %s\n", taskName(t.Slug, t.Short), t.State, escapeControl(t.Title))
 	}
 	if v.Findings.Open > 0 {
 		shorts := sortedNames(v.Findings.ByTask)

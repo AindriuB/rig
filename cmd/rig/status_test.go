@@ -174,7 +174,7 @@ func TestStatusStoreOnlyAndEmpty(t *testing.T) {
 
 	e.newTask("alpha")
 	r = e.statusRun(f, dir)
-	if r.code != 0 || !strings.Contains(r.out, "STORE TASKS (1):\n") || !strings.Contains(r.out, "alpha  Title alpha\n") {
+	if r.code != 0 || !strings.Contains(r.out, "STORE TASKS (1):\n") || !strings.Contains(r.out, ")  open        Title alpha\n") {
 		t.Fatalf("store only: %+v", r)
 	}
 	if strings.Contains(r.out, "HANDOFF") || strings.Contains(r.out, "OPEN TASKS (") {
@@ -221,7 +221,7 @@ func TestStatusGoldenPhase1ThenStore(t *testing.T) {
 		"  Next: verify 07\n" +
 		"OPEN TASKS (1):\n  07-foo\n" +
 		"OPEN PRS: none\n" +
-		"STORE TASKS (1):\n  " + task["short"].(string) + "  open        alpha  Title alpha\n"
+		"STORE TASKS (1):\n  " + "alpha (" + task["short"].(string) + ")  open        Title alpha\n"
 	if r.code != 0 || r.out != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", r.out, want)
 	}
@@ -306,7 +306,7 @@ func TestStatusStoreTextCapAndEscapes(t *testing.T) {
 	}
 	r := e.statusRun(&forgetest.Forge{}, e.repo)
 	if !strings.Contains(r.out, "STORE TASKS (52):\n") || !strings.Contains(r.out, "  … and 2 more\n") ||
-		strings.Count(r.out, "  t-") != 50 {
+		strings.Count(r.out, " (t-") != 50 {
 		t.Fatalf("cap:\n%s", r.out)
 	}
 	if strings.ContainsAny(r.out, "\x1b\r") || !strings.Contains(r.out, `evil\x1b[31m\x0dline`) {
