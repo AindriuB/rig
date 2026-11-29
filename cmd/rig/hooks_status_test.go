@@ -533,3 +533,24 @@ func TestHooksSkipFromNowDoesNotReplayHistory(t *testing.T) {
 		t.Fatalf("delivered %v after skip, want none", got)
 	}
 }
+
+func TestHooksSkipFromNowLaterEventsFollow(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	a := e.newTask("a")
+	e.note(a)
+	ids := e.ids(a)
+	parked := ids[len(ids)-1]
+	e.note(a)
+	e.note(a)
+	if err := hookstate.Update(e.statePath(), func(s *hookstate.State) error {
+		s.Parked = map[string]map[string]hookstate.Parked{ids[0]: {parked: {Attempts: 5, Reason: "boom"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRig("hooks", "skip", "q", parked)
+	e.pass()
+	if got := e.fake.events(); len(got) != 2 {
+		t.Fatalf("delivered %v after skip, want the 2 later events", got)
+	}
+}

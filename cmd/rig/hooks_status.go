@@ -338,13 +338,16 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 			seed, fromNow = res.Next, true
 		}
 	}
-	pos2, has := seed.Logs[log]
-	if !fromNow || !has {
-		var err error
-		if pos2, err = skipPos(ctx, feeder, seed, log, event); err != nil {
-			_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: %v\n", err)
-			return 1
-		}
+	// Count from the log's start when the seed sits at its tip, so skip
+	// moves past the parked event only and the task's later events follow.
+	from := seed
+	if fromNow {
+		from = store.NewCursor()
+	}
+	pos2, err := skipPos(ctx, feeder, from, log, event)
+	if err != nil {
+		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: %v\n", err)
+		return 1
 	}
 	err = hookstate.Update(h.path, func(s *hookstate.State) error {
 		if _, has := s.Parked[key][event]; !has {
