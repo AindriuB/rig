@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/AindriuB/rig/internal/config"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
@@ -53,12 +54,14 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 	}
 
 	path := *out
+	localRoot := ""
 	if path == "" {
 		main, err := a.mainCheckout(ctx, "")
 		if err != nil {
 			return a.fail(cmd, "%v (use --out outside a repository)", err)
 		}
 		path = filepath.Join(main.Dir, ".rig", "workflow.json")
+		localRoot = main.Dir
 	} else if !filepath.IsAbs(path) {
 		path = filepath.Join(a.cwd, path)
 	}
@@ -67,6 +70,11 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 	if _, err := os.Stat(path); err == nil && !*force {
 		_, _ = fmt.Fprintf(a.stderr, "rig init: %s exists; use --force to replace it\n", path)
 		return 1
+	}
+	if localRoot != "" {
+		if err := config.MakeLocalDir(localRoot); err != nil {
+			return a.fail(cmd, "%v", err)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return a.fail(cmd, "%v", err)

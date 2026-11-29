@@ -207,8 +207,13 @@ func writeAtomic(path string, data []byte) (err error) {
 // makeLocalDir creates <root>/.rig. Only when it creates it, and nothing
 // under .rig is tracked, it appends /.rig/ to <root>/.gitignore unless a
 // line there already ignores it.
-func (l *Layers) makeLocalDir() error {
-	dir := filepath.Join(l.root, Dir)
+func (l *Layers) makeLocalDir() error { return MakeLocalDir(l.root) }
+
+// MakeLocalDir creates <root>/.rig by the local-dir rule: when it creates the
+// directory and nothing under it is tracked, /.rig/ is added to
+// <root>/.gitignore unless a line there already ignores it.
+func MakeLocalDir(root string) error {
+	dir := filepath.Join(root, Dir)
 	if _, err := os.Stat(dir); err == nil {
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -216,7 +221,7 @@ func (l *Layers) makeLocalDir() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Options{Dir: l.root}, "git", "ls-files", "-z", "--", Dir)
+	res, err := proc.Run(ctx, proc.Options{Dir: root}, "git", "ls-files", "-z", "--", Dir)
 	if err != nil {
 		return fmt.Errorf("git ls-files %s: %w", Dir, err)
 	}
@@ -227,7 +232,7 @@ func (l *Layers) makeLocalDir() error {
 	if tracked {
 		return nil
 	}
-	return addIgnoreLine(filepath.Join(l.root, ".gitignore"))
+	return addIgnoreLine(filepath.Join(root, ".gitignore"))
 }
 
 // addIgnoreLine appends /.rig/ to the .gitignore at path, creating it, unless

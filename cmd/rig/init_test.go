@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,5 +103,49 @@ func TestInitHelp(t *testing.T) {
 	a, out, _ := initApp(t, t.TempDir())
 	if code := a.run(ctx, []string{"init", "--help"}); code != 0 || !strings.Contains(out.String(), "rig init") {
 		t.Fatalf("exit %d: %s", code, out)
+	}
+}
+
+func TestInitIgnoresDotRig(t *testing.T) {
+	repo, _ := newRepo(t)
+	a, _, errOut := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore"))
+	if !strings.Contains(string(gi), "/.rig/") {
+		t.Errorf(".gitignore lacks /.rig/: %q", gi)
+	}
+	st, err := exec.Command("git", "-C", repo, "status", "--porcelain", "--untracked-files=all").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(st), ".rig") {
+		t.Errorf(".rig shows in git status:\n%s", st)
+	}
+}
+
+func TestInitLeavesGitignoreWhenRigTracked(t *testing.T) {
+	repo, _ := newRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo, ".rig"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".rig", "keep"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", ".rig/keep"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "track"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(repo, ".rig")); err != nil {
+		t.Fatal(err)
+	}
+	a, _, errOut := initApp(t, repo)
+	if code := a.run(ctx, []string{"init", "--template", "minimal"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if gi, err := os.ReadFile(filepath.Join(repo, ".gitignore")); err == nil && strings.Contains(string(gi), ".rig") {
+		t.Errorf(".gitignore changed: %q", gi)
 	}
 }
