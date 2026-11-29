@@ -139,7 +139,7 @@ func reportBody(kind, short, state, prURL string, counters map[string]int, findi
 // reportSkipped is the --if-linked exit: nothing sent, nothing written.
 func (a *app) reportSkipped(asJSON bool, why, line string) int {
 	if asJSON {
-		_, _ = fmt.Fprintf(a.stdout, "{\"skipped\":%q}\n", why)
+		_, _ = fmt.Fprintf(a.stdout, "{\"skipReason\":%q}\n", why)
 	} else {
 		_, _ = fmt.Fprintln(a.stdout, line)
 	}

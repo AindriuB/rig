@@ -627,7 +627,7 @@ func TestReportIfLinkedSkips(t *testing.T) {
 		t.Fatalf("exit %d: %q %s", code, r.out.String(), r.err.String())
 	}
 	r.out.Reset()
-	if code := r.run("tracker", "report", "plain", "--if-linked", "--json"); code != 0 || r.out.String() != "{\"skipped\":\"not linked\"}\n" {
+	if code := r.run("tracker", "report", "plain", "--if-linked", "--json"); code != 0 || r.out.String() != "{\"skipReason\":\"not linked\"}\n" {
 		t.Fatalf("json: exit %d: %q", code, r.out.String())
 	}
 	if len(r.rec.log) != 0 || len(r.reports()) != 0 {
@@ -638,6 +638,10 @@ func TestReportIfLinkedSkips(t *testing.T) {
 	e.envVars["RIG_WORKFLOW"] = reportWorkflow(t)
 	if code := e.run("tracker", "report", "x", "--if-linked"); code != 0 || e.out.String() != "skipped: no tracker configured\n" {
 		t.Fatalf("local: exit %d: %q %s", code, e.out.String(), e.err.String())
+	}
+	e.out.Reset()
+	if code := e.run("tracker", "report", "x", "--if-linked", "--json"); code != 0 || e.out.String() != "{\"skipReason\":\"no tracker\"}\n" {
+		t.Fatalf("local json: exit %d: %q", code, e.out.String())
 	}
 }
 
