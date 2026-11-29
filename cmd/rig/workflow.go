@@ -14,7 +14,7 @@ import (
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
-// workflow implements `rig workflow`: show and validate.
+// workflow implements `rig workflow`: show, validate, explain, try and diff.
 func (a *app) workflow(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		return a.groupHelp("workflow", "")
@@ -22,6 +22,12 @@ func (a *app) workflow(ctx context.Context, args []string) int {
 	switch args[0] {
 	case "show":
 		return a.workflowShow(ctx, args[1:])
+	case "explain":
+		return a.workflowExplain(ctx, args[1:])
+	case "try":
+		return a.workflowTry(ctx, args[1:])
+	case "diff":
+		return a.workflowDiff(ctx, args[1:])
 	case "validate":
 		return a.workflowValidate(ctx, args[1:])
 	}
