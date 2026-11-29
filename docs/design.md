@@ -609,10 +609,11 @@ that is ambiguous (two tasks share the slug) falls through to step 2: if
 `<target>.md` exists the push is `task/<target>`, otherwise it is refused with
 exit 2 naming the ambiguity. Any other store error is exit 2; a repository with
 no store yet skips step 1. A target with a `/` is a branch name and skips
-this resolution. The result then goes through the checks below, unchanged. It refuses,
-with exit 2 and without running git, anything that is not a plain branch name
-under a configured prefix: a refspec (`a:b`), a `+` prefix, a `..` segment, a
-tag, any force or delete flag, and any unknown flag. What remains is run as
+this resolution. The result then goes through the checks below, unchanged. It
+refuses, with exit 2 and without running git, anything that is not a plain
+branch name under a configured prefix: a refspec (`a:b`), a `+` prefix, a `..`
+segment, a tag, any force or delete flag, and any unknown flag. What remains is
+run as
 `git -C <worktree> push -u origin <branch>:<branch>` — an argument vector, so
 there is nothing for a shell to reinterpret.
 
