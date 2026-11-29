@@ -35,7 +35,8 @@ open -> active -> done        any -> stopped        stopped -> (the state before
 States are `open` (action `start`), `active` (action `finish`), `done` (final),
 `stopped` (action `decide`, for a human) and `dropped` (final, the drop state).
 Moving to `stopped` or `dropped` needs a reason. There are no gates.
-Findings have two severities, `blocking` and `info`. Use `rig workflow show --json` to see the exact file.
+Findings have two severities, `blocking` and `info`. Use `rig workflow show --json` to see the exact
+file.
 
 ## The file
 
