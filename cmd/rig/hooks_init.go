@@ -32,7 +32,8 @@ func (a *app) hooksInit(ctx context.Context, args []string) int {
 		return a.fail("hooks init", "%v", err)
 	}
 	if !ok {
-		return a.fail("hooks init", "no queued hook named %q", pos[0])
+		_, _ = fmt.Fprintf(a.stderr, "rig hooks init: no queued hook named %q\n", pos[0])
+		return 1
 	}
 	i := w.hookIndex(h.name)
 	if w.wf.Hooks[i].From == "start" {

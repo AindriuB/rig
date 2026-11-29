@@ -73,10 +73,13 @@ func TestHooksInitRefusesFromStart(t *testing.T) {
 // AC4
 func TestHooksInitUnknownOrInlineHook(t *testing.T) {
 	e := newDeliverEnv(t, queuedHook+","+inlineHook)
-	for _, args := range [][]string{{"hooks", "init", "nope"}, {"hooks", "init", "inl"}, {"hooks", "init"}} {
-		if r := e.rig(args...); r.code != 2 {
+	for _, args := range [][]string{{"hooks", "init", "nope"}, {"hooks", "init", "inl"}} {
+		if r := e.rig(args...); r.code != 1 {
 			t.Errorf("%v = %+v", args, r)
 		}
+	}
+	if r := e.rig("hooks", "init"); r.code != 2 {
+		t.Errorf("no hook name = %+v", r)
 	}
 	if _, err := os.Stat(e.statePath()); !os.IsNotExist(err) {
 		t.Fatalf("state file written: %v", err)
