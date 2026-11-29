@@ -412,6 +412,22 @@ func TestPushByStoreHandles(t *testing.T) {
 	gitc(t, remote, "rev-parse", branch)
 }
 
+func TestPushStoreTaskWithTaskFilePushesTaskSlug(t *testing.T) {
+	repo, remote := newRepo(t)
+	short, _, _ := pushStoreTask(t, repo, "x")
+	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "x.md"), []byte("# x\n"), 0o644)
+	gitc(t, repo, "add", ".")
+	gitc(t, repo, "commit", "-q", "-m", "task file")
+	gitc(t, repo, "branch", "task/x")
+	for _, h := range []string{"x", short} {
+		r := rig(t, repo, nil, nil, "push", h)
+		if r.code != 0 || r.out != "pushed task/x to origin\n" {
+			t.Fatalf("push %s: %+v", h, r)
+		}
+	}
+	gitc(t, remote, "rev-parse", "task/x")
+}
+
 func TestPushStoreBranchOutsidePrefixesRefused(t *testing.T) {
 	repo, _ := newRepo(t)
 	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "workflow", "testdata", "review-loop.json"))

@@ -75,7 +75,7 @@ func (a *app) push(ctx context.Context, args []string) int {
 	branch := target
 	if !strings.Contains(target, "/") {
 		found := false
-		if branch, found, err = a.storeBranch(ctx, top, target); err != nil {
+		if branch, found, err = a.storeBranch(ctx, repo, top, target); err != nil {
 			return refuse("%v", err)
 		}
 		if !found {
@@ -105,11 +105,11 @@ func (a *app) push(ctx context.Context, args []string) int {
 }
 
 // storeBranch is the branch of the store task that target names exactly (a
-// ULID, short id or slug): the branch the task records, else the workflow's
+// ULID, short id or slug): task/<slug> when a task file <slug>.md exists, else the branch the task records, else the workflow's
 // template, else task/<slug>. found is false when no store task matches, and
 // the caller falls back to the task-file lookup. Any other store error is
 // returned. The branch still goes through every check in push.
-func (a *app) storeBranch(ctx context.Context, dir, target string) (branch string, found bool, err error) {
+func (a *app) storeBranch(ctx context.Context, repo git.Repo, dir, target string) (branch string, found bool, err error) {
 	open := a.store
 	if open == nil {
 		open = a.openStore
@@ -133,6 +133,16 @@ func (a *app) storeBranch(ctx context.Context, dir, target string) (branch strin
 	}
 	if err != nil {
 		return "", false, err
+	}
+	// A task file named exactly <slug>.md makes the branch task/<slug>, the
+	// same answer taskBranch gives; only a task without one uses its record.
+	exact := t.Slug + ".md"
+	if _, inWorkspace, ok, err := findTaskFile(ctx, repo, func(name string) bool { return name == exact }); err != nil {
+		return "", false, err
+	} else if ok {
+		if b := "task/" + t.Slug; !inWorkspace || hasBranch(ctx, repo, b) {
+			return b, true, nil
+		}
 	}
 	if b := t.Branch; b != "" {
 		return b, true, nil
