@@ -29,6 +29,8 @@ func (a *app) hooks(ctx context.Context, args []string) int {
 		return a.hooksRetry(ctx, args[1:])
 	case "skip":
 		return a.hooksSkip(ctx, args[1:])
+	case "init":
+		return a.hooksInit(ctx, args[1:])
 	}
 	return a.groupHelp("hooks", args[0])
 }

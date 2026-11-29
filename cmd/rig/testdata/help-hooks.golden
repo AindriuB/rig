@@ -10,3 +10,5 @@ usage: rig hooks <subcommand>
       [--repo <dir>]
   rig hooks skip <hook> <event>             Drop a parked event so it is never delivered
       [--repo <dir>]
+  rig hooks init <hook>                     Start a new hook's cursor at the current tips
+      [--json] [--repo <dir>]
