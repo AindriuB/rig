@@ -10,6 +10,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/config"
 	"github.com/AindriuB/rig/internal/git"
+	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/task"
 )
 
@@ -71,9 +72,33 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 	}
 	main := repo.Dir
 
-	taskFile, code := a.startTaskFile(ctx, cmd, repo, slug, *taskFlag)
+	// A handle the store knows names a task with its own slug. Its branch is the
+	// one it records, unless a <slug>.md task file exists: that task is a
+	// file-based one and keeps task/<slug>.
+	branch := "task/" + slug
+	storeBranch := ""
+	var st *store.Task
+	if t, w, ok, code := a.storeTask(ctx, cmd, main, slug); code != 0 {
+		return code
+	} else if ok {
+		if !task.ValidTaskName(t.Slug) {
+			return a.fail(cmd, "task %s has slug %q, which is not a task id", t.Short, t.Slug)
+		}
+		st, slug = &t, t.Slug
+		storeBranch = w.branch(t)
+	}
+
+	taskFile, code := a.startTaskFile(ctx, cmd, repo, slug, *taskFlag, st)
 	if code != 0 {
 		return code
+	}
+	if st != nil && storeBranch != "" {
+		want := slug + ".md"
+		if _, _, has, err := findTaskFile(ctx, repo, func(name string) bool { return name == want }); err != nil {
+			return a.fail(cmd, "%v", err)
+		} else if !has {
+			branch = storeBranch
+		}
 	}
 
 	remote, _ := repo.RemoteURL(ctx, "origin")
@@ -94,7 +119,6 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 		}
 	}
 	wt := filepath.Join(root, filepath.Base(main), slug)
-	branch := "task/" + slug
 
 	if _, err := os.Lstat(wt); err == nil {
 		return a.refuse(cmd, "worktree already exists: %s (another agent may hold it)", wt)
@@ -128,6 +152,14 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 		return a.fail(cmd, "%s", task.RollBack(ctx, repo, wt, branch, sha, branchExisted, pathExisted, err))
 	}
 
+	if taskFile == "" {
+		// A store task with an owns field and no task file: generate one.
+		gen, err := task.WriteOwnsFile(ctx, wt, slug, st.Title, stringList(st.Fields[a.ownsFieldName(ctx, main)]))
+		if err != nil {
+			return a.fail(cmd, "%s", task.RollBack(ctx, repo, wt, branch, sha, false, false, err))
+		}
+		taskFile = gen
+	}
 	marked := filepath.ToSlash(taskFile)
 	if err := a.mark(ctx, wt, marked); err != nil {
 		// Never leave a worktree that owns-guard would treat as unguarded.
@@ -141,10 +173,40 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 	return 0
 }
 
-// startTaskFile finds the task file for slug: --task-file, else the exact
-// <slug>.md the shared lookup finds. A non-zero code is the exit code, and the
-// reason is already printed.
-func (a *app) startTaskFile(ctx context.Context, cmd string, repo git.Repo, slug, flag string) (string, int) {
+// storeTask looks handle up in the task store. ok is false for a handle the
+// store does not know (or a repository with no usable store), which starts as
+// a plain slug. A non-zero code is the exit code, already printed.
+func (a *app) storeTask(ctx context.Context, cmd, main, handle string) (t store.Task, w *work, ok bool, code int) {
+	w, err := a.openWorkPlain(ctx, main, false)
+	if err != nil || w == nil || w.wf == nil {
+		return store.Task{}, nil, false, 0
+	}
+	t, err = w.st.Task(ctx, handle)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Task{}, nil, false, 0
+	}
+	if err != nil {
+		return store.Task{}, nil, false, a.storeFail(cmd, err)
+	}
+	return t, w, true, 0
+}
+
+// ownsFieldName is the workflow's owns field, "owns" when it declares none.
+func (a *app) ownsFieldName(ctx context.Context, main string) string {
+	if w, err := a.openWorkPlain(ctx, main, false); err == nil && w != nil && w.wf != nil {
+		if n := w.ownsField(); n != "" {
+			return n
+		}
+	}
+	return "owns"
+}
+
+// startTaskFile finds the task file for slug: --task-file, else (for a store
+// task) its spec field, else the exact <slug>.md the shared lookup finds. For
+// a store task with an owns field and no file it returns "" and the caller
+// generates one. A non-zero code is the exit code, and the reason is already
+// printed.
+func (a *app) startTaskFile(ctx context.Context, cmd string, repo git.Repo, slug, flag string, t *store.Task) (string, int) {
 	if flag != "" {
 		p := flag
 		if !filepath.IsAbs(p) {
@@ -155,15 +217,50 @@ func (a *app) startTaskFile(ctx context.Context, cmd string, repo git.Repo, slug
 		}
 		return filepath.Clean(p), 0
 	}
+	if t != nil {
+		if spec, _ := t.Fields["spec"].(string); spec != "" {
+			if p, ok := a.specFile(ctx, repo, spec); ok {
+				return p, 0
+			}
+		}
+	}
 	want := slug + ".md"
 	p, _, ok, err := findTaskFile(ctx, repo, func(name string) bool { return name == want })
 	if err != nil {
 		return "", a.fail(cmd, "%v", err)
 	}
-	if !ok {
-		return "", a.refuse(cmd, "no task file %s in docs/plan/tasks of %s or of its workspace; pass --task-file <path>", want, repo.Dir)
+	if ok {
+		return p, 0
 	}
-	return p, 0
+	if t != nil {
+		if len(stringList(t.Fields[a.ownsFieldName(ctx, repo.Dir)])) > 0 {
+			return "", 0
+		}
+		return "", a.refuse(cmd, "task %s has no task file and no owns field; pass --task-file <path> or run rig task set %s --field owns=<glob>", slug, slug)
+	}
+	return "", a.refuse(cmd, "no task file %s in docs/plan/tasks of %s or of its workspace; pass --task-file <path>", want, repo.Dir)
+}
+
+// specFile resolves a spec field to an existing file, relative to the main
+// checkout and then to its workspace.
+func (a *app) specFile(ctx context.Context, repo git.Repo, spec string) (string, bool) {
+	if filepath.IsAbs(spec) {
+		if fi, err := os.Stat(spec); err == nil && fi.Mode().IsRegular() {
+			return filepath.Clean(spec), true
+		}
+		return "", false
+	}
+	roots := []string{repo.Dir}
+	if ws, ok := workspaceMain(ctx, repo.Dir); ok {
+		roots = append(roots, ws)
+	}
+	for _, r := range roots {
+		p := filepath.Join(r, filepath.FromSlash(spec))
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 // mark writes the marker: one line, the task file's path, in the worktree's
