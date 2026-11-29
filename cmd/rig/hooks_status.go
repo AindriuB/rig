@@ -325,26 +325,14 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 	}
 	defer func() { _ = lease.Release() }()
 	log := logName(store.FeedItem{Task: taskFor(key)})
-	// With no saved cursor the runner's first pass would seed one for the
-	// hook's from; skip seeds the same, so it never replays other history.
-	seed, fromNow := st.Cursor, false
-	if seed == nil {
-		seed = store.NewCursor()
-		if w.wf.Hooks[w.hookIndex(h.name)].From != "start" {
-			res, err := feeder.Feed(ctx, nil)
-			if err != nil {
-				return a.fail("hooks skip", "%v", err)
-			}
-			seed, fromNow = res.Next, true
+	cur := st.Cursor
+	if cur == nil {
+		cur, err = effectiveCursor(ctx, feeder, w.wf.Hooks[w.hookIndex(h.name)].From, st)
+		if err != nil {
+			return a.fail("hooks skip", "%v", err)
 		}
 	}
-	// Count from the log's start when the seed sits at its tip, so skip
-	// moves past the parked event only and the task's later events follow.
-	from := seed
-	if fromNow {
-		from = store.NewCursor()
-	}
-	pos2, err := skipPos(ctx, feeder, from, log, event)
+	pos2, err := skipPos(ctx, feeder, cur, log, event)
 	if err != nil {
 		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: %v\n", err)
 		return 1
@@ -355,7 +343,7 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 		}
 		c := cloneCursor(s.Cursor)
 		if s.Cursor == nil {
-			c = cloneCursor(seed)
+			c = cloneCursor(cur)
 		}
 		c.Logs[log] = pos2
 		s.Cursor = c
@@ -370,6 +358,38 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 	}
 	_, _ = fmt.Fprintf(a.stdout, "%s: skipped event %s\n", h.name, event)
 	return 0
+}
+
+// effectiveCursor is the cursor a hook with no saved cursor reads from. Under
+// from: start it is empty. Under from: now it is every log's tip, except that
+// a log holding a parked event sits just before its earliest parked event, as
+// the runner leaves a log it stops in.
+func effectiveCursor(ctx context.Context, f store.Feeder, from string, st *hookstate.State) (*store.Cursor, error) {
+	if from == "start" {
+		return store.NewCursor(), nil
+	}
+	tips, err := f.Feed(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	cur := cloneCursor(tips.Next)
+	if st == nil || len(st.Parked) == 0 {
+		return cur, nil
+	}
+	all, err := f.Feed(ctx, store.NewCursor())
+	if err != nil {
+		return nil, err
+	}
+	index, held := map[string]int{}, map[string]bool{}
+	for _, it := range all.Items {
+		log := logName(it)
+		if _, parked := st.Parked[taskKey(it)][it.Event.ID]; parked && !held[log] {
+			held[log] = true
+			cur.Logs[log] = store.LogPos{Count: index[log]}
+		}
+		index[log]++
+	}
+	return cur, nil
 }
 
 // taskFor is a stand-in task carrying only an id, so logName names its log.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -534,6 +535,7 @@ func TestHooksSkipFromNowDoesNotReplayHistory(t *testing.T) {
 	}
 }
 
+// AC8 (f-t6rm)
 func TestHooksSkipFromNowLaterEventsFollow(t *testing.T) {
 	e := newDeliverEnv(t, queuedHook)
 	a := e.newTask("a")
@@ -552,5 +554,130 @@ func TestHooksSkipFromNowLaterEventsFollow(t *testing.T) {
 	e.pass()
 	if got := e.fake.events(); len(got) != 2 {
 		t.Fatalf("delivered %v after skip, want the 2 later events", got)
+	}
+}
+
+// parkAt parks event id (index i of the task's events) under the task's key.
+func (e *deliverEnv) parkAt(t *testing.T, task string, i int) (key, id string) {
+	t.Helper()
+	ids := e.ids(task)
+	key, id = ids[0], ids[i]
+	if err := hookstate.Update(e.statePath(), func(s *hookstate.State) error {
+		if s.Parked == nil {
+			s.Parked = map[string]map[string]hookstate.Parked{}
+		}
+		if s.Parked[key] == nil {
+			s.Parked[key] = map[string]hookstate.Parked{}
+		}
+		s.Parked[key][id] = hookstate.Parked{Attempts: 5, Reason: "boom"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return key, id
+}
+
+func sorted(s []string) []string {
+	s = append([]string(nil), s...)
+	sort.Strings(s)
+	return s
+}
+
+// twoParked is a hook with no cursor and tasks a and b, each with a parked
+// note followed by one later note. It returns the parked and later ids.
+func twoParked(t *testing.T, hook string) (e *deliverEnv, parked, later [2]string) {
+	t.Helper()
+	e = newDeliverEnv(t, hook)
+	names := [2]string{e.newTask("a"), e.newTask("b")}
+	for _, n := range names {
+		e.note(n)
+	}
+	for i, n := range names {
+		_, parked[i] = e.parkAt(t, n, 1)
+	}
+	for _, n := range names {
+		e.note(n)
+	}
+	for i, n := range names {
+		ids := e.ids(n)
+		later[i] = ids[len(ids)-1]
+	}
+	return e, parked, later
+}
+
+func (e *deliverEnv) statusLists(t *testing.T, id string) bool {
+	t.Helper()
+	return strings.Contains(e.mustRig("hooks", "status").out, id)
+}
+
+func skipTwoParked(t *testing.T, first, second int) {
+	t.Helper()
+	e, parked, later := twoParked(t, queuedHook)
+	e.mustRig("hooks", "skip", "q", parked[first])
+	if !e.statusLists(t, parked[second]) {
+		t.Fatal("status no longer lists the other parked event")
+	}
+	e.mustRig("hooks", "skip", "q", parked[second])
+	e.pass()
+	if got := e.fake.events(); !eq(sorted(got), sorted(later[:])) {
+		t.Fatalf("delivered %v, want %v", got, later)
+	}
+}
+
+// AC9 (T1)
+func TestHooksSkipFromNowTwoParkedAFirst(t *testing.T) { skipTwoParked(t, 0, 1) }
+
+// AC10 (T2)
+func TestHooksSkipFromNowTwoParkedBFirst(t *testing.T) { skipTwoParked(t, 1, 0) }
+
+// AC11 (T3)
+func TestHooksSkipFromNowHoldsOtherParkedLogBack(t *testing.T) {
+	e, parked, later := twoParked(t, queuedHook)
+	e.mustRig("hooks", "skip", "q", parked[0])
+	e.pass()
+	if got := e.fake.events(); !eq(got, []string{later[0]}) {
+		t.Fatalf("delivered %v, want only %v", got, later[0])
+	}
+	e.fake.reset()
+	e.mustRig("hooks", "skip", "q", parked[1])
+	e.pass()
+	if got := e.fake.events(); !eq(got, []string{later[1]}) {
+		t.Fatalf("delivered %v, want only %v", got, later[1])
+	}
+}
+
+// AC12 (T4)
+func TestHooksSkipFromNowMidLogParkedNeverReplaysEarlier(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(a)
+	e.note(b)
+	e.note(b)
+	e.note(b)
+	_, pa := e.parkAt(t, a, 1)
+	_, pb := e.parkAt(t, b, 2)
+	idsB := e.ids(b)
+	e.mustRig("hooks", "skip", "q", pa)
+	e.mustRig("hooks", "skip", "q", pb)
+	e.pass()
+	if got := e.fake.events(); !eq(got, []string{idsB[3]}) {
+		t.Fatalf("delivered %v, want only %v", got, idsB[3])
+	}
+}
+
+// AC13 (T5)
+func TestHooksSkipFromStartTwoParkedFirstEvents(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	a, b := e.newTask("a"), e.newTask("b")
+	e.note(a)
+	e.note(b)
+	_, pa := e.parkAt(t, a, 0)
+	_, pb := e.parkAt(t, b, 0)
+	e.mustRig("hooks", "skip", "q", pa)
+	e.mustRig("hooks", "skip", "q", pb)
+	e.pass()
+	want := append(e.ids(a)[1:], e.ids(b)[1:]...)
+	if got := e.fake.events(); !eq(sorted(got), sorted(want)) {
+		t.Fatalf("delivered %v, want %v", got, want)
 	}
 }
