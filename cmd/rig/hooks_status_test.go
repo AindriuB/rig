@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -676,7 +677,7 @@ func TestHooksSkipFromStartTwoParkedFirstEvents(t *testing.T) {
 	e.mustRig("hooks", "skip", "q", pa)
 	e.mustRig("hooks", "skip", "q", pb)
 	e.pass()
-	want := append(e.ids(a)[1:], e.ids(b)[1:]...)
+	want := slices.Concat(e.ids(a)[1:], e.ids(b)[1:])
 	if got := e.fake.events(); !eq(sorted(got), sorted(want)) {
 		t.Fatalf("delivered %v, want %v", got, want)
 	}
