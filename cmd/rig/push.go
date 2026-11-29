@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/AindriuB/rig/internal/config"
 	"github.com/AindriuB/rig/internal/git"
+	"github.com/AindriuB/rig/internal/store"
 )
 
 // push implements `rig push <task-id|branch> [--worktree <path>]`.
@@ -72,8 +74,14 @@ func (a *app) push(ctx context.Context, args []string) int {
 
 	branch := target
 	if !strings.Contains(target, "/") {
-		if branch, err = taskBranch(ctx, repo, target); err != nil {
+		found := false
+		if branch, found, err = a.storeBranch(ctx, repo, top, target); err != nil {
 			return refuse("%v", err)
+		}
+		if !found {
+			if branch, err = taskBranch(ctx, repo, target); err != nil {
+				return refuse("%v", err)
+			}
 		}
 	}
 	if err := checkBranch(branch, prefixes); err != nil {
@@ -94,4 +102,71 @@ func (a *app) push(ctx context.Context, args []string) int {
 	}
 	_, _ = fmt.Fprintf(a.stdout, "pushed %s to origin\n", branch)
 	return 0
+}
+
+// storeBranch is the branch of the store task that target names exactly (a
+// ULID, short id or slug): task/<slug> when a task file <slug>.md exists,
+// else the branch the task records, else the workflow's template, else
+// task/<slug>. found is false when no store task matches, and
+// the caller falls back to the task-file lookup. Any other store error is
+// returned. The branch still goes through every check in push.
+func (a *app) storeBranch(ctx context.Context, repo git.Repo, dir, target string) (branch string, found bool, err error) {
+	open := a.store
+	if open == nil {
+		open = a.openStore
+	}
+	st, err := open(ctx, dir)
+	if err != nil {
+		return "", false, err
+	}
+	tasks, err := st.Tasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return "", false, err
+	}
+	// An external issue key is not a name for a branch: match on the task's
+	// own id, short id or slug only.
+	for i := range tasks {
+		tasks[i].External = nil
+	}
+	t, err := store.Resolve(target, tasks)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", false, nil
+	}
+	if errors.Is(err, store.ErrAmbiguous) {
+		// Several store tasks share the handle: only a task file named exactly
+		// <target>.md settles it, and then the branch is task/<target>.
+		exact := target + ".md"
+		if _, inWorkspace, ok, ferr := findTaskFile(ctx, repo, func(name string) bool { return name == exact }); ferr != nil {
+			return "", false, ferr
+		} else if ok {
+			if b := "task/" + target; !inWorkspace || hasBranch(ctx, repo, b) {
+				return b, true, nil
+			}
+		}
+		return "", false, err
+	}
+	if err != nil {
+		return "", false, err
+	}
+	// A task file named exactly <slug>.md makes the branch task/<slug>, the
+	// same answer taskBranch gives; only a task without one uses its record.
+	exact := t.Slug + ".md"
+	if _, inWorkspace, ok, err := findTaskFile(ctx, repo, func(name string) bool { return name == exact }); err != nil {
+		return "", false, err
+	} else if ok {
+		if b := "task/" + t.Slug; !inWorkspace || hasBranch(ctx, repo, b) {
+			return b, true, nil
+		}
+	}
+	if b := t.Branch; b != "" {
+		return b, true, nil
+	}
+	// A workflow that will not load only loses the template: the fallback is
+	// task/<slug>.
+	if wf, _, _ := a.loadWorkflow(ctx, dir); wf != nil {
+		if b := wf.BranchFor(t); b != "" {
+			return b, true, nil
+		}
+	}
+	return "task/" + t.Slug, true, nil
 }

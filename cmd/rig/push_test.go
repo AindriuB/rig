@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/AindriuB/rig/internal/forge"
+	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/store/memstore"
 )
 
 // hook installs a pre-push hook that leaves a marker, so a test can tell that
@@ -371,5 +374,176 @@ func TestPushWithoutHomeFailsClosed(t *testing.T) {
 	}
 	if gitc(t, remote, "for-each-ref") != before {
 		t.Fatal("a push reached the remote")
+	}
+}
+
+// basicEnv pins the basic workflow so the user's own config cannot change the
+// branch a store task records.
+var basicEnv = map[string]string{"RIG_WORKFLOW": "basic"}
+
+// pushStoreTask makes a store task through the CLI and returns its slug, short id,
+// ULID and the branch rig task show prints.
+func pushStoreTask(t *testing.T, repo, slug string) (short, ulid, branch string) {
+	t.Helper()
+	if r := rig(t, repo, nil, basicEnv, "task", "new", "--slug", slug, "--title", "T "+slug); r.code != 0 {
+		t.Fatalf("task new: %+v", r)
+	}
+	var v struct {
+		ID     string `json:"id"`
+		Short  string `json:"short"`
+		Branch string `json:"branch"`
+	}
+	r := rig(t, repo, nil, basicEnv, "task", "show", slug, "--json")
+	if r.code != 0 {
+		t.Fatalf("task show: %+v", r)
+	}
+	if err := json.Unmarshal([]byte(r.out), &v); err != nil || v.Branch == "" {
+		t.Fatalf("task show json %q: %v", r.out, err)
+	}
+	return v.Short, v.ID, v.Branch
+}
+
+func TestPushByStoreHandles(t *testing.T) {
+	repo, remote := newRepo(t)
+	short, ulid, branch := pushStoreTask(t, repo, "zeta")
+	gitc(t, repo, "branch", branch)
+	for _, h := range []string{"zeta", short, ulid} {
+		r := rig(t, repo, nil, basicEnv, "push", h)
+		if r.code != 0 || r.out != "pushed "+branch+" to origin\n" {
+			t.Fatalf("push %s: %+v", h, r)
+		}
+	}
+	gitc(t, remote, "rev-parse", branch)
+}
+
+func TestPushStoreTaskWithTaskFilePushesTaskSlug(t *testing.T) {
+	repo, remote := newRepo(t)
+	short, _, storeBr := pushStoreTask(t, repo, "x")
+	if storeBr == "task/x" {
+		t.Fatalf("store branch %s must differ from task/x", storeBr)
+	}
+	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "x.md"), []byte("# x\n"), 0o644)
+	gitc(t, repo, "add", ".")
+	gitc(t, repo, "commit", "-q", "-m", "task file")
+	gitc(t, repo, "branch", "task/x")
+	for _, h := range []string{"x", short} {
+		r := rig(t, repo, nil, basicEnv, "push", h)
+		if r.code != 0 || r.out != "pushed task/x to origin\n" {
+			t.Fatalf("push %s: %+v", h, r)
+		}
+	}
+	gitc(t, remote, "rev-parse", "task/x")
+}
+
+func TestPushStoreBranchOutsidePrefixesRefused(t *testing.T) {
+	repo, _ := newRepo(t)
+	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "workflow", "testdata", "review-loop.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := filepath.Join(t.TempDir(), "wf.json")
+	custom := strings.Replace(string(src), `"branch": "task/{short}-{slug}"`, `"branch": "feature/{slug}"`, 1)
+	if custom == string(src) {
+		t.Fatal("fixture has no branch template to replace")
+	}
+	if err := os.WriteFile(wf, []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"RIG_WORKFLOW": wf}
+	if r := rig(t, repo, nil, env, "task", "new", "--slug", "odd", "--title", "Odd"); r.code != 0 {
+		t.Fatalf("task new: %+v", r)
+	}
+	gitc(t, repo, "branch", "feature/odd")
+	ran := hook(t, repo)
+	r := rig(t, repo, nil, env, "push", "odd")
+	if r.code != 2 || ran() || !strings.Contains(r.errOut, "is not under") {
+		t.Fatalf("push odd: %+v", r)
+	}
+}
+
+func TestPushByExactTaskFileSlug(t *testing.T) {
+	repo, remote := newRepo(t)
+	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "69-push-messages-live.md"), []byte("# 69\n"), 0o644)
+	gitc(t, repo, "add", ".")
+	gitc(t, repo, "commit", "-q", "-m", "task file")
+	gitc(t, repo, "branch", "task/69-push-messages-live")
+	r := rig(t, repo, nil, nil, "push", "69-push-messages-live")
+	if r.code != 0 || r.out != "pushed task/69-push-messages-live to origin\n" {
+		t.Fatalf("push: %+v", r)
+	}
+	gitc(t, remote, "rev-parse", "task/69-push-messages-live")
+}
+
+func TestPushIgnoresAMissingWorkflow(t *testing.T) {
+	repo, remote := newRepo(t)
+	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "69-x.md"), []byte("# 69\n"), 0o644)
+	gitc(t, repo, "add", ".")
+	gitc(t, repo, "commit", "-q", "-m", "task file")
+	gitc(t, repo, "branch", "task/69-x")
+	env := map[string]string{"RIG_WORKFLOW": filepath.Join(t.TempDir(), "missing.json")}
+	r := rig(t, repo, nil, env, "push", "69-x")
+	if r.code != 0 || r.out != "pushed task/69-x to origin\n" {
+		t.Fatalf("push: %+v", r)
+	}
+	gitc(t, remote, "rev-parse", "task/69-x")
+}
+
+func TestPushDoesNotMatchAnExternalKey(t *testing.T) {
+	repo, remote := newRepo(t)
+	_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "69-x.md"), []byte("# 69\n"), 0o644)
+	gitc(t, repo, "add", ".")
+	gitc(t, repo, "commit", "-q", "-m", "task file")
+	gitc(t, repo, "branch", "task/69-x")
+	gitc(t, repo, "branch", "task/other")
+	st := memstore.New(store.Options{})
+	if _, err := st.CreateTask(ctx, store.NewTask{Slug: "other", Title: "O", Initial: "open", Workflow: store.WorkflowRef{Name: "t", Version: 1}, External: &store.External{Kind: "github", Key: "69"}}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &errOut, cwd: repo,
+		getenv: func(string) string { return "" },
+		store:  func(context.Context, string) (store.Store, error) { return st, nil }}
+	if code := a.run(ctx, []string{"push", "69"}); code != 0 || out.String() != "pushed task/69-x to origin\n" {
+		t.Fatalf("exit %d: %s%s", code, out.String(), errOut.String())
+	}
+	gitc(t, remote, "rev-parse", "task/69-x")
+}
+
+func TestPushAmbiguousSlugFallsBackToTheExactTaskFile(t *testing.T) {
+	for _, withFile := range []bool{true, false} {
+		repo, remote := newRepo(t)
+		gitc(t, repo, "branch", "task/x")
+		if withFile {
+			_ = os.WriteFile(filepath.Join(repo, "docs", "plan", "tasks", "x.md"), []byte("# x\n"), 0o644)
+			gitc(t, repo, "add", ".")
+			gitc(t, repo, "commit", "-q", "-m", "task file")
+		}
+		st := memstore.New(store.Options{})
+		for _, title := range []string{"A", "B"} {
+			if _, err := st.CreateTask(ctx, store.NewTask{Slug: "x", Title: title, Initial: "open", Workflow: store.WorkflowRef{Name: "t", Version: 1}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ran := hook(t, repo)
+		var out, errOut bytes.Buffer
+		a := &app{stdout: &out, stderr: &errOut, cwd: repo,
+			getenv: func(k string) string {
+				if k == "RIG_WORKFLOW" {
+					return "basic"
+				}
+				return ""
+			},
+			store: func(context.Context, string) (store.Store, error) { return st, nil }}
+		code := a.run(ctx, []string{"push", "x"})
+		if withFile {
+			if code != 0 || out.String() != "pushed task/x to origin\n" {
+				t.Fatalf("with x.md: exit %d: %s%s", code, out.String(), errOut.String())
+			}
+			gitc(t, remote, "rev-parse", "task/x")
+			continue
+		}
+		if code != 2 || ran() || !strings.Contains(strings.ToLower(errOut.String()), "ambiguous") {
+			t.Fatalf("without x.md: exit %d: %s%s", code, out.String(), errOut.String())
+		}
 	}
 }

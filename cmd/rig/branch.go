@@ -73,6 +73,16 @@ func taskBranch(ctx context.Context, repo git.Repo, id string) (string, error) {
 	if !taskIDRE.MatchString(id) || strings.Contains(id, "..") {
 		return "", fmt.Errorf("%q is not a task id", id)
 	}
+	// A task file named exactly <id>.md is the task: its branch is task/<id>.
+	exact := id + ".md"
+	if file, inWorkspace, found, err := findTaskFile(ctx, repo, func(name string) bool { return name == exact }); err != nil {
+		return "", err
+	} else if found {
+		b := "task/" + strings.TrimSuffix(filepath.Base(file), ".md")
+		if !inWorkspace || hasBranch(ctx, repo, b) {
+			return b, nil
+		}
+	}
 	prefix := id + "-"
 	file, inWorkspace, found, err := findTaskFile(ctx, repo, func(name string) bool {
 		return strings.HasPrefix(name, prefix)
