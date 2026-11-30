@@ -324,17 +324,19 @@ func adfSpans(s string) []adfNode {
 				continue
 			}
 			n := adfNode{Type: "text", Text: part}
+			// ADF allows code beside link only; Jira refuses any other pair.
 			if sp.code {
 				n.Marks = append(n.Marks, adfMark{Type: "code"})
-			}
-			if sp.bold {
-				n.Marks = append(n.Marks, adfMark{Type: "strong"})
-			}
-			if sp.italic {
-				n.Marks = append(n.Marks, adfMark{Type: "em"})
-			}
-			if sp.strike {
-				n.Marks = append(n.Marks, adfMark{Type: "strike"})
+			} else {
+				if sp.bold {
+					n.Marks = append(n.Marks, adfMark{Type: "strong"})
+				}
+				if sp.italic {
+					n.Marks = append(n.Marks, adfMark{Type: "em"})
+				}
+				if sp.strike {
+					n.Marks = append(n.Marks, adfMark{Type: "strike"})
+				}
 			}
 			if sp.href != "" {
 				m := adfMark{Type: "link"}

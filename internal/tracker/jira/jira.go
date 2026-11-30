@@ -18,10 +18,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	authjira "github.com/AindriuB/rig/internal/auth/jira"
 	"github.com/AindriuB/rig/internal/tracker"
@@ -189,6 +192,9 @@ func (a *Adapter) do(ctx context.Context, method, path string, query url.Values,
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("%w: %s %s", tracker.ErrNotFound, method, path)
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
+		if why := jiraErrorText(data); why != "" {
+			return fmt.Errorf("jira: %s %s: HTTP %d: %s", method, path, resp.StatusCode, why)
+		}
 		return fmt.Errorf("jira: %s %s: HTTP %d", method, path, resp.StatusCode)
 	}
 	if out == nil || len(bytes.TrimSpace(data)) == 0 {
@@ -764,4 +770,43 @@ func (a *Adapter) SetStatus(ctx context.Context, key, status string) (tracker.St
 		list = strings.Join(avail, ", ")
 	}
 	return tracker.StatusResult{}, fmt.Errorf("%w: %s is %q and has no transition to %q; available: %s", tracker.ErrNoTransition, key, cur.Name, status, list)
+}
+
+// maxErrorText caps the Jira messages an error carries.
+const maxErrorText = 300
+
+// jiraErrorText returns the messages in a Jira error body ("errorMessages" and
+// the per-field "errors"), with control characters dropped and the length
+// capped, or "" when the body is not Jira's error JSON.
+func jiraErrorText(data []byte) string {
+	var body struct {
+		ErrorMessages []string          `json:"errorMessages"`
+		Errors        map[string]string `json:"errors"`
+	}
+	if json.Unmarshal(data, &body) != nil {
+		return ""
+	}
+	parts := append([]string{}, body.ErrorMessages...)
+	fields := make([]string, 0, len(body.Errors))
+	for k := range body.Errors {
+		fields = append(fields, k)
+	}
+	sort.Strings(fields)
+	for _, k := range fields {
+		parts = append(parts, k+": "+body.Errors[k])
+	}
+	s := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.Join(parts, "; "))
+	if len(s) > maxErrorText {
+		cut := maxErrorText
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut] + "…"
+	}
+	return strings.TrimSpace(s)
 }

@@ -128,6 +128,43 @@ func TestMarkdownToADFMixedListKinds(t *testing.T) {
 	}
 }
 
+// Jira refuses a code mark next to any mark but link (HTTP 400), so code text
+// inside emphasis, bold or strike keeps only its code mark.
+func TestMarkdownToADFCodeTakesOnlyLink(t *testing.T) {
+	for _, md := range []string{
+		"it is O(n*m) per key, see `a_b` and `c` tests.*",
+		"*a `b` c*",
+		"**a `b` c**",
+		"~~a `b` c~~",
+		"[`k`](https://e.x)",
+	} {
+		var walk func(n adfNode)
+		walk = func(n adfNode) {
+			code, other := false, []string{}
+			for _, m := range n.Marks {
+				switch m.Type {
+				case "code":
+					code = true
+				case "link":
+				default:
+					other = append(other, m.Type)
+				}
+			}
+			if code && len(other) > 0 {
+				t.Errorf("%q: code text %q also has %v", md, n.Text, other)
+			}
+			for _, c := range n.Content {
+				walk(c)
+			}
+		}
+		walk(markdownToADF(md))
+	}
+	b, _ := json.Marshal(markdownToADF("[`k`](https://e.x)"))
+	if !strings.Contains(string(b), `"marks":[{"type":"code"},{"type":"link","attrs":{"href":"https://e.x"}}]`) {
+		t.Errorf("linked code lost a mark: %s", b)
+	}
+}
+
 // 37-2: a quote keeps the lists inside it; R2: only schema-allowed children.
 func TestMarkdownToADFQuoteKeepsBlocks(t *testing.T) {
 	doc := markdownToADF("> # Head\n> - item one")
