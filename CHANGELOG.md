@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-30
+
+### Added
+
+- The 1.0 compatibility promise: [docs/release.md](docs/release.md#compatibility) lists what stays stable within a major version and what a major, minor and patch release may change.
+
 ### Changed
 
 - **Breaking:** a tracker is now on only where a repository opts in. A `tracker.kind` at the top level of the global config, or in `.claude/rig.json`, no longer turns a tracker on: the tracker commands exit 2 as with no tracker, and rig prints the command to run. Migrate by running `rig config set tracker.kind <kind> --repo` (or `--local`) in each repository that used the global kind. `rig tracker status` now prints `kind: <kind> (<scope>)`, the scope the kind came from, and `rig tracker status --json` gains a `kindScope` field with the same value.
@@ -192,7 +198,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/AindriuB/rig/compare/v0.10.0...v1.0.0
 [0.10.0]: https://github.com/AindriuB/rig/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/AindriuB/rig/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/AindriuB/rig/compare/v0.7.0...v0.8.0
