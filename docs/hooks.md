@@ -337,7 +337,8 @@ rig hooks deliver [--follow | --json] [--repo <dir>]
 ```
 
 `rig hooks deliver` delivers every queued hook's pending events once and
-returns. With `--follow` it delivers every second until interrupted. It holds a
+returns. With `--follow` it delivers every second until interrupted, and with no queued hooks it waits
+until interrupted. It holds a
 lease per hook, so a second runner skips a hook the first holds, with one
 warning, and a hook is never delivered twice at once. The one exception is a
 lost lease: if another runner takes the lease over while an event's program is

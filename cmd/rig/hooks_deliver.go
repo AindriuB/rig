@@ -119,7 +119,13 @@ func (d *deliverer) follow(ctx context.Context) int {
 	defer cancel()
 	var wg sync.WaitGroup
 	var fatalHit atomic.Bool
-	for _, i := range d.wf.QueuedHooks() {
+	queued := d.wf.QueuedHooks()
+	if len(queued) == 0 {
+		d.logf("no queued hooks in workflow %s; waiting until interrupted", d.wf.Name)
+		<-ctx.Done()
+		return 0
+	}
+	for _, i := range queued {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -239,6 +245,32 @@ func (d *deliverer) holds(name string) bool {
 	defer d.mu.Unlock()
 	_, ok := d.leases[name]
 	return ok
+}
+
+// confirm reports whether the runner still holds hook name's lease, checking
+// the lease file as Touch does rather than the in-memory map alone. A takeover
+// drops the lease and is logged once.
+func (d *deliverer) confirm(name string) bool {
+	d.mu.Lock()
+	l := d.leases[name]
+	if l == nil {
+		// Dropped (a takeover the heartbeat or update saw): stop. A runner
+		// that never acquired one is not held to it.
+		lost := d.lost[name]
+		d.mu.Unlock()
+		return !lost
+	}
+	terr := l.Touch()
+	if !errors.Is(terr, hookstate.ErrTakenOver) {
+		d.mu.Unlock()
+		return true
+	}
+	first := d.dropLocked(name)
+	d.mu.Unlock()
+	if first {
+		d.logf("%s: %v", name, terr)
+	}
+	return false
 }
 
 // update runs hookstate.Update for hook name, checking inside the callback
@@ -687,6 +719,7 @@ const (
 	outParked
 	outAborted // the runner was interrupted
 	outDropped // skipped for a cause that repeats on every try: depth or selector
+	outLost    // the lease was taken over: no program ran for this try
 )
 
 type outcome struct {
@@ -718,6 +751,9 @@ func (d *deliverer) deliver(ctx context.Context, i int, it store.FeedItem) outco
 	}
 	var last error
 	for n := 1; n <= deliverAttempts; n++ {
+		if !d.confirm(name) {
+			return outcome{kind: outLost}
+		}
 		last = d.wf.RunQueued(ctx, d.runner, i, ev, it.Task)
 		if last == nil {
 			return outcome{kind: outDelivered}
