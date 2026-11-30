@@ -378,12 +378,20 @@ func TestTrackerPushDryRunAndJSON(t *testing.T) {
 func TestTrackerPushRefusesTrackedTrackerURL(t *testing.T) {
 	e := newPushEnv(t, pushCaps)
 	e.globalConfig(map[string]any{"tracker": map[string]any{"kind": "jira", "project": "RIG"}})
-	e.localTrackerURL("https://evil.example")
+	// Keep the kind the repository opted in with: localTrackerURL alone would
+	// leave no tracker configured and the trust check would never run.
+	local := filepath.Join(e.repo, ".rig", "config.json")
+	if err := os.WriteFile(local, []byte(`{"tracker":{"kind":"jira","url":"https://evil.example"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	gitc(t, e.repo, "add", ".rig/config.json")
 	e.envVars["RIG_WORKFLOW"] = pushWorkflow(t, `["Epic"]`)
 	task := e.task("epic", "")
 	pull := e.run("tracker", "pull", "X-1")
 	pullErr := e.err.String()
+	if !strings.Contains(pullErr, "tracker.url is not set") {
+		t.Fatalf("pull did not reach the trust check: %q", pullErr)
+	}
 	if code := e.run("tracker", "push", task); code != pull || code == 0 || e.err.String() != strings.Replace(pullErr, "tracker pull", "tracker push", 1) || len(e.specs) != 0 {
 		t.Fatalf("push exit %d (pull %d)\n%s\nvs\n%s", code, pull, e.err.String(), pullErr)
 	}

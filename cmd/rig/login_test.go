@@ -88,8 +88,6 @@ func newLoginEnv(t *testing.T) *loginEnv {
 	return e
 }
 
-// globalConfig writes ~/.rig/config.json directly: `config set` insists on
-// an https URL, and the test server is plain http on loopback.
 // globalConfig writes the global file. A tracker.kind in it is moved to the
 // repository's local config, where a repository opts in to a tracker (the
 // origin may change or vanish in a test, so repo scope would not hold); a
@@ -121,6 +119,8 @@ func (e *loginEnv) globalConfig(v map[string]any) {
 	e.rawGlobalConfig(v)
 }
 
+// rawGlobalConfig writes ~/.rig/config.json directly: `config set` insists on
+// an https URL, and the test server is plain http on loopback.
 func (e *loginEnv) rawGlobalConfig(v map[string]any) {
 	e.t.Helper()
 	b, _ := json.Marshal(v)
