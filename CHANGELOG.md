@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** a tracker is now on only where a repository opts in. A
+  `tracker.kind` at the top level of the global config, or in `.claude/rig.json`,
+  no longer turns a tracker on: the tracker commands exit 2 as with no tracker,
+  and rig prints the command to run. Migrate by running
+  `rig config set tracker.kind <kind> --repo` (or `--local`) in each repository
+  that used the global kind. `rig tracker status` now prints
+  `kind: <kind> (<scope>)`, the scope the kind came from.
+- `rig pr wait` now waits up to 3600 seconds by default (was 1800).
+
+### Fixed
+
+- `rig hooks deliver` no longer runs a hook's program after another runner has
+  taken over its lease: it checks the lease before each try and writes nothing
+  for a lost one.
+- `rig hooks deliver --follow` with no queued hooks now waits until interrupted
+  instead of returning.
+
 ## [0.10.0] - 2026-11-29
 
 ### Added

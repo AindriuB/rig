@@ -1,6 +1,6 @@
 # Release runbook
 
-<!-- Read by /ship. Keep it under 30 lines: commands and checks, no prose. -->
+<!-- Read by /ship. Keep the runbook sections above Compatibility under 30 lines: commands and checks, no prose. -->
 
 ## Version bump
 - File: `cmd/rig/version.go` — set `version` to `<version>`.
@@ -24,6 +24,19 @@
   prints `false` and `rig-{linux-amd64,linux-arm64,darwin-amd64,darwin-arm64,windows-amd64.exe}`, `SHA256SUMS`, `SHA256SUMS.sig`.
 - `gh release download v<version> -D <dir>` to a temp dir, then `go run ./tools/rigsign verify <dir>` prints `verified 5 assets`.
 - `go install github.com/AindriuB/rig/cmd/rig@v<version>` in a temp `GOBIN`, then `rig version` prints `<version>`.
+- `GOPROXY=https://proxy.golang.org GOPRIVATE= GONOPROXY= go list -m github.com/AindriuB/rig@v<version>` prints `github.com/AindriuB/rig v<version>` (no fallback to direct).
 
 ## If a step fails
 - Do not delete or move a pushed tag. Fix forward with `<version+patch>`.
+
+## Compatibility
+From 1.0.0 these stay stable within a major version:
+- command and subcommand names, and their flags;
+- exit codes and their meanings;
+- `--json` field names and types (fields may be added);
+- config keys, their scopes and meanings;
+- the workflow file format: a file that loads keeps loading.
+
+A major bump removes or renames any of those, changes an exit code's meaning or a JSON field's type, or makes a loading workflow file fail.
+A minor adds commands, flags, JSON fields, config keys or workflow keys. A patch fixes bugs.
+Human-readable text output is not covered and may change in any release.
