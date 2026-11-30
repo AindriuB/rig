@@ -387,16 +387,23 @@ func TestUpdateAutoLookupGlobalOnly(t *testing.T) {
 	}
 }
 
-// AC1-AC3, AC6: only a local or repo tracker.kind turns a tracker on.
+// AC1-AC3: only a local or repo tracker.kind turns a tracker on; a global or
+// rig.json one is inert. The rig.json value is injected into the layer: the
+// file decoder has no tracker key.
 func TestTrackerKindOptIn(t *testing.T) {
 	cases := []struct {
-		name, global, local string
-		kind, scope, inert  string
+		name, global, local, rigJSON string
+		kind, scope, inert, where    string
 	}{
-		{"global only", `{"tracker":{"kind":"github"}}`, ``, "local", ScopeDefault, "github"},
-		{"repo", `{"repos":{"github.com/acme/rig":{"tracker":{"kind":"jira"}}}}`, ``, "jira", ScopeRepo, ""},
-		{"local", `{"tracker":{"kind":"github"}}`, `{"tracker":{"kind":"gitlab"}}`, "gitlab", ScopeLocal, ""},
-		{"local off", `{"tracker":{"kind":"github"}}`, `{"tracker":{"kind":"local"}}`, "local", ScopeLocal, ""},
+		{"global only", `{"tracker":{"kind":"github"}}`, ``, ``, "local", ScopeDefault, "github", "the global config"},
+		{"repo", `{"repos":{"github.com/acme/rig":{"tracker":{"kind":"jira"}}}}`, ``, ``, "jira", ScopeRepo, "", ""},
+		{"local", `{"tracker":{"kind":"github"}}`, `{"tracker":{"kind":"gitlab"}}`, ``, "gitlab", ScopeLocal, "", ""},
+		{"local off", `{"tracker":{"kind":"github"}}`, `{"tracker":{"kind":"local"}}`, ``, "local", ScopeLocal, "", ""},
+		{"rig.json only", `{}`, ``, "github", "local", ScopeDefault, "github", ".claude/rig.json"},
+		{"rig.json and global", `{"tracker":{"kind":"gitlab"}}`, ``, "github", "local", ScopeDefault, "github", ".claude/rig.json"},
+		{"local beats rig.json", `{}`, `{"tracker":{"kind":"gitlab"}}`, "github", "gitlab", ScopeLocal, "", ""},
+		{"repo beats rig.json", `{"repos":{"github.com/acme/rig":{"tracker":{"kind":"jira"}}}}`, ``, "github", "jira", ScopeRepo, "", ""},
+		{"rig.json local", `{}`, ``, "local", "local", ScopeDefault, "", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -406,16 +413,28 @@ func TestTrackerKindOptIn(t *testing.T) {
 				e.local(t, c.local)
 			}
 			l := open(t, e)
+			if c.rigJSON != "" {
+				l.rigJSON[KeyTrackerKind] = c.rigJSON
+			}
 			v, inert := l.TrackerKind()
-			if got, _ := v.Value.(string); got != c.kind || v.Scope != c.scope || inert != c.inert {
-				t.Fatalf("TrackerKind = %v %q, inert %q; want %s %s %q", v.Value, v.Scope, inert, c.kind, c.scope, c.inert)
+			if got, _ := v.Value.(string); got != c.kind || v.Scope != c.scope || inert.Kind != c.inert {
+				t.Fatalf("TrackerKind = %v %q, inert %+v; want %s %s %q", v.Value, v.Scope, inert, c.kind, c.scope, c.inert)
 			}
-			hint := false
+			hint := ""
 			for _, w := range l.Warnings() {
-				hint = hint || strings.Contains(w, "rig config set tracker.kind")
+				if strings.Contains(w, "rig config set tracker.kind") {
+					hint = w
+				}
 			}
-			if hint != (c.inert != "") {
-				t.Fatalf("hint in warnings = %v, want %v: %v", hint, c.inert != "", l.Warnings())
+			if (hint != "") != (c.inert != "") {
+				t.Fatalf("hint in warnings = %q, want inert %q: %v", hint, c.inert, l.Warnings())
+			}
+			if c.inert != "" {
+				want := fmt.Sprintf("tracker.kind %q in %s does not turn on a tracker; "+
+					"turn it on for this repository with: rig config set tracker.kind %s --repo", c.inert, c.where, c.inert)
+				if hint != want {
+					t.Fatalf("hint = %q, want %q", hint, want)
+				}
 			}
 		})
 	}
