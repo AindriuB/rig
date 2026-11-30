@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-30
+
+### Fixed
+
+- Jira no longer refuses (HTTP 400) a description where inline code sits inside emphasis, bold or strikethrough, for example after a bare `*` in `O(n*m)`: code text now keeps only its code mark and any link.
+- A failed Jira request now shows Jira's own error messages and field errors, with control characters dropped and capped at 300 bytes, instead of a bare HTTP status.
+
 ## [1.0.0] - 2026-11-30
 
 ### Added
@@ -198,7 +205,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/AindriuB/rig/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/AindriuB/rig/compare/v0.10.0...v1.0.0
 [0.10.0]: https://github.com/AindriuB/rig/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/AindriuB/rig/compare/v0.8.0...v0.9.0
