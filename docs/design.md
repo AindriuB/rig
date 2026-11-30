@@ -620,7 +620,7 @@ there is nothing for a shell to reinterpret.
 **`rig pr wait` keeps the contract of `scripts/ci-wait.sh`**, so callers do not
 change: the same exit codes, `CI green: PR #N` as the only line when green, the
 failed checks and a 40-line log tail when red, and `CI_WAIT_TIMEOUT` (seconds,
-default 1800). `ci-wait.sh` becomes a wrapper that execs `rig pr wait`.
+default 3600). `ci-wait.sh` becomes a wrapper that execs `rig pr wait`.
 
 **`rig status`** prints one line per open pull request in the format
 `commands/status.md` already uses:
