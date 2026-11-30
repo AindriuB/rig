@@ -235,7 +235,7 @@ func (l *Layers) List() []Value {
 // set, and a tracker that a command needing it would refuse.
 func (l *Layers) Warnings() []string {
 	out := slices.Clone(l.warnings)
-	if _, inert := l.TrackerKind(); inert != "" {
+	if _, inert := l.TrackerKind(); inert.Kind != "" {
 		out = append(out, TrackerHint(inert))
 	}
 	if _, err := l.Tracker(); err != nil {
@@ -244,29 +244,42 @@ func (l *Layers) Warnings() []string {
 	return out
 }
 
+// InertKind is a non-local tracker.kind that turns nothing on, and the scope
+// it was found in: global or rig.json. The zero value means there is none.
+type InertKind struct{ Kind, Scope string }
+
 // TrackerKind is the one rule for which tracker kind is in effect: the kind
-// from local, repo or rig.json scope, else local. A tracker.kind set only at
-// the global top level turns nothing on; it is returned as inert so a caller
-// can say so. Get and GetIn still report the file's value.
-func (l *Layers) TrackerKind() (kind Value, inert string) {
-	for _, scope := range []string{ScopeLocal, ScopeRepo, ScopeRigJSON} {
+// from local or repo scope, else local. A tracker.kind set only at the global
+// top level or in rig.json turns nothing on (rig.json is committed, so a
+// cloned repository must not turn its own tracker on); it is returned as inert
+// so a caller can say so. The higher scope, rig.json, is the one reported. Get
+// and GetIn still report the file's value.
+func (l *Layers) TrackerKind() (kind Value, inert InertKind) {
+	for _, scope := range []string{ScopeLocal, ScopeRepo} {
 		if v, ok := l.GetIn(scope, KeyTrackerKind); ok {
-			return v, ""
+			return v, InertKind{}
 		}
 	}
-	if v, ok := l.GetIn(ScopeGlobal, KeyTrackerKind); ok {
-		if s, _ := v.Value.(string); s != "" && s != TrackerLocal {
-			inert = s
+	for _, scope := range []string{ScopeRigJSON, ScopeGlobal} {
+		if v, ok := l.GetIn(scope, KeyTrackerKind); ok {
+			if s, _ := v.Value.(string); s != "" && s != TrackerLocal {
+				inert = InertKind{Kind: s, Scope: scope}
+				break
+			}
 		}
 	}
 	return Value{Key: KeyTrackerKind, Value: TrackerLocal, Scope: ScopeDefault}, inert
 }
 
-// TrackerHint is the line that says a global tracker.kind is inert and how to
-// turn the tracker on for one repository.
-func TrackerHint(kind string) string {
-	return fmt.Sprintf("tracker.kind %q in the global config does not turn on a tracker; "+
-		"turn it on for this repository with: rig config set tracker.kind %s --repo", kind, kind)
+// TrackerHint is the line that says an inert tracker.kind turns nothing on and
+// how to turn the tracker on for one repository.
+func TrackerHint(in InertKind) string {
+	where := "the global config"
+	if in.Scope == ScopeRigJSON {
+		where = ".claude/rig.json"
+	}
+	return fmt.Sprintf("tracker.kind %q in %s does not turn on a tracker; "+
+		"turn it on for this repository with: rig config set tracker.kind %s --repo", in.Kind, where, in.Kind)
 }
 
 func (l *Layers) str(key string) string {

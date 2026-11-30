@@ -33,7 +33,7 @@ var (
 )
 
 // inertKindError is errNoTracker for a repository whose only tracker.kind is
-// in the global file; it carries the hint that says how to opt in.
+// in the global file or rig.json; it carries the hint that says how to opt in.
 type inertKindError struct{ hint string }
 
 func (e *inertKindError) Error() string { return errNoTracker.Error() + "\n" + e.hint }
@@ -126,7 +126,7 @@ func (a *app) trackerSpec(ctx context.Context, dir string) (trackerSpec, error) 
 	if spec.Kind == "" || spec.Kind == config.TrackerLocal {
 		spec.Kind = config.TrackerLocal
 		spec.Trusted = true
-		if inert != "" {
+		if inert.Kind != "" {
 			return spec, &inertKindError{hint: config.TrackerHint(inert)}
 		}
 		return spec, errNoTracker
