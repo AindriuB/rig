@@ -220,7 +220,7 @@ func (e *hookEnv) trackerEnv(tr tracker.Tracker) {
 	if err := os.MkdirAll(filepath.Join(home, ".rig"), 0o700); err != nil {
 		e.t.Fatal(err)
 	}
-	cfg := `{"tracker":{"kind":"github","project":"acme/rig"}}`
+	cfg := `{"tracker":{"project":"acme/rig"},"repos":{"github.com/acme/rig":{"tracker":{"kind":"github"}}}}`
 	if err := os.WriteFile(filepath.Join(home, ".rig", "config.json"), []byte(cfg), 0o600); err != nil {
 		e.t.Fatal(err)
 	}

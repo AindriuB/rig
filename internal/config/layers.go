@@ -235,10 +235,38 @@ func (l *Layers) List() []Value {
 // set, and a tracker that a command needing it would refuse.
 func (l *Layers) Warnings() []string {
 	out := slices.Clone(l.warnings)
+	if _, inert := l.TrackerKind(); inert != "" {
+		out = append(out, TrackerHint(inert))
+	}
 	if _, err := l.Tracker(); err != nil {
 		out = append(out, err.Error())
 	}
 	return out
+}
+
+// TrackerKind is the one rule for which tracker kind is in effect: the kind
+// from local, repo or rig.json scope, else local. A tracker.kind set only at
+// the global top level turns nothing on; it is returned as inert so a caller
+// can say so. Get and GetIn still report the file's value.
+func (l *Layers) TrackerKind() (kind Value, inert string) {
+	for _, scope := range []string{ScopeLocal, ScopeRepo, ScopeRigJSON} {
+		if v, ok := l.GetIn(scope, KeyTrackerKind); ok {
+			return v, ""
+		}
+	}
+	if v, ok := l.GetIn(ScopeGlobal, KeyTrackerKind); ok {
+		if s, _ := v.Value.(string); s != "" && s != TrackerLocal {
+			inert = s
+		}
+	}
+	return Value{Key: KeyTrackerKind, Value: TrackerLocal, Scope: ScopeDefault}, inert
+}
+
+// TrackerHint is the line that says a global tracker.kind is inert and how to
+// turn the tracker on for one repository.
+func TrackerHint(kind string) string {
+	return fmt.Sprintf("tracker.kind %q in the global config does not turn on a tracker; "+
+		"turn it on for this repository with: rig config set tracker.kind %s --repo", kind, kind)
 }
 
 func (l *Layers) str(key string) string {
@@ -250,7 +278,9 @@ func (l *Layers) str(key string) string {
 // Tracker returns the tracker in effect, or an error naming the key it is
 // missing: jira needs tracker.url and tracker.project.
 func (l *Layers) Tracker() (Tracker, error) {
-	t := Tracker{Kind: l.str(KeyTrackerKind), URL: l.str(KeyTrackerURL), Project: l.str(KeyTrackerProject)}
+	kv, _ := l.TrackerKind()
+	kind, _ := kv.Value.(string)
+	t := Tracker{Kind: kind, URL: l.str(KeyTrackerURL), Project: l.str(KeyTrackerProject)}
 	if t.Kind == TrackerJira {
 		if t.URL == "" {
 			return t, fmt.Errorf("tracker.kind is %q but %s is not set", t.Kind, KeyTrackerURL)

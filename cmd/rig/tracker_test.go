@@ -1055,3 +1055,67 @@ func TestTrackerJiraLinkHasNoProject(t *testing.T) {
 		t.Fatalf("%+v, %v", spec.Link, err)
 	}
 }
+
+// A global-only tracker.kind is inert: exit 2, errNoTracker, and the hint.
+func TestGlobalOnlyKindIsInert(t *testing.T) {
+	e := newTrkEnv(t, nil)
+	e.rawGlobalConfig(map[string]any{"tracker": map[string]any{"kind": "github"}})
+	for _, args := range [][]string{{"tracker", "status"}, {"tracker", "show", "1"}, {"tracker", "pull", "1"}} {
+		if code := e.run(args...); code != 2 || !strings.Contains(e.err.String(), "rig config set tracker.kind github --repo") {
+			t.Fatalf("%v: code %d, stderr %q", args, code, e.err.String())
+		}
+	}
+	_, _, err := e.a.selectTracker(ctx, e.repo)
+	if !errors.Is(err, errNoTracker) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(e.specs) != 0 {
+		t.Fatal("an adapter was built")
+	}
+	// A repo-scope local turns it off with no hint.
+	e.rawGlobalConfig(map[string]any{
+		"tracker": map[string]any{"kind": "github"},
+		"repos":   map[string]any{"github.com/acme/rig": map[string]any{"tracker": map[string]any{"kind": "local"}}},
+	})
+	if code := e.run("tracker", "status"); code != 2 || strings.Contains(e.err.String(), "--repo") {
+		t.Fatalf("code %d, stderr %q", code, e.err.String())
+	}
+}
+
+// AC4: --if-linked with a global-only kind skips and hints.
+func TestIfLinkedGlobalOnlyKindHints(t *testing.T) {
+	e := newTrkEnv(t, nil)
+	e.rawGlobalConfig(map[string]any{"tracker": map[string]any{"kind": "github"}})
+	if code := e.run("tracker", "report", "x", "--if-linked", "--json"); code != 0 ||
+		e.out.String() != "{\"skipReason\":\"no tracker\"}\n" ||
+		strings.Count(e.err.String(), "rig config set tracker.kind github --repo") != 1 {
+		t.Fatalf("code %d, out %q, err %q", code, e.out.String(), e.err.String())
+	}
+}
+
+// AC5: status shows the scope the kind came from.
+func TestStatusShowsKindScope(t *testing.T) {
+	e := newTrkEnv(t, map[string]any{"kind": "github"})
+	e.tr = trackertest.New(allCaps, nil, nil)
+	var out trackerStatusOut
+	if code := e.json(&out, "tracker", "status"); code != 0 || out.KindScope != "local" {
+		t.Fatalf("code %d, out %+v, err %q", code, out, e.err.String())
+	}
+	if code := e.run("tracker", "status"); code != 0 || !strings.HasPrefix(e.out.String(), "kind: github (local)\n") {
+		t.Fatalf("code %d, out %q", code, e.out.String())
+	}
+}
+
+// AC8: an exec kind at repo scope works with tracker.command at global scope.
+func TestExecKindAtRepoScopeGlobalCommand(t *testing.T) {
+	e := newTrkEnv(t, nil)
+	prog := filepath.Join(t.TempDir(), "prog")
+	e.rawGlobalConfig(map[string]any{
+		"tracker": map[string]any{"command": []string{prog, "--x"}},
+		"repos":   map[string]any{"github.com/acme/rig": map[string]any{"tracker": map[string]any{"kind": "exec"}}},
+	})
+	spec, err := e.a.trackerSpec(ctx, e.repo)
+	if err != nil || spec.Kind != "exec" || strings.Join(spec.Exec, " ") != prog+" --x" {
+		t.Fatalf("spec %+v, %v", spec, err)
+	}
+}

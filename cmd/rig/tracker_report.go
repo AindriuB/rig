@@ -200,6 +200,10 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 	tr, spec, err := a.selectTracker(ctx, w.dir)
 	if err != nil {
 		if *ifLinked && errors.Is(err, errNoTracker) {
+			var inert *inertKindError
+			if errors.As(err, &inert) {
+				_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, inert.hint)
+			}
 			return a.reportSkipped(*asJSON, "no tracker", "skipped: no tracker configured")
 		}
 		return a.fail(cmd, "%v", err)

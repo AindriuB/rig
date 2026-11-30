@@ -330,6 +330,19 @@ These config keys (set with `rig config`) say which tracker and where:
 | `tracker.jira.epicField` | The Server or Data Center "Epic Link" field id. Found by name when unset. |
 | `tracker.jira.acceptanceField` | The id of the Jira field that holds acceptance criteria. Without it, an issue has none. |
 
+**A repository opts in.** A tracker is on only where `tracker.kind` is set at
+local scope (`.rig/config.json`) or repo scope (the repository's section in the
+global file). A `tracker.kind` at the top level of the global file is inert:
+the tracker commands exit 2 as with no tracker, and rig prints
+`tracker.kind "<kind>" in the global config does not turn on a tracker; turn it
+on for this repository with: rig config set tracker.kind <kind> --repo`.
+`tracker.kind` `local` at local or repo scope turns a tracker off. The global
+file may still hold defaults (`tracker.url`, `tracker.project`,
+`tracker.jira.*`) and credentials; they apply beneath a kind set in a
+repository. `rig tracker status` shows which scope the kind came from. Moving
+from 0.x: run `rig config set tracker.kind <kind> --repo` (or `--local`) in each
+repository that used the global kind.
+
 **Trust.** `tracker.url` decides where a login token is sent, so a repository
 cannot supply it. If `.rig/config.json` is tracked by git (or is a symlink, or
 rig cannot tell), rig ignores a `tracker.url` in it and the tracker commands
