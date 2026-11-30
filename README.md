@@ -378,8 +378,8 @@ planned next.
 
 ## Releasing
 
-1. Set `version` in `cmd/rig/version.go`. A new command, flag or JSON field
-   raises the minor version; a change to an existing one raises the major.
+1. Set `version` in `cmd/rig/version.go`. Which part of the version a change
+   raises is set out in [docs/release.md](docs/release.md#compatibility).
 2. Tag the commit `v<version>` and push the tag.
 3. The release workflow builds the binaries and drafts a GitHub release.
 4. When the tag is pushed, `release.yml` checks that the tag matches
