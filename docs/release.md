@@ -1,7 +1,6 @@
 # Release runbook
 
 <!-- Read by /ship. Keep the runbook sections above Compatibility under 30 lines: commands and checks, no prose. -->
-
 ## Version bump
 - File: `cmd/rig/version.go` — set `version` to `<version>`.
 - Changelog: in the release commit, move `## [Unreleased]` entries of `CHANGELOG.md` under `## [<version>] - <date>` and add its compare link, before the tag.
