@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and rig prints the command to run. Migrate by running
   `rig config set tracker.kind <kind> --repo` (or `--local`) in each repository
   that used the global kind. `rig tracker status` now prints
-  `kind: <kind> (<scope>)`, the scope the kind came from.
+  `kind: <kind> (<scope>)`, the scope the kind came from, and
+  `rig tracker status --json` gains a `kindScope` field with the same value.
 - `rig pr wait` now waits up to 3600 seconds by default (was 1800).
 
 ### Fixed

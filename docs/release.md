@@ -33,9 +33,11 @@ From 1.0.0 these stay stable within a major version:
 - command and subcommand names, and their flags;
 - exit codes and their meanings;
 - `--json` field names and types (fields may be added);
+- `--format markdown` output: sections and fields may be added, not removed or reordered;
+- the `kit-task` marker file format;
 - config keys, their scopes and meanings;
 - the workflow file format: a file that loads keeps loading.
 
-A major bump removes or renames any of those, changes an exit code's meaning or a JSON field's type, or makes a loading workflow file fail.
+A major bump removes or renames any of those, changes an exit code's meaning or a JSON field's type, makes a loading workflow file fail, or removes or reorders `--format markdown` sections or changes the `kit-task` marker format.
 A minor adds commands, flags, JSON fields, config keys or workflow keys. A patch fixes bugs.
-Human-readable text output is not covered and may change in any release.
+Other human-readable text output is not covered and may change in any release. The exceptions are the lines under "Stable text output" in [design.md](design.md) and the `rig help --all` text.
