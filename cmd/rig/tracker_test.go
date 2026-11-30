@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AindriuB/rig/internal/config"
 	"github.com/AindriuB/rig/internal/secret"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
@@ -1079,6 +1080,31 @@ func TestGlobalOnlyKindIsInert(t *testing.T) {
 	})
 	if code := e.run("tracker", "status"); code != 2 || strings.Contains(e.err.String(), "--repo") {
 		t.Fatalf("code %d, stderr %q", code, e.err.String())
+	}
+}
+
+// AC4, AC5: a tracker.kind in a committed .claude/rig.json turns nothing on.
+// The decoder has no tracker key, so the file fails config open: exit 2 and no
+// adapter. The inert error that carries the rig.json hint is checked directly,
+// since cmd/rig cannot inject a layer value.
+func TestRigJSONKindIsInert(t *testing.T) {
+	e := newTrkEnv(t, nil)
+	dir := filepath.Join(e.repo, ".claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rig.json"), []byte(`{"tracker":{"kind":"github"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.run("tracker", "status"); code != 2 {
+		t.Fatalf("code %d, stderr %q", code, e.err.String())
+	}
+	if len(e.specs) != 0 {
+		t.Fatal("an adapter was built")
+	}
+	err := error(&inertKindError{hint: config.TrackerHint(config.InertKind{Kind: "github", Scope: config.ScopeRigJSON})})
+	if !errors.Is(err, errNoTracker) || !strings.Contains(err.Error(), `in .claude/rig.json does not turn on a tracker`) {
+		t.Fatalf("err = %v", err)
 	}
 }
 
