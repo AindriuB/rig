@@ -15,7 +15,7 @@ import (
 const (
 	waitUsage       = "usage: rig pr wait <pr-number | --run <run-id>> [--repo <dir>]"
 	tailLines       = 40
-	defaultWaitSecs = 1800
+	defaultWaitSecs = 3600
 	logTimeout      = 2 * time.Minute
 )
 
@@ -25,7 +25,7 @@ const (
 //
 // Exit 0: green, and one line of output. Exit 1: red; the failed check or job
 // names, then a 40-line log tail. Exit 2: usage error, forge error, no
-// checks, or timeout (CI_WAIT_TIMEOUT seconds, default 1800).
+// checks, or timeout (CI_WAIT_TIMEOUT seconds, default 3600).
 func (a *app) prWait(ctx context.Context, args []string) int {
 	die := func(format string, v ...any) int {
 		_, _ = fmt.Fprintf(a.stderr, "ci-wait: %s\n", fmt.Sprintf(format, v...))

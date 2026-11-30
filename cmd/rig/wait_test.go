@@ -140,3 +140,9 @@ func TestLogTail(t *testing.T) {
 		t.Fatal("empty log")
 	}
 }
+
+func TestPrWaitDefaultTimeout(t *testing.T) {
+	if defaultWaitSecs != 3600 {
+		t.Fatalf("defaultWaitSecs = %d, want 3600", defaultWaitSecs)
+	}
+}
