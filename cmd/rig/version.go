@@ -10,4 +10,4 @@ package main
 // the kit-task marker, config keys and scopes, the workflow file format. Text
 // output is not covered except the design.md "Stable text output" lines and the
 // rig help --all text. See docs/release.md#compatibility.
-const version = "1.0.0"
+const version = "1.0.1"
