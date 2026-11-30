@@ -566,6 +566,8 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 				d.logf("%s: skipped %s of %s: %s", name, it.Event.ID, itemTask(it), out.reason)
 			case outAborted:
 				return nil
+			case outLost:
+				return errLeaseLost // taken over during the try: write nothing
 			case outParked:
 				if err := d.park(name, path, key, it.Event.ID, out.attempts, out.reason); err != nil {
 					if errors.Is(err, errLeaseLost) {
