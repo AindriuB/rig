@@ -1105,3 +1105,17 @@ func TestStatusShowsKindScope(t *testing.T) {
 		t.Fatalf("code %d, out %q", code, e.out.String())
 	}
 }
+
+// AC8: an exec kind at repo scope works with tracker.command at global scope.
+func TestExecKindAtRepoScopeGlobalCommand(t *testing.T) {
+	e := newTrkEnv(t, nil)
+	prog := filepath.Join(t.TempDir(), "prog")
+	e.rawGlobalConfig(map[string]any{
+		"tracker": map[string]any{"command": []string{prog, "--x"}},
+		"repos":   map[string]any{"github.com/acme/rig": map[string]any{"tracker": map[string]any{"kind": "exec"}}},
+	})
+	spec, err := e.a.trackerSpec(ctx, e.repo)
+	if err != nil || spec.Kind != "exec" || strings.Join(spec.Exec, " ") != prog+" --x" {
+		t.Fatalf("spec %+v, %v", spec, err)
+	}
+}
