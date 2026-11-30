@@ -90,7 +90,38 @@ func newLoginEnv(t *testing.T) *loginEnv {
 
 // globalConfig writes ~/.rig/config.json directly: `config set` insists on
 // an https URL, and the test server is plain http on loopback.
+// globalConfig writes the global file. A tracker.kind in it is moved to the
+// repository's local config, where a repository opts in to a tracker (the
+// origin may change or vanish in a test, so repo scope would not hold); a
+// global kind alone turns nothing on (see rawGlobalConfig).
 func (e *loginEnv) globalConfig(v map[string]any) {
+	e.t.Helper()
+	if trk, ok := v["tracker"].(map[string]any); ok && trk["kind"] != nil {
+		global := map[string]any{}
+		for k, x := range trk {
+			if k != "kind" {
+				global[k] = x
+			}
+		}
+		out := map[string]any{}
+		for k, x := range v {
+			out[k] = x
+		}
+		out["tracker"] = global
+		v = out
+		b, _ := json.Marshal(map[string]any{"tracker": map[string]any{"kind": trk["kind"]}})
+		dir := filepath.Join(e.repo, ".rig")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			e.t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), b, 0o644); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	e.rawGlobalConfig(v)
+}
+
+func (e *loginEnv) rawGlobalConfig(v map[string]any) {
 	e.t.Helper()
 	b, _ := json.Marshal(v)
 	if err := os.MkdirAll(filepath.Join(e.home, ".rig"), 0o700); err != nil {

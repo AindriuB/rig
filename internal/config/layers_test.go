@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -290,7 +291,7 @@ func TestTracker(t *testing.T) {
 	}
 	for _, c := range cases {
 		e := newEnv(t)
-		e.global(t, c.global)
+		e.global(t, repoKind(t, c.global))
 		l := open(t, e)
 		got, err := l.Tracker()
 		if c.errHas != "" {
@@ -384,4 +385,85 @@ func TestUpdateAutoLookupGlobalOnly(t *testing.T) {
 	if v, _ := open(t, e).Get(KeyUpdateAuto); v.Value != "off" || v.Scope != ScopeDefault {
 		t.Errorf("local only = %+v", v)
 	}
+}
+
+// AC1-AC3, AC6: only a local or repo tracker.kind turns a tracker on.
+func TestTrackerKindOptIn(t *testing.T) {
+	cases := []struct {
+		name, global, local string
+		kind, scope, inert  string
+	}{
+		{"global only", `{"tracker":{"kind":"github"}}`, ``, "local", ScopeDefault, "github"},
+		{"repo", `{"repos":{"github.com/acme/rig":{"tracker":{"kind":"jira"}}}}`, ``, "jira", ScopeRepo, ""},
+		{"local", `{"tracker":{"kind":"github"}}`, `{"tracker":{"kind":"gitlab"}}`, "gitlab", ScopeLocal, ""},
+		{"local off", `{"tracker":{"kind":"github"}}`, `{"tracker":{"kind":"local"}}`, "local", ScopeLocal, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.global(t, c.global)
+			if c.local != "" {
+				e.local(t, c.local)
+			}
+			l := open(t, e)
+			v, inert := l.TrackerKind()
+			if got, _ := v.Value.(string); got != c.kind || v.Scope != c.scope || inert != c.inert {
+				t.Fatalf("TrackerKind = %v %q, inert %q; want %s %s %q", v.Value, v.Scope, inert, c.kind, c.scope, c.inert)
+			}
+			hint := false
+			for _, w := range l.Warnings() {
+				hint = hint || strings.Contains(w, "rig config set tracker.kind")
+			}
+			if hint != (c.inert != "") {
+				t.Fatalf("hint in warnings = %v, want %v: %v", hint, c.inert != "", l.Warnings())
+			}
+		})
+	}
+}
+
+// AC6: a global-only jira with no url raises no "tracker.url is not set".
+func TestTrackerValidatesKindInEffect(t *testing.T) {
+	e := newEnv(t)
+	e.global(t, `{"tracker":{"kind":"jira"}}`)
+	l := open(t, e)
+	if _, err := l.Tracker(); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := l.Get(KeyTrackerKind); !ok || v.Value != "jira" || v.Scope != ScopeGlobal {
+		t.Fatalf("Get = %+v", v)
+	}
+}
+
+// repoKind moves a global tracker.kind to the test repository's section, where
+// a repository opts in.
+func repoKind(t *testing.T, global string) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(global), &m); err != nil {
+		t.Fatal(err)
+	}
+	trk, _ := m["tracker"].(map[string]any)
+	kind, ok := trk["kind"]
+	if !ok {
+		return global
+	}
+	delete(trk, "kind")
+	repos, _ := m["repos"].(map[string]any)
+	if repos == nil {
+		repos = map[string]any{}
+		m["repos"] = repos
+	}
+	sec, _ := repos["github.com/acme/rig"].(map[string]any)
+	if sec == nil {
+		sec = map[string]any{}
+		repos["github.com/acme/rig"] = sec
+	}
+	st, _ := sec["tracker"].(map[string]any)
+	if st == nil {
+		st = map[string]any{}
+		sec["tracker"] = st
+	}
+	st["kind"] = kind
+	b, _ := json.Marshal(m)
+	return string(b)
 }
