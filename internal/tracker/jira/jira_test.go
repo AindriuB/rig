@@ -553,6 +553,43 @@ func TestResponseLimits(t *testing.T) {
 	}
 }
 
+// A refused request says why: Jira's own messages, bounded, in the error.
+func TestErrorCarriesJiraMessages(t *testing.T) {
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(400)
+		_, _ = w.Write([]byte(`{"errorMessages":["Issue type is required."],"errors":{"description":"INVALID_INPUT","summary":"too long"}}`))
+	}))
+	defer bad.Close()
+	a, _ := New(Config{Site: bad.URL, Token: token, API: "v2", EpicField: "customfield_1"})
+	_, err := a.Issue(ctx, "RIG-1")
+	if err == nil {
+		t.Fatal("a 400 was accepted")
+	}
+	for _, want := range []string{"HTTP 400", "Issue type is required.", "description: INVALID_INPUT", "summary: too long"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	noisy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(500)
+		_, _ = w.Write([]byte(`{"errorMessages":["` + strings.Repeat("x", 2000) + `"]}`))
+	}))
+	defer noisy.Close()
+	a, _ = New(Config{Site: noisy.URL, Token: token, API: "v2", EpicField: "customfield_1"})
+	if _, err := a.Issue(ctx, "RIG-1"); err == nil || len(err.Error()) > 600 {
+		t.Errorf("long message not bounded: %v", err)
+	}
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(502)
+		_, _ = w.Write([]byte(`<html>bad gateway</html>`))
+	}))
+	defer plain.Close()
+	a, _ = New(Config{Site: plain.URL, Token: token, API: "v2", EpicField: "customfield_1"})
+	if _, err := a.Issue(ctx, "RIG-1"); err == nil || strings.Contains(err.Error(), "html") || !strings.Contains(err.Error(), "HTTP 502") {
+		t.Errorf("non-JSON error body: %v", err)
+	}
+}
+
 func TestNewValidates(t *testing.T) {
 	for _, c := range []Config{
 		{Site: "https://a.io", Token: "t", API: "v4"},
