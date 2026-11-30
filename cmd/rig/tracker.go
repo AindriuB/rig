@@ -32,6 +32,13 @@ var (
 	errUntrusted = errors.New("tracker configuration is not trusted")
 )
 
+// inertKindError is errNoTracker for a repository whose only tracker.kind is
+// in the global file; it carries the hint that says how to opt in.
+type inertKindError struct{ hint string }
+
+func (e *inertKindError) Error() string { return errNoTracker.Error() + "\n" + e.hint }
+func (e *inertKindError) Unwrap() error { return errNoTracker }
+
 // trackerLink names the tracker a task's external link points at.
 type trackerLink struct {
 	Kind, Host, Project string
@@ -42,12 +49,14 @@ type trackerLink struct {
 type trackerSpec struct {
 	Kind    string
 	Trusted bool
-	Link    trackerLink
-	Dir     string
-	Jira    jiratracker.Config
-	Exec    []string
-	GitHub  github.Options
-	GitLab  gitlab.Options
+	// KindScope is where Kind was set: local or repo.
+	KindScope string
+	Link      trackerLink
+	Dir       string
+	Jira      jiratracker.Config
+	Exec      []string
+	GitHub    github.Options
+	GitLab    gitlab.Options
 }
 
 // tracker builds the adapter for a spec. It is a field of app so a test can
@@ -111,12 +120,15 @@ func (a *app) trackerSpec(ctx context.Context, dir string) (trackerSpec, error) 
 		root = dir
 	}
 	spec := trackerSpec{Kind: config.TrackerLocal, Dir: root}
-	if v, ok := layers.Get(config.KeyTrackerKind); ok {
-		spec.Kind, _ = v.Value.(string)
-	}
+	kv, inert := layers.TrackerKind()
+	spec.Kind, _ = kv.Value.(string)
+	spec.KindScope = kv.Scope
 	if spec.Kind == "" || spec.Kind == config.TrackerLocal {
 		spec.Kind = config.TrackerLocal
 		spec.Trusted = true
+		if inert != "" {
+			return spec, &inertKindError{hint: config.TrackerHint(inert)}
+		}
 		return spec, errNoTracker
 	}
 	tc, err := layers.Tracker()
@@ -865,6 +877,7 @@ type trackerLogin struct {
 // trackerStatusOut is `rig tracker status --json`.
 type trackerStatusOut struct {
 	Kind         string        `json:"kind"`
+	KindScope    string        `json:"kindScope"`
 	Trusted      bool          `json:"trusted"`
 	Capabilities *tracker.Caps `json:"capabilities"`
 	Login        trackerLogin  `json:"login"`
@@ -902,7 +915,7 @@ func (a *app) trackerStatus(ctx context.Context, args []string) int {
 		return a.fail(cmd, "%v", err)
 	}
 	tr, spec, err := a.selectTracker(ctx, dir)
-	out := trackerStatusOut{Kind: spec.Kind, Trusted: spec.Trusted}
+	out := trackerStatusOut{Kind: spec.Kind, KindScope: spec.KindScope, Trusted: spec.Trusted}
 	var projectErr error // the project could not be checked: a report, not a failure
 	switch {
 	case errors.Is(err, errNoLogin), errors.Is(err, errUntrusted):
@@ -933,7 +946,7 @@ func (a *app) trackerStatus(ctx context.Context, args []string) int {
 	if *asJSON {
 		return a.printJSON(out)
 	}
-	_, _ = fmt.Fprintf(a.stdout, "kind: %s\ntrusted: %t\n", out.Kind, out.Trusted)
+	_, _ = fmt.Fprintf(a.stdout, "kind: %s (%s)\ntrusted: %t\n", out.Kind, out.KindScope, out.Trusted)
 	if c := out.Capabilities; c != nil {
 		_, _ = fmt.Fprintf(a.stdout, "capabilities: parent=%t children=%t types=%t search=%t comment=%t setStatus=%t\n",
 			c.Parent, c.Children, c.Types, c.Search, c.Comment, c.SetStatus)

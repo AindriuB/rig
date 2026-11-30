@@ -1199,3 +1199,80 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	defer s.mu.Unlock()
 	return s.w.Write(p)
 }
+
+// AC2 (task 85)
+func TestDeliverTakeoverAfterSaveStopsNextProgram(t *testing.T) {
+	e, before := takeoverSetup(t)
+	old := leaseTouchEvery
+	leaseTouchEvery = time.Hour
+	defer func() { leaseTouchEvery = old }()
+	e.fake.reset()
+	afterCursorSave = func(string) { e.takeLease() }
+	r := e.deliver(context.Background())
+	if r.code != 0 {
+		t.Fatalf("exit %d, want 0: %+v", r.code, r)
+	}
+	if n := len(e.fake.events()); n != 1 {
+		t.Fatalf("%d programs ran, want 1", n)
+	}
+	if got, want := cursorCount(t, e.statePath()), cursorCountOf(t, before)+1; got != want {
+		t.Fatalf("cursor at %d events, want %d", got, want)
+	}
+	if n := strings.Count(r.errOut, "taken over"); n != 1 {
+		t.Fatalf("stderr %q, want one takeover line", r.errOut)
+	}
+}
+
+// AC3 (task 85)
+func TestDeliverTakeoverDuringFailedAttemptStopsRetries(t *testing.T) {
+	e, before := takeoverSetup(t)
+	old := leaseTouchEvery
+	leaseTouchEvery = time.Hour
+	defer func() { leaseTouchEvery = old }()
+	e.fake.reset()
+	e.fake.fn = func(call) error { e.takeLease(); return errors.New("boom") }
+	r := e.deliver(context.Background())
+	if r.code != 0 {
+		t.Fatalf("exit %d, want 0: %+v", r.code, r)
+	}
+	if n := len(e.fake.events()); n != 1 {
+		t.Fatalf("%d programs ran, want 1", n)
+	}
+	e.assertNoWrite(before)
+	if n := strings.Count(r.errOut, "taken over"); n != 1 {
+		t.Fatalf("stderr %q, want one takeover line", r.errOut)
+	}
+}
+
+// AC4 (task 85)
+func TestDeliverFollowWithNoQueuedHooksWaits(t *testing.T) {
+	e := newDeliverEnv(t, "")
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &syncWriter{w: &errOut}, cwd: e.repo, now: tick(),
+		getenv: func(k string) string { return e.env[k] }}
+	a.store = a.openStore
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- a.run(ctx, []string{"hooks", "deliver", "--follow", "--repo", e.repo}) }()
+	select {
+	case code := <-done:
+		t.Fatalf("returned %d before interrupt: %q", code, errOut.String())
+	case <-time.After(300 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not return after cancel")
+	}
+	if n := strings.Count(errOut.String(), "no queued hooks in workflow"); n != 1 || !strings.Contains(errOut.String(), "waiting until interrupted") {
+		t.Fatalf("stderr %q", errOut.String())
+	}
+	if r := e.deliver(context.Background()); r.code != 0 {
+		t.Fatalf("one-shot exit %d: %+v", r.code, r)
+	}
+}
