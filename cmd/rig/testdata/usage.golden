@@ -15,6 +15,8 @@ Tasks:
   rig task list                             List tasks, as a flat list or a tree
       [--state <s>]... [--all] [--parent <task> | --roots | --tree]
       [--format <text|json|markdown> | --json | --markdown] [--repo <dir>]
+  rig task graph                            Show task dependencies, flagging missing ones and cycles
+      [--format <text|mermaid|dot>] [--all] [--repo <dir>]
   rig task parent <task> <parent|none>      Set a task's parent, or clear it with none
       [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig task link <task> [<kind>:]<key>       Link a task to a tracker issue
