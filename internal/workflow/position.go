@@ -239,7 +239,9 @@ func (ps positions) locate(path string) int {
 		switch {
 		case path == "":
 			return 0
-		case strings.HasSuffix(path, "]"):
+		case strings.HasSuffix(path, "]") && strings.LastIndexByte(path, '[') >= 0:
+			// A name may itself end in "]" with no "[" (states."b]"), so
+			// only trim an index when there is one.
 			path = path[:strings.LastIndexByte(path, '[')]
 		default:
 			path = path[:max(strings.LastIndexByte(path, '.'), 0)]

@@ -393,3 +393,20 @@ func TestValidateAloneLeavesPositionsZero(t *testing.T) {
 		}
 	}
 }
+
+// A key in a different case is not in the position index, and a state name
+// ending in "]" has no "[": locating its problem must not panic.
+func TestLoadBracketNameUnindexedDoesNotPanic(t *testing.T) {
+	ps := loadBody(t, `{"name": "w", "version": 1, "initial": "a",
+  "States": {"a": {}, "b]": {}}, "transitions": []}`)
+	if len(ps) == 0 {
+		t.Fatal("want a problem for the unreachable state")
+	}
+}
+
+func TestLocateBracketWithoutIndex(t *testing.T) {
+	ps := positions{"states": 7}
+	if got := ps.locate("states.b]"); got != 7 {
+		t.Errorf("locate = %d, want 7 (the enclosing states)", got)
+	}
+}
