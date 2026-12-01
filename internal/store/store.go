@@ -93,6 +93,10 @@ type Store interface {
 	// UpdateEvents is Update that also returns the events it appended, as
 	// stamped, in log order. A callback that returns none yields an empty slice.
 	UpdateEvents(ctx context.Context, ref string, next func(Task, []Finding) ([]Event, error)) (Task, []Event, error)
+	// UpdateLog is UpdateEvents whose callback is also given the log the
+	// append commits against, in (seq, id) order. A backend that retries
+	// calls next again with the new log.
+	UpdateLog(ctx context.Context, ref string, next func(Task, []Finding, []Event) ([]Event, error)) (Task, []Event, error)
 	// CreateTaskEvent is CreateTask that also returns the created event.
 	CreateTaskEvent(ctx context.Context, t NewTask) (Task, Event, error)
 	// AddNoteEvent is AddNote that also returns the note's event.

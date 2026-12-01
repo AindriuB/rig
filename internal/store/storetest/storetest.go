@@ -46,6 +46,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		{"ResolveByKey", testResolveByKey},
 		{"UpdateEventsReturnsTail", testUpdateEventsTail},
 		{"UpdateEventsSameKindAndData", testUpdateEventsTwins},
+		{"UpdateLogGivesCommittedLog", testUpdateLog},
 		{"CreateAndNoteEvents", testCreateAndNoteEvents},
 	}
 	for _, tc := range tests {
@@ -538,5 +539,30 @@ func Once(t *testing.T, newStore func(*testing.T, store.Options) (store.Store, f
 	k = reopen(store.Options{Actor: "tester", Once: "k"})
 	if _, _, err := k.CreateTaskEvent(ctx, store.NewTask{Slug: "k1", Title: "T", Workflow: basic, Initial: "todo"}); err != nil {
 		t.Fatalf("a count event with the key is not a created repeat: %v", err)
+	}
+}
+
+// UpdateLog's callback is given the committed log, equal to Events, and what
+// it returns is appended and returned.
+func testUpdateLog(t *testing.T, s store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	task := create(t, s, "updatelog")
+	update(t, s, task.ID, []string{store.KindCount}, store.CountData{Counter: "n", By: 1})
+	want := events(t, s, task.ID)
+	var seen []store.Event
+	_, got, err := s.UpdateLog(ctx, task.ID, func(_ store.Task, _ []store.Finding, log []store.Event) ([]store.Event, error) {
+		seen = log
+		return []store.Event{countEv(t)}, nil
+	})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("UpdateLog = %+v, %v", got, err)
+	}
+	if !reflect.DeepEqual(seen, want) {
+		t.Fatalf("callback log %+v, want %+v", seen, want)
+	}
+	all := events(t, s, task.ID)
+	if len(all) != len(want)+1 || !reflect.DeepEqual(all[len(all)-1], got[0]) {
+		t.Fatalf("log %+v, returned %+v", all, got)
 	}
 }
