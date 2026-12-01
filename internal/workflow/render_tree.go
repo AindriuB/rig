@@ -69,6 +69,11 @@ func RenderTree(w *Workflow) string {
 		walk(w.Initial, w.Initial+" (start)", "")
 	}
 
+	for _, tr := range w.AllTransitions {
+		if fromStar(tr) {
+			starLine(w, tr, drawn, children, walk, &lines)
+		}
+	}
 	col := 0
 	for _, l := range lines {
 		if l.expanded {
@@ -93,13 +98,6 @@ func RenderTree(w *Workflow) string {
 		out = append(out, text)
 	}
 
-	for _, tr := range w.AllTransitions {
-		if !fromStar(tr) {
-			continue
-		}
-		line := starLine(w, tr, drawn, children, &out)
-		out = append(out, line)
-	}
 	if l := onNewCommitLine(w); l != "" {
 		out = append(out, l)
 	}
@@ -109,62 +107,65 @@ func RenderTree(w *Workflow) string {
 	return strings.Join(out, "\n") + "\n"
 }
 
-// starLine is the line for one "*" transition: its target, then the target's
-// subtree. A single child continues on the same line; several go below it,
-// already indented, appended to out before the line is returned.
+// starLine appends the lines for one "*" transition: its target, then the
+// target's subtree. A single child continues on the same line; several go
+// below it, each expanded like any other state.
 func starLine(w *Workflow, tr Transition, drawn map[string]bool,
-	children func(string) []treeEdge, out *[]string) string {
+	children func(string) []treeEdge, walk func(name, head, prefix string),
+	lines *[]treeLine) {
 	line := "* → " + tr.To + nodeSuffix(tr)
 	if tr.To == Previous || drawn[tr.To] {
-		return line + " ↩"
-	}
-	if _, ok := w.States[tr.To]; !ok {
-		return line
-	}
-	drawn[tr.To] = true
-	cur := tr.To
-	for {
-		kids := children(cur)
-		switch {
-		case len(kids) == 0:
-			return line
-		case len(kids) > 1:
-			// Several children: head line first, then one line each.
-			head := line
-			*out = append(*out, head)
-			var rest []string
-			for i, k := range kids {
-				branch := "├─ "
-				if i == len(kids)-1 {
-					branch = "└─ "
-				}
-				text := k.to + k.suffix
-				if k.to == Previous {
-					text = previousNote + k.suffix
-				} else if drawn[k.to] {
-					text += " ↩"
-				} else {
-					drawn[k.to] = true
-				}
-				rest = append(rest, "  "+branch+text)
+		line += " ↩"
+	} else if _, ok := w.States[tr.To]; ok {
+		drawn[tr.To] = true
+		cur := tr.To
+		for {
+			kids := children(cur)
+			if len(kids) == 0 {
+				break
 			}
-			*out = append(*out, rest[:len(rest)-1]...)
-			return rest[len(rest)-1]
+			if len(kids) > 1 {
+				*lines = append(*lines, treeLine{left: line})
+				for i, k := range kids {
+					branch, next := "├─ ", "│  "
+					if i == len(kids)-1 {
+						branch, next = "└─ ", "   "
+					}
+					text := k.to + k.suffix
+					switch {
+					case k.to == Previous:
+						text = previousNote + k.suffix
+					case drawn[k.to]:
+						text += " ↩"
+					default:
+						if _, ok := w.States[k.to]; ok {
+							walk(k.to, "  "+branch+text, "  "+next)
+							continue
+						}
+					}
+					*lines = append(*lines, treeLine{left: "  " + branch + text})
+				}
+				return
+			}
+			k := kids[0]
+			if k.to == Previous {
+				line += " → " + previousNote + k.suffix
+				break
+			}
+			if drawn[k.to] {
+				line += " ↩ " + k.to + k.suffix
+				break
+			}
+			if _, ok := w.States[k.to]; !ok {
+				line += " → " + k.to + k.suffix
+				break
+			}
+			drawn[k.to] = true
+			line += " → " + k.to + k.suffix
+			cur = k.to
 		}
-		k := kids[0]
-		switch {
-		case k.to == Previous:
-			return line + " → " + previousNote + k.suffix
-		case drawn[k.to]:
-			return line + " ↩ " + k.to + k.suffix
-		}
-		if _, ok := w.States[k.to]; !ok {
-			return line + " → " + k.to + k.suffix
-		}
-		drawn[k.to] = true
-		line += " → " + k.to + k.suffix
-		cur = k.to
 	}
+	*lines = append(*lines, treeLine{left: line})
 }
 
 // nodeSuffix is the count label and bracketed edge label of a transition,

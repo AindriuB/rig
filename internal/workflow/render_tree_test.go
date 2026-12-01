@@ -159,3 +159,13 @@ func TestRenderTreeUnknownGate(t *testing.T) {
 	w := treeWF(t, `"a":{},"b":{}`, `{"from":"a","to":"b","gates":[{"futureGate":1}]}`)
 	lineWith(t, RenderTree(w), "[futureGate]")
 }
+
+func TestRenderTreeStarSubtree(t *testing.T) {
+	w := treeWF(t, `"a":{},"s":{},"x":{"action":"ax"},"y":{},"g":{"action":"ag"}`,
+		`{"from":"*","to":"s"},{"from":"s","to":"x"},{"from":"s","to":"y"},{"from":"x","to":"g"}`)
+	out := RenderTree(w)
+	lineWith(t, out, "g", "ag")
+	if strings.Contains(out, "unreachable") {
+		t.Errorf("unexpected unreachable:\n%s", out)
+	}
+}
