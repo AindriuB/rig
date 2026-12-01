@@ -79,14 +79,15 @@ func findTr(t *testing.T, w *Workflow, from, to string) Transition {
 func TestGateLabel(t *testing.T) {
 	w := templateWF(t, "kit-loop")
 	cases := map[string]Gate{
-		"owns set":         findTr(t, w, "intake", "planned").Gates[0],
-		"deps merged":      {Kind: GateDependsIn, States: []string{"merged"}},
-		"rounds < 4":       findTr(t, w, "changes", "implementing").Gates[0],
-		"no open findings": {Kind: GateNoOpenFindings},
-		"sha is head":      {Kind: GateShaIsHead},
-		"sha = verified":   {Kind: GateShaIs, State: "verified"},
-		"command":          {Kind: GateCommand, Argv: []string{"a", "b"}},
-		"gate":             {},
+		"owns set":            findTr(t, w, "intake", "planned").Gates[0],
+		"deps merged":         {Kind: GateDependsIn, States: []string{"merged"}},
+		"deps merged|dropped": {Kind: GateDependsIn, States: []string{"merged", "dropped"}},
+		"rounds < 4":          findTr(t, w, "changes", "implementing").Gates[0],
+		"no open findings":    {Kind: GateNoOpenFindings},
+		"sha is head":         {Kind: GateShaIsHead},
+		"sha = verified":      {Kind: GateShaIs, State: "verified"},
+		"command":             {Kind: GateCommand, Argv: []string{"a", "b"}},
+		"gate":                {},
 	}
 	for want, g := range cases {
 		if got := gateLabel(g); got != want {
@@ -184,6 +185,19 @@ func TestPadAndNewCommit(t *testing.T) {
 	}
 	if got := onNewCommitLine(&Workflow{OnNewCommit: "changes"}); got != "on new commit → changes" {
 		t.Errorf("set = %q", got)
+	}
+}
+
+// The golden helper and shared notes are used by the view tasks; keep them
+// referenced until those land.
+var _ = checkGolden
+
+func TestSharedNotes(t *testing.T) {
+	if *updateGolden {
+		t.Skip("updating goldens")
+	}
+	if anyNote == "" || previousNote == "" {
+		t.Error("shared note is empty")
 	}
 }
 
