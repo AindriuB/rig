@@ -301,3 +301,95 @@ func TestWalkBasic(t *testing.T) {
 		t.Fatal("basic has no gates, so no severity blocks")
 	}
 }
+
+func loadBody(t *testing.T, body string) []Problem {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "w.json")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Load(p)
+	var inv *InvalidError
+	if !errors.As(err, &inv) {
+		t.Fatalf("want InvalidError, got %v", err)
+	}
+	return inv.Problems
+}
+
+func TestLoadProblemsGainPositionsAndSuggestions(t *testing.T) {
+	ps := loadBody(t, `{
+  "name": "w", "version": 1, "initial": "opn",
+  "states": {"open": {}, "done": {"final": true}},
+  "fields": {"f": {"type": "stirng"}, "g": {"type": "zzzzzzzz"}},
+  "transitions": [
+    {"from": "open", "to": "done", "gates": [{"shaIz": true}, {"fieldSet": "f"}]}
+  ],
+  "hooks": [{"name": "h", "on": ["transition", "kind:feild", "enter:dnoe"], "run": ["x"]}]
+}`)
+	got := map[string]Problem{}
+	for _, p := range ps {
+		got[p.Path] = p
+	}
+	check := func(path string, line, col int, sugg string) {
+		t.Helper()
+		p, ok := got[path]
+		if !ok {
+			t.Fatalf("no problem at %s: %v", path, ps)
+		}
+		if p.Line != line || p.Column != col || p.Suggestion != sugg {
+			t.Errorf("%s: %d:%d %q, want %d:%d %q", path, p.Line, p.Column, p.Suggestion, line, col, sugg)
+		}
+	}
+	check("initial", 2, 41, "open")
+	check("fields.f.type", 4, 28, "string")
+	check("fields.g.type", 4, 53, "")
+	check("transitions[0].gates[0]", 6, 46, "shaIs")
+	check("hooks[0].on", 8, 62, "done")
+	var kinds []Problem
+	for _, p := range ps {
+		if p.Path == "hooks[0].on" {
+			kinds = append(kinds, p)
+		}
+	}
+	if len(kinds) != 2 || kinds[0].Suggestion != "field" || kinds[0].Column != 48 {
+		t.Errorf("hook selector problems %+v", kinds)
+	}
+}
+
+func TestLoadGateKindAndMissingInitial(t *testing.T) {
+	ps := loadBody(t, `{
+  "name": "w", "version": 1,
+  "states": {"a": {}},
+  "transitions": [{"from": "a", "to": "a", "gates": [{"shaIz": "a"}]}]
+}`)
+	var sawInitial, sawGate bool
+	for _, p := range ps {
+		switch p.Path {
+		case "initial":
+			sawInitial = true
+			if p.Line != 1 || p.Column != 1 {
+				t.Errorf("missing initial at %d:%d, want 1:1", p.Line, p.Column)
+			}
+		case "transitions[0].gates[0]":
+			sawGate = true
+			if p.Suggestion != "shaIs" || p.Line != 4 {
+				t.Errorf("gate problem %+v", p)
+			}
+		}
+	}
+	if !sawInitial || !sawGate {
+		t.Errorf("problems %v", ps)
+	}
+}
+
+func TestValidateAloneLeavesPositionsZero(t *testing.T) {
+	w, err := Parse([]byte(`{"name":"w","version":1,"initial":"x","states":{"a":{}},"transitions":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range w.Validate() {
+		if p.Line != 0 || p.Column != 0 || p.Suggestion != "" || strings.Contains(p.String(), "line") {
+			t.Errorf("Validate filled %+v", p)
+		}
+	}
+}
