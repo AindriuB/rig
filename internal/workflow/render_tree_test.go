@@ -108,8 +108,15 @@ func TestRenderTreeChain(t *testing.T) {
 		`{"from":"a","to":"b"},{"from":"b","to":"c"}`)
 	out := RenderTree(w)
 	for _, s := range []string{"a", "b", "c"} {
-		if strings.Count(out, s+" ") > 1 {
-			t.Errorf("%s repeated:\n%s", s, out)
+		n := 0
+		for _, l := range strings.Split(out, "\n") {
+			f := strings.Fields(strings.TrimLeft(l, "│├└─ "))
+			if len(f) > 0 && f[0] == s {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s appears %d times:\n%s", s, n, out)
 		}
 	}
 	if strings.Contains(out, "↩") {
