@@ -43,7 +43,11 @@ func (a *app) taskGraph(ctx context.Context, args []string) int {
 		if err != nil {
 			return a.fail("task graph", "task %s: field %s: %v", taskName(v.Slug, v.Short), workflow.DependsField, err)
 		}
-		in = append(in, taskgraph.Task{ID: v.ID, Short: v.Short, Slug: v.Slug, State: v.State,
+		ext := ""
+		if t.External != nil {
+			ext = t.External.Key
+		}
+		in = append(in, taskgraph.Task{ExternalKey: ext, ID: v.ID, Short: v.Short, Slug: v.Slug, State: v.State,
 			Final: w.wf.States[v.State].Final, Refs: refs})
 	}
 	g := taskgraph.Build(in, *all)

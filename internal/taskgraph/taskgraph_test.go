@@ -133,3 +133,31 @@ func TestRefsOf(t *testing.T) {
 		t.Error("want error for a string")
 	}
 }
+
+func TestFinalChainHasNoFalseCycle(t *testing.T) {
+	tasks := []Task{task("base", "merged", true), task("dep", "merged", true, "base"), task("open", "open", false, "dep")}
+	g := Build(tasks, false)
+	if len(g.Cycles) != 0 || len(g.Nodes) != 2 || len(g.Nodes[0].Deps) != 0 {
+		t.Errorf("graph = %+v", g)
+	}
+}
+
+func TestResolvesExternalKeyAndUlidCase(t *testing.T) {
+	b := task("b", "open", false)
+	b.ExternalKey = "ENG-12"
+	c := task("c", "open", false, "eng-12")
+	d := task("d", "open", false, "ID-B")
+	g := Build([]Task{b, c, d}, false)
+	if len(g.Missing) != 0 || len(g.Nodes[0].Dependents) != 2 {
+		t.Errorf("graph = %+v", g)
+	}
+}
+
+func TestAmbiguousRefIsMissing(t *testing.T) {
+	x1, x2 := task("x", "open", false), task("x", "open", false)
+	x2.ID = "id-x2"
+	g := Build([]Task{x1, x2, task("c", "open", false, "x")}, false)
+	if len(g.Missing) != 1 {
+		t.Errorf("missing = %+v", g.Missing)
+	}
+}

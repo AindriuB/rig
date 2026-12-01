@@ -6,11 +6,14 @@ package taskgraph
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Task is what the graph needs of a task.
 type Task struct {
 	ID, Short, Slug, State string
+	// ExternalKey is the key of the tracker issue the task links, if any.
+	ExternalKey string
 	// Final is true when State is a final state of the workflow.
 	Final bool
 	// Refs are the task's depends references: an id, a short id or a slug.
@@ -87,13 +90,28 @@ func Build(tasks []Task, all bool) *Graph {
 	sorted := append([]Task(nil), tasks...)
 	sort.Slice(sorted, func(i, j int) bool { return less(sorted[i], sorted[j]) })
 
+	// resolve follows store.Resolve: a full id in any case wins, else one
+	// match on short id, slug or external key (any case). None or several
+	// matches give -1.
 	resolve := func(ref string) int {
+		if ref == "" {
+			return -1
+		}
 		for i, t := range sorted {
-			if t.ID == ref || t.Short == ref || (t.Slug != "" && t.Slug == ref) {
+			if strings.EqualFold(t.ID, ref) {
 				return i
 			}
 		}
-		return -1
+		found := -1
+		for i, t := range sorted {
+			if t.Short == ref || (t.Slug != "" && t.Slug == ref) || (t.ExternalKey != "" && strings.EqualFold(t.ExternalKey, ref)) {
+				if found >= 0 {
+					return -1
+				}
+				found = i
+			}
+		}
+		return found
 	}
 	keep := make([]bool, len(sorted))
 	for i, t := range sorted {
@@ -131,7 +149,10 @@ func Build(tasks []Task, all bool) *Graph {
 				g.Missing = append(g.Missing, Missing{Task: n, Ref: ref})
 				continue
 			}
-			d := at[j]
+			d, ok := at[j]
+			if !ok {
+				continue
+			}
 			if seen[d] {
 				continue
 			}
