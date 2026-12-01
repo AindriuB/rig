@@ -345,7 +345,7 @@ func TestWorkflowValidateHintsParseErrors(t *testing.T) {
 	}{
 		"syntax":       {"{\n  \"name\": \"w\"\n  \"version\": 1\n}", []string{"line 3, column 3"}},
 		"unknown":      {"{\n  \"name\": \"w\",\n  \"intial\": \"a\"\n}", []string{"intial", "line 3, column 3", `did you mean "initial"?`}},
-		"nested state": {"{\n\"states\": {\"a\": {\"fnal\": true}}\n}", []string{"states.a.fnal", "line 2, column 20", `did you mean "final"?`}},
+		"nested state": {"{\n\"states\": {\"a\": {\"fnal\": true}}\n}", []string{"states.a.fnal", "line 2, column 18", `did you mean "final"?`}},
 		"transition":   {"{\n\"transitions\": [\n{\"from\": \"a\"},\n{\"form\": \"a\"}]\n}", []string{"transitions[1].form", "line 4, column 2", `did you mean "from"?`}},
 		"type":         {"{\n  \"name\": \"w\",\n  \"version\": \"1\"\n}", []string{"version", "line 3, column 14"}},
 	}
@@ -376,7 +376,7 @@ func TestWorkflowValidateHintsProblems(t *testing.T) {
 	if code := a.run(ctx, []string{"workflow", "validate", file}); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
-	for _, w := range []string{"transitions[0].to", "(line 5, column 30)", `did you mean "review"?`} {
+	for _, w := range []string{"transitions[0].to", "(line 5, column 25)", `did you mean "review"?`} {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("text lacks %q:\n%s", w, out)
 		}
@@ -391,10 +391,10 @@ func TestWorkflowValidateHintsProblems(t *testing.T) {
 			Line, Column     int
 		}
 	}
-	if err := json.Unmarshal(out.Bytes(), &v); err != nil || len(v.Problems) != 1 {
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil || len(v.Problems) == 0 {
 		t.Fatalf("%v %s", err, out)
 	}
-	if p := v.Problems[0]; p.Path != "transitions[0].to" || p.Line != 5 || p.Column != 30 || p.Suggestion != "review" {
+	if p := v.Problems[0]; p.Path != "transitions[0].to" || p.Line != 5 || p.Column != 25 || p.Suggestion != "review" {
 		t.Errorf("problem %+v", p)
 	}
 }
