@@ -13,12 +13,37 @@ import (
 
 // Problem is one rule a workflow breaks. Path is the JSON path of the value
 // at fault, such as "transitions[3].gates[0].shaIs".
+//
+// Line and Column (both 1-based, Column counting characters) say where in the
+// file the value is, and Suggestion names the closest valid name when one is
+// near. Load fills them; Validate alone leaves them zero.
 type Problem struct {
-	Path    string `json:"path"`
-	Message string `json:"message"`
+	Path       string `json:"path"`
+	Message    string `json:"message"`
+	Line       int    `json:"line,omitempty"`
+	Column     int    `json:"column,omitempty"`
+	Suggestion string `json:"suggestion,omitempty"`
 }
 
-func (p Problem) String() string { return p.Path + ": " + p.Message }
+func (p Problem) String() string {
+	s := p.Path + ": " + p.Message
+	if p.Line > 0 {
+		s += fmt.Sprintf(" (line %d, column %d)", p.Line, p.Column)
+	}
+	if p.Suggestion != "" {
+		s += fmt.Sprintf("; did you mean %q?", p.Suggestion)
+	}
+	return s
+}
+
+// hint is what Load needs to suggest a name for a problem: the name given,
+// the names it could have been, and the path to locate it at when that is
+// not the problem's own.
+type hint struct {
+	input string
+	cands []string
+	at    string
+}
 
 // InvalidError reports a workflow that parses but breaks the format's rules.
 type InvalidError struct {
@@ -54,11 +79,28 @@ var fieldTypes = []string{TypeString, TypeText, TypeInt, TypeBool, TypeList, Typ
 // rule broken, in a stable order. An empty result means the workflow is
 // valid.
 func (w *Workflow) Validate() []Problem {
+	ps, _ := w.validate()
+	return ps
+}
+
+// validate is Validate with a hint for each problem, in the same order.
+func (w *Workflow) validate() ([]Problem, []hint) {
 	var ps []Problem
+	var hs []hint
 	add := func(path, format string, v ...any) {
 		ps = append(ps, Problem{Path: path, Message: fmt.Sprintf(format, v...)})
+		hs = append(hs, hint{})
+	}
+	// suggest attaches a hint to the problem just added.
+	suggest := func(input string, cands []string, at ...string) {
+		h := hint{input: input, cands: cands}
+		if len(at) > 0 {
+			h.at = at[0]
+		}
+		hs[len(hs)-1] = h
 	}
 	declared := func(s string) bool { _, ok := w.States[s]; return ok }
+	stateNames := sortedKeys(w.States)
 
 	if w.Name == "" {
 		add("name", "is empty")
@@ -103,6 +145,7 @@ func (w *Workflow) Validate() []Problem {
 		add("initial", "is empty")
 	case !declared(w.Initial):
 		add("initial", "state %q is not declared", w.Initial)
+		suggest(w.Initial, stateNames)
 	}
 	switch {
 	case w.OnNewCommit == "" && bound:
@@ -110,6 +153,7 @@ func (w *Workflow) Validate() []Problem {
 	case w.OnNewCommit == "":
 	case !declared(w.OnNewCommit):
 		add("onNewCommit", "state %q is not declared", w.OnNewCommit)
+		suggest(w.OnNewCommit, stateNames)
 	case w.States[w.OnNewCommit].Final || w.States[w.OnNewCommit].ShaBound:
 		add("onNewCommit", "state %q must be neither final nor sha-bound", w.OnNewCommit)
 	}
@@ -144,8 +188,8 @@ func (w *Workflow) Validate() []Problem {
 	}
 
 	// Fields.
-	validateFields(add, "fields", w.Fields, true)
-	validateFields(add, "findings.fields", w.Findings.Fields, false)
+	validateFields(add, suggest, "fields", w.Fields, true)
+	validateFields(add, suggest, "findings.fields", w.Findings.Fields, false)
 
 	w.validateTracker(add)
 
@@ -164,6 +208,7 @@ func (w *Workflow) Validate() []Problem {
 			case f == AnyState:
 			case !declared(f):
 				add(fp, "state %q is not declared", f)
+				suggest(f, stateNames)
 			case w.States[f].Final:
 				add(fp, "state %q is final and takes no transitions out", f)
 			}
@@ -174,6 +219,7 @@ func (w *Workflow) Validate() []Problem {
 			add(path+".to", "is empty")
 		case !declared(tr.To):
 			add(path+".to", "state %q is not declared", tr.To)
+			suggest(tr.To, stateNames)
 		}
 		switch tr.Takes {
 		case "", TakesSha, TakesPR, TakesReason:
@@ -190,6 +236,9 @@ func (w *Workflow) Validate() []Problem {
 			gp := fmt.Sprintf("%s.gates[%d]", path, j)
 			if g.problem != "" {
 				add(gp, "%s", g.problem)
+				if strings.HasPrefix(g.problem, "unknown gate") && !slices.Contains(gateKinds, g.Kind) {
+					suggest(g.Kind, gateKinds)
+				}
 				continue
 			}
 			gp += "." + g.Kind
@@ -207,6 +256,7 @@ func (w *Workflow) Validate() []Problem {
 			case GateShaIs:
 				if !declared(g.State) {
 					add(gp, "state %q is not declared", g.State)
+					suggest(g.State, stateNames)
 				}
 				if tr.Takes != TakesSha {
 					add(gp, "needs the transition to take %q", TakesSha)
@@ -215,6 +265,7 @@ func (w *Workflow) Validate() []Problem {
 				for k, s := range g.States {
 					if !declared(s) {
 						add(fmt.Sprintf("%s[%d]", gp, k), "state %q is not declared", s)
+						suggest(s, stateNames)
 					}
 				}
 				if f, ok := w.Fields[DependsField]; !ok || f.Type != TypeTasks {
@@ -299,22 +350,29 @@ func (w *Workflow) Validate() []Problem {
 			add(path+".on", "is empty; want a selector or a list of them")
 		}
 		wide := false // a selector whose events are not all transitions
-		for _, sel := range h.On {
+		for j, sel := range h.On {
+			selAt := path + ".on"
+			if len(h.On) > 1 {
+				selAt = fmt.Sprintf("%s[%d]", selAt, j)
+			}
 			event, arg, _ := strings.Cut(sel, ":")
 			switch {
 			case sel == "transition", sel == "final":
 			case (event == "enter" || event == "leave") && arg != "":
 				if !declared(arg) {
 					add(path+".on", "state %q is not declared", arg)
+					suggest(arg, stateNames, selAt)
 				}
 			case event == "kind" && arg != "":
 				if arg == "*" || (arg != store.KindTransition && slices.Contains(hookKinds, arg)) {
 					wide = true
 				} else if !slices.Contains(hookKinds, arg) {
 					add(path+".on", "kind %q is unknown; want * or one of %s", arg, strings.Join(hookKinds, ", "))
+					suggest(arg, hookKinds, selAt)
 				}
 			default:
 				add(path+".on", "is %q; want transition, enter:<state>, leave:<state>, kind:<kind> or final", sel)
+				suggest("", nil, selAt)
 			}
 		}
 		if len(h.Run) == 0 || h.Run[0] == "" {
@@ -337,7 +395,7 @@ func (w *Workflow) Validate() []Problem {
 			add("states."+n, "is not reachable from %q", w.Initial)
 		}
 	}
-	return ps
+	return ps, hs
 }
 
 // expandFrom returns the states tr leaves: its from-list, with AnyState
@@ -361,8 +419,11 @@ func (w *Workflow) expandFrom(tr Transition) []string {
 
 type addFunc func(path, format string, v ...any)
 
+// suggestFunc attaches a hint to the problem just added.
+type suggestFunc func(input string, cands []string, at ...string)
+
 // validateFields checks a fields object. owns is allowed only on task fields.
-func validateFields(add addFunc, base string, fields map[string]Field, task bool) {
+func validateFields(add addFunc, suggest suggestFunc, base string, fields map[string]Field, task bool) {
 	owners := 0
 	for _, n := range sortedKeys(fields) {
 		f := fields[n]
@@ -375,6 +436,7 @@ func validateFields(add addFunc, base string, fields map[string]Field, task bool
 		}
 		if !slices.Contains(fieldTypes, f.Type) {
 			add(path+".type", "is %q; want one of %s", f.Type, strings.Join(fieldTypes, ", "))
+			suggest(f.Type, fieldTypes)
 		}
 		if f.Type == TypeEnum {
 			if len(f.Values) == 0 {
