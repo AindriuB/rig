@@ -1009,7 +1009,7 @@ func TestTrackerPushResumesFailedAttach(t *testing.T) {
 	is, _ := e.fk.Issue(ctx, x.Key)
 	if got := statusOf(t, out); got != "attached" || len(e.fk.Created) != 2 || len(e.fk.Attached) != 2 ||
 		e.fk.Attached[1].Key != x.Key || e.fk.Attached[1].Parent != pk ||
-		is.Parent == nil || is.Parent.Key != pk || x.ParentKey != pk || x.Rev == "" || x.Rev != is.Rev {
+		is.Parent == nil || is.Parent.Key != pk || x.ParentKey != pk {
 		t.Fatalf("status %q, link %+v, issue %+v", got, x, is)
 	}
 	// Recorded: skipped, no tracker call.
@@ -1040,7 +1040,7 @@ func TestTrackerPushVerifiesAttachedChild(t *testing.T) {
 		t.Fatalf("keyed records after verify %+v", recs)
 	}
 	x := e.linkOf(story)
-	if len(e.fk.Created) != 2 || len(e.fk.Attached) != 0 || x.ParentKey != e.linkOf(epic).Key || x.Rev == "" || x.Snapshot == nil {
+	if len(e.fk.Created) != 2 || len(e.fk.Attached) != 0 || x.ParentKey != e.linkOf(epic).Key || x.Rev == "" || len(x.Snapshot) == 0 {
 		t.Fatalf("%d creates, %d attaches, link %+v", len(e.fk.Created), len(e.fk.Attached), x)
 	}
 	n := len(e.fk.IssueCalls)
@@ -1534,5 +1534,251 @@ func TestTrackerPushWarnsBeforeCreate(t *testing.T) {
 	}
 	if !strings.Contains(seen, "duplicate is possible") {
 		t.Fatalf("stderr at Create: %q", seen)
+	}
+}
+
+// AC1 (f-14bw): a task unlinked and hand-linked to the same key while the
+// resume's tracker call runs gets no event from the resume.
+func TestTrackerPushResumeRelinkedMidCallWritesNothing(t *testing.T) {
+	e, _, story := attachEnv(t)
+	e.fk.CreateAttachFailN = 2
+	e.pushJSON(t, 2, story)
+	key := e.linkOf(story).Key
+	done := false
+	e.fk.OnIssue = func(string) {
+		if done {
+			return
+		}
+		done = true
+		if code := e.run("task", "unlink", story); code != 0 {
+			t.Errorf("unlink: %d %s", code, e.err.String())
+		}
+		if code := e.run("task", "link", story, "github:"+key); code != 0 {
+			t.Errorf("link: %d %s", code, e.err.String())
+		}
+		e.out.Reset() // the hook's own output is not the push's
+	}
+	tk, _ := e.st().Task(ctx, story)
+	before, _ := e.st().Events(ctx, tk.ID)
+	e.err.Reset()
+	var out pushJSON
+	if code := e.json(&out, "tracker", "push", story); code != 2 {
+		t.Fatalf("exit %d: %s", code, e.err.String())
+	}
+	if len(out.Pushed) != 1 || !strings.Contains(out.Pushed[0].Error, "the task's link changed during the push") {
+		t.Fatalf("%+v", out)
+	}
+	after, _ := e.st().Events(ctx, tk.ID)
+	// The hook's unlink and link are the only new events: none is a push record.
+	for _, ev := range after[len(before):] {
+		if ev.Kind == store.KindTrackerPush {
+			t.Fatalf("the resume wrote %s", ev.Kind)
+		}
+	}
+	if x := e.linkOf(story); x == nil || x.ParentKey != "" {
+		t.Fatalf("link %+v", x)
+	}
+}
+
+// resumeRefresh fails an attach, applies change, resumes, then refreshes and
+// returns the story's refresh row.
+func resumeRefresh(t *testing.T, change func(e *pushEnv, story string)) refreshRow {
+	t.Helper()
+	e, _, story := attachEnv(t)
+	e.fk.CreateAttachFailN = 2
+	e.pushJSON(t, 2, story)
+	change(e, story)
+	if got := statusOf(t, e.pushJSON(t, 0, story)); got != "attached" {
+		t.Fatalf("status %q", got)
+	}
+	var out refreshed
+	if code := e.json(&out, "tracker", "refresh", story); code != 0 {
+		t.Fatalf("refresh: %d %s", code, e.err.String())
+	}
+	if len(out.Tasks) != 1 {
+		t.Fatalf("%+v", out)
+	}
+	return out.Tasks[0]
+}
+
+// AC3 (f-y5p5): a title changed on the tracker before the resume is taken by
+// the next refresh without a replaced entry.
+func TestTrackerPushResumeThenRefreshNoFalseReplaced(t *testing.T) {
+	r := resumeRefresh(t, func(e *pushEnv, story string) {
+		if err := e.fk.SetTitle(e.linkOf(story).Key, "Tracker title"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if r.Status != "updated" || len(r.Replaced) != 0 || strings.Join(r.Changed, ",") != "title" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// AC4: a local title edit before the resume is still reported as replaced.
+func TestTrackerPushResumeThenRefreshReportsLocalEdit(t *testing.T) {
+	r := resumeRefresh(t, func(e *pushEnv, story string) {
+		if err := e.fk.SetTitle(e.linkOf(story).Key, "Tracker title"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st().Update(ctx, story, func(store.Task, []store.Finding) ([]store.Event, error) {
+			ev, err := store.NewEvent(store.KindField, store.FieldData{Name: "title", Value: "my edit"})
+			return []store.Event{ev}, err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(r.Replaced) != 1 || r.Replaced[0].Field != "title" || r.Replaced[0].Lost != "my edit" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// AC6 (f-agfe): a child under a parent in another repository is wrong-parent,
+// with no attach.
+func TestTrackerPushResumeForeignParentIsWrongParent(t *testing.T) {
+	e, _, story := attachEnv(t)
+	e.fk.CreateAttachFailN = 2
+	e.pushJSON(t, 2, story)
+	if err := e.fk.SetForeign(e.linkOf(story).Key, "acme/other#12"); err != nil {
+		t.Fatal(err)
+	}
+	n := len(e.fk.Attached)
+	out := e.pushJSON(t, 2, story)
+	if got := statusOf(t, out); got != "wrong-parent" || len(e.fk.Attached) != n || !strings.Contains(out.Pushed[0].Error, "acme/other#12") {
+		t.Fatalf("%+v", out)
+	}
+}
+
+// taskEvents returns the story's log.
+func (e *pushEnv) taskEvents(story string) []store.Event {
+	e.t.Helper()
+	tk, err := e.st().Task(ctx, story)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	evs, err := e.st().Events(ctx, tk.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return evs
+}
+
+func countEvKind(evs []store.Event, kind string) int {
+	n := 0
+	for _, ev := range evs {
+		if ev.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// AC9: a resume on a link created with a snapshot writes no TrackerSync.
+func TestTrackerPushResumeWritesNoSnapshotOnSnapshotLink(t *testing.T) {
+	e, _, story := attachEnv(t)
+	e.fk.CreateAttachFailN = 2
+	e.pushJSON(t, 2, story)
+	before := countEvKind(e.taskEvents(story), store.KindTrackerSync)
+	if before == 0 {
+		t.Fatal("the create wrote no snapshot")
+	}
+	e.pushJSON(t, 0, story)
+	if got := countEvKind(e.taskEvents(story), store.KindTrackerSync); got != before {
+		t.Fatalf("tracker-sync events %d, want %d", got, before)
+	}
+}
+
+// AC10 (f-dmg0): on a link with no snapshot, a local edit survives the resume
+// as a reported loss on the next refresh.
+func TestTrackerPushResumeNoSnapshotLinkReportsLocalEdit(t *testing.T) {
+	e, _, story := attachEnv(t)
+	e.fk.FailCreateReadN = 2
+	if got := statusOf(t, e.pushJSON(t, 2, story)); got != "created-with-error" {
+		t.Fatalf("status %q", got)
+	}
+	if x := e.linkOf(story); x.Rev != "" || x.Snapshot != nil {
+		t.Fatalf("link %+v", x)
+	}
+	if _, err := e.st().Update(ctx, story, func(store.Task, []store.Finding) ([]store.Event, error) {
+		ev, err := store.NewEvent(store.KindField, store.FieldData{Name: "title", Value: "my edit"})
+		return []store.Event{ev}, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.fk.SetTitle(e.linkOf(story).Key, "Tracker title"); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(t, e.pushJSON(t, 0, story)); got != "verified" {
+		t.Fatalf("status %q", got)
+	}
+	var out refreshed
+	if code := e.json(&out, "tracker", "refresh", story); code != 0 || len(out.Tasks) != 1 {
+		t.Fatalf("refresh: %d %s %+v", code, e.err.String(), out)
+	}
+	if r := out.Tasks[0]; len(r.Replaced) != 1 || r.Replaced[0].Field != "title" || r.Replaced[0].Lost != "my edit" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// AC1b, AC11: a refresh that writes a snapshot and a field event while the
+// resume's tracker call runs neither stops the resume nor gets a second
+// snapshot from it.
+func TestTrackerPushResumeSurvivesConcurrentRefresh(t *testing.T) {
+	e, epic, story := attachEnv(t)
+	e.fk.FailCreateReadN = 2
+	e.pushJSON(t, 2, story)
+	if err := e.fk.SetTitle(e.linkOf(story).Key, "Tracker title"); err != nil {
+		t.Fatal(err)
+	}
+	done := false
+	e.fk.OnIssue = func(string) {
+		if done {
+			return
+		}
+		done = true
+		if code := e.run("tracker", "refresh", story); code != 0 {
+			t.Errorf("refresh: %d %s", code, e.err.String())
+		}
+		e.out.Reset()
+	}
+	before := countEvKind(e.taskEvents(story), store.KindTrackerSync)
+	e.err.Reset()
+	if got := statusOf(t, e.pushJSON(t, 0, story)); got != "verified" && got != "attached" {
+		t.Fatalf("status %q", got)
+	}
+	evs := e.taskEvents(story)
+	if before != 0 || countEvKind(evs, store.KindTrackerSync) != 1 {
+		t.Fatalf("tracker-sync events %d before, %d after; want 0, 1", before, countEvKind(evs, store.KindTrackerSync))
+	}
+	if x := e.linkOf(story); x.ParentKey != e.linkOf(epic).Key {
+		t.Fatalf("link %+v", x)
+	}
+}
+
+// AC1b: a refresh that writes a snapshot and a field event during AttachParent
+// does not stop the resume.
+func TestTrackerPushResumeSurvivesRefreshDuringAttach(t *testing.T) {
+	e, epic, story := attachEnv(t)
+	e.fk.CreateAttachFailN = 2
+	e.pushJSON(t, 2, story)
+	if err := e.fk.SetTitle(e.linkOf(story).Key, "Tracker title"); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	e.fk.OnIssue = func(string) {
+		seen++
+		if seen != 2 { // the read after the attach
+			return
+		}
+		if code := e.run("tracker", "refresh", story); code != 0 {
+			t.Errorf("refresh: %d %s", code, e.err.String())
+		}
+		e.out.Reset()
+	}
+	e.err.Reset()
+	if got := statusOf(t, e.pushJSON(t, 0, story)); got != "attached" {
+		t.Fatalf("status %q", got)
+	}
+	if x := e.linkOf(story); x.ParentKey != e.linkOf(epic).Key {
+		t.Fatalf("link %+v", x)
 	}
 }

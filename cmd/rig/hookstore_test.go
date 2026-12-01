@@ -589,3 +589,30 @@ func TestHookDepthTwoRepoLoop(t *testing.T) {
 		t.Fatalf("stopped=%v after %d hook-caused writes, want the guard at 3", stopped, caused)
 	}
 }
+
+// AC12: events written through UpdateLog run the hooks, as UpdateEvents'
+// do, and the callback is given the log.
+func TestHookWriterUpdateLogRunsHooks(t *testing.T) {
+	e := newHookEnv(t, kindHooks("count"))
+	short := e.newTask("ul")
+	a := &app{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, cwd: e.repo, now: tick(),
+		getenv: func(k string) string { return e.env[k] }}
+	a.store = a.openStore
+	w, err := a.openWork(context.Background(), e.repo, true)
+	if err != nil || w.hooks == nil {
+		t.Fatalf("openWork: %v, hooks %v", err, w != nil && w.hooks != nil)
+	}
+	var seen int
+	_, evs, err := w.hooks.UpdateLog(context.Background(), short, func(_ store.Task, _ []store.Finding, log []store.Event) ([]store.Event, error) {
+		seen = len(log)
+		ev, err := store.NewEvent(store.KindCount, store.CountData{Counter: "rounds", By: 1})
+		return []store.Event{ev}, err
+	})
+	if err != nil || len(evs) != 1 || seen != len(e.events(short))-1 {
+		t.Fatalf("UpdateLog: %v, %d events, callback saw %d", err, len(evs), seen)
+	}
+	got := e.delivered()
+	if len(got) != 1 || kindOf(got[0]) != "count" {
+		t.Fatalf("delivered %v", got)
+	}
+}

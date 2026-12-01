@@ -72,8 +72,25 @@ func Load(nameOrPath string) (*Workflow, Source, error) {
 	if err != nil {
 		return nil, src, fmt.Errorf("load workflow %s: %w", src, err)
 	}
-	if ps := w.Validate(); len(ps) > 0 {
+	if ps, hs := w.validate(); len(ps) > 0 {
+		locate(data, ps, hs)
 		return w, src, &InvalidError{Name: src.String(), Problems: ps}
 	}
 	return w, src, nil
+}
+
+// locate fills each problem's position in data and its suggestion.
+func locate(data []byte, ps []Problem, hs []hint) {
+	idx := positions{}
+	if tree, err := buildTree(data); err == nil {
+		tree.index("", idx)
+	}
+	for i := range ps {
+		at := ps[i].Path
+		if hs[i].at != "" {
+			at = hs[i].at
+		}
+		ps[i].Line, ps[i].Column = lineCol(data, idx.locate(at))
+		ps[i].Suggestion = closest(hs[i].input, hs[i].cands)
+	}
 }

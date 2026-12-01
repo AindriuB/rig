@@ -335,3 +335,66 @@ func TestWorkflowValidateDropState(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowValidateHintsParseErrors(t *testing.T) {
+	dir := t.TempDir()
+	st := memstore.New(store.Options{})
+	cases := map[string]struct {
+		body string
+		want []string
+	}{
+		"syntax":       {"{\n  \"name\": \"w\"\n  \"version\": 1\n}", []string{"line 3, column 3"}},
+		"unknown":      {"{\n  \"name\": \"w\",\n  \"intial\": \"a\"\n}", []string{"intial", "line 3, column 3", `did you mean "initial"?`}}, //nolint:misspell
+		"nested state": {"{\n\"states\": {\"a\": {\"fnal\": true}}\n}", []string{"states.a.fnal", "line 2, column 18", `did you mean "final"?`}},
+		"transition":   {"{\n\"transitions\": [\n{\"from\": \"a\"},\n{\"form\": \"a\"}]\n}", []string{"transitions[1].form", "line 4, column 2", `did you mean "from"?`}},
+		"type":         {"{\n  \"name\": \"w\",\n  \"version\": \"1\"\n}", []string{"version", "line 3, column 14"}},
+	}
+	for name, c := range cases {
+		a, out, errOut := wfApp(t, st, "basic", "")
+		code := a.run(ctx, []string{"workflow", "validate", writeWF(t, dir, name+".json", c.body)})
+		if code != 2 || out.Len() != 0 {
+			t.Errorf("%s: exit %d, stdout %q", name, code, out)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(errOut.String(), w) {
+				t.Errorf("%s: stderr lacks %q: %s", name, w, errOut)
+			}
+		}
+	}
+}
+
+func TestWorkflowValidateHintsProblems(t *testing.T) {
+	file := writeWF(t, t.TempDir(), "typo.json", `{
+  "name": "w", "version": 1, "initial": "a",
+  "states": {"a": {}, "review": {"final": true}},
+  "transitions": [
+    {"from": "a", "to": "reviw"}
+  ]
+}`)
+	st := memstore.New(store.Options{})
+	a, out, _ := wfApp(t, st, "basic", "")
+	if code := a.run(ctx, []string{"workflow", "validate", file}); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	for _, w := range []string{"transitions[0].to", "(line 5, column 25)", `did you mean "review"?`} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("text lacks %q:\n%s", w, out)
+		}
+	}
+	a, out, _ = wfApp(t, st, "basic", "")
+	if code := a.run(ctx, []string{"workflow", "validate", "--json", file}); code != 1 {
+		t.Fatalf("json exit %d", code)
+	}
+	var v struct {
+		Problems []struct {
+			Path, Suggestion string
+			Line, Column     int
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil || len(v.Problems) == 0 {
+		t.Fatalf("%v %s", err, out)
+	}
+	if p := v.Problems[0]; p.Path != "transitions[0].to" || p.Line != 5 || p.Column != 25 || p.Suggestion != "review" {
+		t.Errorf("problem %+v", p)
+	}
+}

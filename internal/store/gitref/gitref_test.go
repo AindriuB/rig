@@ -716,3 +716,27 @@ func TestOnce(t *testing.T) {
 		return open(o), open
 	})
 }
+
+// After a lost race, UpdateLog's callback is called again with the new log.
+func TestUpdateLogRetryGivesNewLog(t *testing.T) {
+	repo := newRepo(t)
+	a, b := open(t, repo), unlocked(t, repo)
+	task := newTask(t, a, "retrylog")
+	var lens []int
+	_, _, err := a.UpdateLog(ctx, task.ID, func(_ store.Task, _ []store.Finding, log []store.Event) ([]store.Event, error) {
+		lens = append(lens, len(log))
+		if len(lens) == 1 {
+			if _, err := b.Update(ctx, task.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+				e, err := store.NewEvent(store.KindCount, store.CountData{Counter: "n", By: 1})
+				return []store.Event{e}, err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e, err := store.NewEvent(store.KindCount, store.CountData{Counter: "m", By: 1})
+		return []store.Event{e}, err
+	})
+	if err != nil || len(lens) != 2 || lens[1] != lens[0]+1 {
+		t.Fatalf("err %v, log lengths %v; want 2 calls, the second one event longer", err, lens)
+	}
+}

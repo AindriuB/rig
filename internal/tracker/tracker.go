@@ -167,6 +167,9 @@ type Issue struct {
 	Type        string    `json:"type"`
 	Status      string    `json:"status"`
 	Parent      *IssueRef `json:"parent"`
+	// Foreign names a parent the adapter cannot give as Parent, such as one
+	// in another repository (owner/repo#12). Parent stays nil.
+	Foreign string `json:"foreign,omitempty"`
 	// Rev changes whenever the issue changes on the tracker, including a
 	// status change.
 	Rev string `json:"rev"`

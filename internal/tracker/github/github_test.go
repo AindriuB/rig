@@ -555,6 +555,9 @@ func TestCrossRepositoryParentAndChildAreDropped(t *testing.T) {
 	if is.Parent != nil {
 		t.Errorf("Parent = %+v, want nil for another repository", is.Parent)
 	}
+	if is.Foreign != "o/other#5" {
+		t.Errorf("Foreign = %q, want o/other#5", is.Foreign)
+	}
 	kids, err := tr.Children(ctx, "1")
 	if err != nil {
 		t.Fatal(err)
@@ -565,5 +568,9 @@ func TestCrossRepositoryParentAndChildAreDropped(t *testing.T) {
 	}
 	if strings.Join(keys, ",") != "10" {
 		t.Errorf("children = %v, want [10]", keys)
+	}
+	st2 := seedState(true)
+	if in, err := newTracker(t, st2).Issue(ctx, "2"); err != nil || in.Parent == nil || in.Foreign != "" {
+		t.Errorf("in-repository parent: %+v, %v", in, err)
 	}
 }

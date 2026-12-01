@@ -300,6 +300,9 @@ func (g Gate) MarshalJSON() ([]byte, error) {
 func Parse(data []byte) (*Workflow, error) {
 	var w Workflow
 	if err := strict(data, &w); err != nil {
+		if text, ok := parseError(data, err); ok {
+			return nil, fmt.Errorf("parse workflow: %s", text)
+		}
 		return nil, fmt.Errorf("parse workflow: %w", err)
 	}
 	return &w, nil

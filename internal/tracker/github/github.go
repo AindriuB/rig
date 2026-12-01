@@ -288,6 +288,8 @@ func (t *Tracker) Issue(ctx context.Context, key string) (tracker.Issue, error) 
 	if g.Parent != nil && t.inRepo(*g.Parent) {
 		p := g.Parent.ref()
 		is.Parent = &p
+	} else if g.Parent != nil && g.Parent.Repository != nil {
+		is.Foreign = g.Parent.Repository.NameWithOwner + "#" + strconv.FormatInt(g.Parent.Number, 10)
 	}
 	return is, nil
 }
