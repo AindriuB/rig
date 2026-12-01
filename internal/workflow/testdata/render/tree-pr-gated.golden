@@ -1,0 +1,6 @@
+planned (start)                                  start
+└─ implementing [takes sha]                      open-pr
+   └─ pr_open [takes pr]                         merge
+      └─ merged [sha = implementing, takes sha]  -  (final)
+* → stopped [takes reason] → ↩ previous state
+* → dropped [takes reason]
