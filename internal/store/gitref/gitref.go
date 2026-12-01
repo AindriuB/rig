@@ -420,6 +420,17 @@ func (s *Store) Update(ctx context.Context, ref string, next func(store.Task, []
 // UpdateEvents is Update that also returns the events it appended, as
 // stamped, in log order; none if next returned none.
 func (s *Store) UpdateEvents(ctx context.Context, ref string, next func(store.Task, []store.Finding) ([]store.Event, error)) (store.Task, []store.Event, error) {
+	if next == nil {
+		return s.UpdateLog(ctx, ref, nil)
+	}
+	return s.UpdateLog(ctx, ref, func(t store.Task, f []store.Finding, _ []store.Event) ([]store.Event, error) {
+		return next(t, f)
+	})
+}
+
+// UpdateLog is UpdateEvents whose callback is also given the log the append
+// commits against; after a CAS retry it is called again with the new log.
+func (s *Store) UpdateLog(ctx context.Context, ref string, next func(store.Task, []store.Finding, []store.Event) ([]store.Event, error)) (store.Task, []store.Event, error) {
 	if err := ctx.Err(); err != nil {
 		return store.Task{}, nil, err
 	}
@@ -445,7 +456,7 @@ func (s *Store) UpdateEvents(ctx context.Context, ref string, next func(store.Ta
 		if task.ID != "" {
 			task.Skipped += parseSkipped
 		}
-		events, err := next(task, findings)
+		events, err := next(task, findings, slices.Clone(cur))
 		if err != nil {
 			return nil, "", err
 		}

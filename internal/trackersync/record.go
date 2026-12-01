@@ -62,6 +62,9 @@ func pushResume(ctx context.Context, in *Input, s *pushStep, cur store.Task) (st
 	if err != nil {
 		return "not-verified", fmt.Errorf("read %s: %w", key, err)
 	}
+	if issue.Foreign != "" {
+		return "wrong-parent", fmt.Errorf("%s is under %s on the tracker, not %s; not moving it", key, issue.Foreign, parent)
+	}
 	status := "verified"
 	switch {
 	case issue.Parent != nil && strings.EqualFold(issue.Parent.Key, parent):
@@ -93,17 +96,26 @@ func pushResume(ctx context.Context, in *Input, s *pushStep, cur store.Task) (st
 	if err != nil {
 		return status, err
 	}
-	events := []store.Event{rec}
-	if issue.Rev != "" {
-		sync, err := store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{Rev: issue.Rev, Values: in.OwnedValues(in.Workflow, issue, ext.Owned)})
-		if err != nil {
-			return status, err
-		}
-		events = append(events, sync)
-	}
-	_, err = in.Store.Update(ctx, s.task.ID, func(c store.Task, _ []store.Finding) ([]store.Event, error) {
-		if c.External == nil || !strings.EqualFold(c.External.Key, key) {
+	// The callback runs on the log the append commits against, so the guard
+	// is the selection's own predicate (PendingAttach) on the current log. A
+	// snapshot is added only to a link that has none and only when the
+	// resume's read has a revision; otherwise the snapshot stays as the last
+	// create or refresh wrote it, so a later refresh compares against the
+	// values the task was last synced with.
+	_, _, err = in.Store.UpdateLog(ctx, s.task.ID, func(c store.Task, _ []store.Finding, log []store.Event) ([]store.Event, error) {
+		if c.External == nil || !strings.EqualFold(c.External.Key, key) || strings.EqualFold(c.External.ParentKey, parent) {
 			return nil, errors.New("the task's link changed during the push")
+		}
+		if _, ok := PendingAttach(log, in.Link, c.External.Key); !ok {
+			return nil, errors.New("the task's link changed during the push")
+		}
+		events := []store.Event{rec}
+		if c.External.SyncedAt.IsZero() && issue.Rev != "" {
+			sync, err := store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{Rev: issue.Rev, Values: in.OwnedValues(in.Workflow, issue, in.Workflow.OwnedFields())})
+			if err != nil {
+				return nil, err
+			}
+			events = append(events, sync)
 		}
 		return events, nil
 	})

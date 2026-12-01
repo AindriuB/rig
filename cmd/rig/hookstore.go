@@ -60,6 +60,15 @@ func (h *hookWriter) UpdateEvents(ctx context.Context, ref string, next func(sto
 	return t, evs, nil
 }
 
+func (h *hookWriter) UpdateLog(ctx context.Context, ref string, next func(store.Task, []store.Finding, []store.Event) ([]store.Event, error)) (store.Task, []store.Event, error) {
+	t, evs, err := h.Store.UpdateLog(ctx, ref, next)
+	if err != nil {
+		return t, evs, err
+	}
+	h.after(ctx, t.ID, evs)
+	return t, evs, nil
+}
+
 func (h *hookWriter) Update(ctx context.Context, ref string, next func(store.Task, []store.Finding) ([]store.Event, error)) (store.Task, error) {
 	t, _, err := h.UpdateEvents(ctx, ref, next)
 	return t, err
