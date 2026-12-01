@@ -331,13 +331,13 @@ func checkShape(n *node, t reflect.Type, path string) *shapeFault {
 		}
 		return path + "." + k
 	}
-	switch {
-	case t == gateType:
+	switch t {
+	case gateType:
 		if n.kind != 'o' {
 			return wrongType(n, path, "an object")
 		}
 		return nil
-	case t == stateListType:
+	case stateListType:
 		switch n.kind {
 		case 's':
 			return nil

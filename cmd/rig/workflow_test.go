@@ -344,7 +344,7 @@ func TestWorkflowValidateHintsParseErrors(t *testing.T) {
 		want []string
 	}{
 		"syntax":       {"{\n  \"name\": \"w\"\n  \"version\": 1\n}", []string{"line 3, column 3"}},
-		"unknown":      {"{\n  \"name\": \"w\",\n  \"intial\": \"a\"\n}", []string{"intial", "line 3, column 3", `did you mean "initial"?`}},
+		"unknown":      {"{\n  \"name\": \"w\",\n  \"intial\": \"a\"\n}", []string{"intial", "line 3, column 3", `did you mean "initial"?`}}, //nolint:misspell
 		"nested state": {"{\n\"states\": {\"a\": {\"fnal\": true}}\n}", []string{"states.a.fnal", "line 2, column 18", `did you mean "final"?`}},
 		"transition":   {"{\n\"transitions\": [\n{\"from\": \"a\"},\n{\"form\": \"a\"}]\n}", []string{"transitions[1].form", "line 4, column 2", `did you mean "from"?`}},
 		"type":         {"{\n  \"name\": \"w\",\n  \"version\": \"1\"\n}", []string{"version", "line 3, column 14"}},
@@ -368,7 +368,7 @@ func TestWorkflowValidateHintsProblems(t *testing.T) {
   "name": "w", "version": 1, "initial": "a",
   "states": {"a": {}, "review": {"final": true}},
   "transitions": [
-    {"from": "a", "to": "reveiw"}
+    {"from": "a", "to": "reveiw"} //nolint:misspell
   ]
 }`)
 	st := memstore.New(store.Options{})

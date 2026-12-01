@@ -8,8 +8,8 @@ func TestClosest(t *testing.T) {
 		cands []string
 		want  string
 	}{
-		{"intial", []string{"initial", "name"}, "initial"},
-		{"reveiw", []string{"review", "done"}, "review"},
+		{"intial", []string{"initial", "name"}, "initial"}, //nolint:misspell
+		{"reveiw", []string{"review", "done"}, "review"},   //nolint:misspell
 		{"zzzzzz", []string{"review", "done"}, ""},
 		{"ab", []string{"cd", "ef"}, ""},       // distance 2 is not smaller than the length
 		{"abc", []string{"bbb", "abd"}, "abd"}, // tie goes to the alphabetically first
