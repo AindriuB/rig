@@ -257,7 +257,11 @@ func parseError(data []byte, err error) (string, bool) {
 	var syn *json.SyntaxError
 	switch {
 	case errors.As(err, &syn):
-		return fmt.Sprintf("%s (%s)", syn.Error(), at(int(syn.Offset)-1)), true
+		off := max(0, min(int(syn.Offset)-1, len(data)))
+		for off > 0 && off < len(data) && !utf8.RuneStart(data[off]) {
+			off--
+		}
+		return fmt.Sprintf("%s (%s)", syn.Error(), at(off)), true
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		return fmt.Sprintf("unexpected end of JSON input (%s)", at(len(data))), true
 	}

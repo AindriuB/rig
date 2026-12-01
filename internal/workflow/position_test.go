@@ -25,6 +25,7 @@ func TestParseErrorsNamePlace(t *testing.T) {
 		"{\"transitions\": [{\"from\": [1]}]}":  {"transitions[0].from[0]"},
 		"{\"inital\": \"a\"}":                   {`unknown key "inital" at inital`, "line 1, column 2", `did you mean "initial"?`},
 		"{\"name\": \"é\", \"naem\": 1}":        {"column 15", `did you mean "name"?`},
+		"{\"name\": \u201cw\u201d}":             {"line 1, column 10"},
 		"{\"zzzzzzzz\": 1}":                     {"unknown key"},
 	}
 	for src, want := range cases {
