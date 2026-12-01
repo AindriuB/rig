@@ -117,7 +117,7 @@ func TestEdgeAndCountLabel(t *testing.T) {
 	if got := countLabel(findTr(t, w, "implementing", "changes")); got != "(rounds += 1)" {
 		t.Errorf("count = %q", got)
 	}
-	if got := countLabel(Transition{}); got != "" {
+	if got := countLabel(findTr(t, w, "changes", "implementing")); got != "" {
 		t.Errorf("empty count = %q", got)
 	}
 }
