@@ -51,6 +51,8 @@ func (a *app) task(ctx context.Context, args []string) int {
 		return a.taskShow(ctx, rest)
 	case "list":
 		return a.taskList(ctx, rest)
+	case "graph":
+		return a.taskGraph(ctx, rest)
 	case "move":
 		return a.taskMove(ctx, rest)
 	case "drop":
