@@ -363,12 +363,12 @@ func TestWorkflowValidateHintsParseErrors(t *testing.T) {
 	}
 }
 
-func TestWorkflowValidateHintsProblems(t *testing.T) {
+func TestWorkflowValidateHintsProblems(t *testing.T) { //nolint:misspell // the typo is test data
 	file := writeWF(t, t.TempDir(), "typo.json", `{
   "name": "w", "version": 1, "initial": "a",
   "states": {"a": {}, "review": {"final": true}},
   "transitions": [
-    {"from": "a", "to": "reveiw"} //nolint:misspell
+    {"from": "a", "to": "reveiw"}
   ]
 }`)
 	st := memstore.New(store.Options{})
