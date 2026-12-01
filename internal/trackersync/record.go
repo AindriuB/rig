@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
+	"time"
 
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
@@ -62,6 +64,9 @@ func pushResume(ctx context.Context, in *Input, s *pushStep, cur store.Task) (st
 	if err != nil {
 		return "not-verified", fmt.Errorf("read %s: %w", key, err)
 	}
+	if issue.Foreign != "" {
+		return "wrong-parent", fmt.Errorf("%s is under %s on the tracker, not %s; not moving it", key, issue.Foreign, parent)
+	}
 	status := "verified"
 	switch {
 	case issue.Parent != nil && strings.EqualFold(issue.Parent.Key, parent):
@@ -93,16 +98,17 @@ func pushResume(ctx context.Context, in *Input, s *pushStep, cur store.Task) (st
 	if err != nil {
 		return status, err
 	}
+	// No tracker-sync snapshot: the snapshot stays as the last create or
+	// refresh wrote it, so a later refresh compares the task and the tracker
+	// against the values the task was last synced with.
 	events := []store.Event{rec}
-	if issue.Rev != "" {
-		sync, err := store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{Rev: issue.Rev, Values: in.OwnedValues(in.Workflow, issue, ext.Owned)})
-		if err != nil {
-			return status, err
-		}
-		events = append(events, sync)
-	}
+	// The store gives the callback the folded task, not its log, so the
+	// guard compares the link with the one the resume was selected on (the
+	// selection's PendingAttach ran on that read): a relink writes a new
+	// link event, which changes SyncedAt, Rev or Snapshot, and a confirmed
+	// attach sets ParentKey.
 	_, err = in.Store.Update(ctx, s.task.ID, func(c store.Task, _ []store.Finding) ([]store.Event, error) {
-		if c.External == nil || !strings.EqualFold(c.External.Key, key) {
+		if c.External == nil || !sameLink(c.External, ext) || strings.EqualFold(c.External.ParentKey, parent) {
 			return nil, errors.New("the task's link changed during the push")
 		}
 		return events, nil
@@ -111,4 +117,15 @@ func pushResume(ctx context.Context, in *Input, s *pushStep, cur store.Task) (st
 		return status, fmt.Errorf("%s is attached to %s, but recording it failed: %w", key, parent, err)
 	}
 	return status, nil
+}
+
+// sameLink reports whether a and b are the same link as the store folded it:
+// every field, the snapshot included.
+func sameLink(a, b *store.External) bool {
+	x, y := *a, *b
+	if !x.SyncedAt.Equal(y.SyncedAt) {
+		return false
+	}
+	x.SyncedAt, y.SyncedAt = time.Time{}, time.Time{}
+	return reflect.DeepEqual(x, y)
 }

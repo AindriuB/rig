@@ -63,6 +63,9 @@ type Tracker struct {
 	Attached []AttachCall
 	// IssueCalls records the key of every Issue call.
 	IssueCalls []string
+	// OnIssue, when set, runs at the start of every Issue call, with no
+	// lock held.
+	OnIssue func(key string)
 
 	// Comments records every successful Comment call.
 	Comments []CommentCall
@@ -152,6 +155,9 @@ func (t *Tracker) get(key string) (*tracker.Issue, error) {
 func (t *Tracker) Issue(_ context.Context, key string) (tracker.Issue, error) {
 	if t.Err != nil {
 		return tracker.Issue{}, t.Err
+	}
+	if t.OnIssue != nil {
+		t.OnIssue(key)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -368,6 +374,36 @@ func (t *Tracker) AttachParent(_ context.Context, key, parent string) error {
 
 // Plain wraps a fake so that it is not a ParentAttacher.
 type Plain struct{ tracker.Tracker }
+
+// SetTitle changes the issue's title as a person on the tracker would.
+func (t *Tracker) SetTitle(key, title string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	is, err := t.get(key)
+	if err != nil {
+		return err
+	}
+	is.Title = title
+	t.rev++
+	is.Rev = strconv.Itoa(t.rev)
+	return nil
+}
+
+// SetForeign moves the issue under a parent the fake cannot represent as
+// Parent, such as one in another repository: Parent is cleared and Foreign
+// set.
+func (t *Tracker) SetForeign(key, foreign string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	is, err := t.get(key)
+	if err != nil {
+		return err
+	}
+	is.Parent, is.Foreign = nil, foreign
+	t.rev++
+	is.Rev = strconv.Itoa(t.rev)
+	return nil
+}
 
 // IssueTypes returns Types, or ErrUnsupported when it is empty.
 func (t *Tracker) IssueTypes(_ context.Context) ([]tracker.IssueType, error) {
