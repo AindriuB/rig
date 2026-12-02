@@ -165,3 +165,18 @@ func TestRenderGraphUnknownGate(t *testing.T) {
 	out := graphOf(t, w)
 	lineWith(t, out, "│", "futureGate")
 }
+
+func TestRenderGraphJoinVsCrossing(t *testing.T) {
+	// b and c both join the lane to d, and a joins the lane to e, which passes d's lane.
+	out := graphOf(t, chainWF(t, "a>b", "b>c", "c>d", "d>e", "a>d", "b>d", "a>e"))
+	if strings.Contains(strings.Split(out, "\n")[2], "┼") {
+		t.Errorf("a joined lane must not draw as a crossing:\n%s", out)
+	}
+}
+
+func TestRenderGraphWidestRowKeepsGap(t *testing.T) {
+	out := graphOf(t, chainWF(t, "a>b", "b>cccccccccccc", "a>cccccccccccc"))
+	if !strings.Contains(out, "cccccccccccc ◀─┘") {
+		t.Errorf("want ◀─┘ after the widest row:\n%s", out)
+	}
+}

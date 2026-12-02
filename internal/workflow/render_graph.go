@@ -249,7 +249,7 @@ func drawGraph(w *Workflow, edges []graphEdge, edgeAt map[[2]string]int,
 			width = max(width, node+5+utf8.RuneCountInString(connLabels[i]))
 		}
 	}
-	r0 := width + 1
+	r0 := width + 3 // room for "◀─" or "─" after the widest row text
 	total := r0
 	if nr > 0 {
 		total = r0 + 2*nr
@@ -465,7 +465,7 @@ func rightLanes(cells []rune, lanes []graphLane, laneX func(side, k int) int,
 		d := dirs{u: i > l.top, d: i < l.bottom}
 		if far >= 0 && k <= far {
 			d.l = true
-			d.r = k < far
+			d.r = k < far && !l.joints[i] // a joined lane ends in ┤; only a passed lane crosses
 		}
 		cells[laneX(1, k)] = boxRune(d)
 	}
