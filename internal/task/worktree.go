@@ -167,18 +167,16 @@ func FullCommitID(s string) bool {
 // operation in progress, or uncommitted changes to tracked files. Untracked
 // files do not count. It returns "" when the checkout is free.
 func MainCheckoutBusy(ctx context.Context, repo git.Repo) (string, error) {
-	for _, p := range []struct{ path, name string }{
-		{"MERGE_HEAD", "a merge"}, {"CHERRY_PICK_HEAD", "a cherry-pick"}, {"REVERT_HEAD", "a revert"},
-		{"rebase-merge", "a rebase"}, {"rebase-apply", "a rebase"},
-		{"BISECT_LOG", "a bisect"}, {"sequencer", "a cherry-pick or revert sequence"},
-	} {
-		path, err := repo.GitPath(ctx, p.path)
-		if err != nil {
-			return "", err
+	op, err := repo.Operation(ctx)
+	if err != nil {
+		return "", err
+	}
+	if op != "" {
+		what := "a " + op
+		if op == "sequencer" {
+			what = "a cherry-pick or revert sequence"
 		}
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Sprintf("%s has %s in progress", filepath.Base(repo.Dir), p.name), nil
-		}
+		return fmt.Sprintf("%s has %s in progress", filepath.Base(repo.Dir), what), nil
 	}
 	dirty, err := repo.TrackedDirty(ctx)
 	if err != nil {

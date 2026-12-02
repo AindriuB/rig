@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -143,6 +144,11 @@ type Worktree struct {
 	Branch   string // short name; "" when detached or bare
 	Bare     bool
 	Detached bool
+	// Locked and Prunable come with the optional reason git prints after them.
+	Locked         bool
+	LockedReason   string
+	Prunable       bool
+	PrunableReason string
 }
 
 // Worktrees lists the repository's worktrees, the main one first.
@@ -179,6 +185,14 @@ func parseWorktrees(out string) []Worktree {
 			if cur != nil {
 				cur.Detached = true
 			}
+		case "locked":
+			if cur != nil {
+				cur.Locked, cur.LockedReason = true, val
+			}
+		case "prunable":
+			if cur != nil {
+				cur.Prunable, cur.PrunableReason = true, val
+			}
 		}
 	}
 	return wts
@@ -191,6 +205,61 @@ func (r Repo) DirtyCount(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	return len(strings.Split(out, "\n")), nil
+}
+
+// DirtyCountAll is DirtyCount with --untracked-files=all, so a repository
+// that sets status.showUntrackedFiles=no still counts its untracked files.
+func (r Repo) DirtyCountAll(ctx context.Context) (int, error) {
+	out, err := r.out(ctx, "status", "--porcelain", "--untracked-files=all")
+	if err != nil || out == "" {
+		return 0, err
+	}
+	return len(strings.Split(out, "\n")), nil
+}
+
+// IgnoredPaths lists the ignored paths of the working tree; a wholly ignored
+// folder is one entry ending in "/".
+func (r Repo) IgnoredPaths(ctx context.Context) ([]string, error) {
+	out, err := r.out(ctx, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil || out == "" {
+		return nil, err
+	}
+	return strings.Split(out, "\n"), nil
+}
+
+// CheckIgnored reports whether git ignores path. Exit 1 means not ignored;
+// any other failure is an error.
+func (r Repo) CheckIgnored(ctx context.Context, path string) (bool, error) {
+	args := []string{"check-ignore", "--quiet", "--", path}
+	res, err := r.run(ctx, queryTimeout, args...)
+	if err == nil {
+		return true, nil
+	}
+	var ee *proc.ExitError
+	if errors.As(err, &ee) && ee.Code == 1 {
+		return false, nil
+	}
+	return false, wrap(args, res, err)
+}
+
+// Operation names an operation in progress in this working tree, or "" when
+// there is none: merge, cherry-pick, revert, rebase, bisect or sequencer.
+// GitPath resolves per worktree, so a linked worktree reports its own.
+func (r Repo) Operation(ctx context.Context) (string, error) {
+	for _, p := range []struct{ path, name string }{
+		{"MERGE_HEAD", "merge"}, {"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"},
+		{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"},
+		{"BISECT_LOG", "bisect"}, {"sequencer", "sequencer"},
+	} {
+		path, err := r.GitPath(ctx, p.path)
+		if err != nil {
+			return "", err
+		}
+		if _, err := os.Stat(path); err == nil {
+			return p.name, nil
+		}
+	}
+	return "", nil
 }
 
 // TrackedDirty reports whether a tracked file has uncommitted changes.
@@ -279,4 +348,17 @@ func (r Repo) Push(ctx context.Context, remote, branch string) error {
 		return wrap(args, res, err)
 	}
 	return nil
+}
+
+// UnlandedCount is the number of commits reachable from tip but not from ref.
+func (r Repo) UnlandedCount(ctx context.Context, tip, ref string) (int, error) {
+	out, err := r.out(ctx, "rev-list", "--count", tip, "--not", ref, "--")
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(out)
+	if err != nil {
+		return 0, fmt.Errorf("git rev-list: unexpected output %q", out)
+	}
+	return n, nil
 }
