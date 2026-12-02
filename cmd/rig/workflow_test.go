@@ -11,6 +11,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/memstore"
+	"github.com/AindriuB/rig/internal/workflow"
 )
 
 // wfApp is an app on a memstore whose RIG_WORKFLOW is wf, with its output
@@ -109,10 +110,15 @@ func TestWorkflowUnknownFlagsAndSubcommands(t *testing.T) {
 	for _, args := range [][]string{
 		{"workflow"}, {"workflow", "frob"}, {"workflow", "show", "--bogus"},
 		{"workflow", "validate", "--bogus"}, {"workflow", "validate", "a", "b"}, {"workflow", "show", "x"},
+		{"workflow", "show", "--tree", "--graph"}, {"workflow", "show", "--tree", "--json"},
+		{"workflow", "show", "--graph", "--json"},
 	} {
-		a, _, _ := wfApp(t, st, "basic", "")
+		a, out, _ := wfApp(t, st, "basic", "")
 		if code := a.run(ctx, args); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%v: stdout %q, want empty", args, out)
 		}
 	}
 }
@@ -396,5 +402,41 @@ func TestWorkflowValidateHintsProblems(t *testing.T) {
 	}
 	if p := v.Problems[0]; p.Path != "transitions[0].to" || p.Line != 5 || p.Column != 25 || p.Suggestion != "review" {
 		t.Errorf("problem %+v", p)
+	}
+}
+
+func TestWorkflowShowTreeAndGraph(t *testing.T) {
+	st := memstore.New(store.Options{})
+	wf, _, err := workflow.Load("basic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for flag, want := range map[string]string{"--tree": workflow.RenderTree(wf), "--graph": workflow.RenderGraph(wf)} {
+		a, out, _ := wfApp(t, st, "basic", "")
+		if code := a.run(ctx, []string{"workflow", "show", flag}); code != 0 {
+			t.Fatalf("%s: exit %d", flag, code)
+		}
+		if out.String() != want {
+			t.Errorf("%s output differs from the renderer:\n%s", flag, out)
+		}
+	}
+}
+
+func TestWorkflowShowTreeGraphHookWarnings(t *testing.T) {
+	st := memstore.New(store.Options{})
+	file := writeWF(t, t.TempDir(), "w.json", `{
+  "name": "w", "version": 1, "initial": "a",
+  "states": { "a": { "action": "go" }, "z": { "final": true } },
+  "transitions": [{ "from": "a", "to": "z" }],
+  "hooks": [{ "on": "enter:z", "run": ["true"] }]
+}`)
+	for _, flag := range []string{"--tree", "--graph"} {
+		a, out, errOut := wfApp(t, st, file, "")
+		if code := a.run(ctx, []string{"workflow", "show", flag}); code != 0 {
+			t.Fatalf("%s: exit %d: %s", flag, code, errOut)
+		}
+		if !strings.Contains(errOut.String(), "warning: hooks[0] has no name") || strings.Contains(out.String(), "warning") {
+			t.Errorf("%s: stderr %q stdout %q", flag, errOut, out)
+		}
 	}
 }

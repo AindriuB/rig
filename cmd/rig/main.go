@@ -122,7 +122,7 @@ Findings and notes:
 
 Planning:
   rig workflow show                         Show the workflow definition
-      [--json] [--repo <dir>]
+      [--tree | --graph | --json] [--repo <dir>]
   rig workflow validate [<file>]            Check a workflow file for errors
       [--json] [--repo <dir>]
   rig workflow explain [<file>]             Say in plain words what a workflow does

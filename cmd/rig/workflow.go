@@ -66,12 +66,17 @@ func (a *app) workflowShow(ctx context.Context, args []string) int {
 	fs := newFlags()
 	repo := fs.str("--repo")
 	asJSON := fs.boolean("--json")
+	tree := fs.boolean("--tree")
+	graph := fs.boolean("--graph")
 	pos, err := fs.parse(args)
 	if err != nil {
 		return a.fail("workflow show", "%v", err)
 	}
 	if len(pos) > 0 {
 		return a.fail("workflow show", "unexpected argument %q", pos[0])
+	}
+	if n := countTrue(*tree, *graph, *asJSON); n > 1 {
+		return a.fail("workflow show", "--tree, --graph and --json are mutually exclusive")
 	}
 	w, err := a.openWork(ctx, *repo, true)
 	if err != nil {
@@ -80,6 +85,14 @@ func (a *app) workflowShow(ctx context.Context, args []string) int {
 	src := a.sourceView(w.src)
 	for _, m := range w.wf.HookWarnings() {
 		_, _ = fmt.Fprintf(a.stderr, "rig workflow show: warning: %s\n", m)
+	}
+	if *tree {
+		_, _ = fmt.Fprint(a.stdout, workflow.RenderTree(w.wf))
+		return 0
+	}
+	if *graph {
+		_, _ = fmt.Fprint(a.stdout, workflow.RenderGraph(w.wf))
+		return 0
 	}
 	if *asJSON {
 		return a.printJSON(struct {
@@ -129,6 +142,16 @@ func (a *app) workflowShow(ctx context.Context, args []string) int {
 		_, _ = fmt.Fprintf(a.stdout, "push types: %s\n", strings.Join(wf.Tracker.Push.Types, ", "))
 	}
 	return 0
+}
+
+func countTrue(bs ...bool) int {
+	n := 0
+	for _, b := range bs {
+		if b {
+			n++
+		}
+	}
+	return n
 }
 
 func dash(s string) string {
