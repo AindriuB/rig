@@ -108,6 +108,28 @@ func TestForgeProof(t *testing.T) {
 	})
 }
 
+func TestForgeFallsBackToHeadSearch(t *testing.T) {
+	f := setup(t)
+	other := mergedPR(f)
+	other.Number = 8
+	stale := mergedPR(f)
+	stale.State = forge.StateClosed
+	cases := map[string][]forge.PullRequest{
+		"recorded PR does not prove": {stale, other},
+		"recorded PR not found":      {other},
+	}
+	for name, prs := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := input(f, &forgetest.Forge{PRs: prs})
+			in.PR = 7
+			got, err := Check(ctx, f.repo, in)
+			if err != nil || got.Proof != ProofForge {
+				t.Fatalf("got %+v, %v; want forge", got, err)
+			}
+		})
+	}
+}
+
 func TestForgeDoesNotProve(t *testing.T) {
 	f := setup(t)
 	cases := map[string]func(*forge.PullRequest){
@@ -141,6 +163,15 @@ func TestErrors(t *testing.T) {
 	t.Run("forge error", func(t *testing.T) {
 		boom := errors.New("boom")
 		got, err := Check(ctx, f.repo, input(f, &forgetest.Forge{Err: boom}))
+		if !errors.Is(err, boom) || got.Landed {
+			t.Fatalf("got %+v, %v; want the forge error", got, err)
+		}
+	})
+	t.Run("recorded PR lookup error", func(t *testing.T) {
+		boom := errors.New("boom")
+		in := input(f, &forgetest.Forge{Err: boom})
+		in.PR = 7
+		got, err := Check(ctx, f.repo, in)
 		if !errors.Is(err, boom) || got.Landed {
 			t.Fatalf("got %+v, %v; want the forge error", got, err)
 		}
