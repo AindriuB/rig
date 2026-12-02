@@ -300,7 +300,7 @@ func drawGraph(w *Workflow, edges []graphEdge, edgeAt map[[2]string]int,
 	}
 	var groups []group
 	for i, e := range edges {
-		if _, ok := rowOf[e.from]; !ok || onMain[i] || mutual[i] {
+		if _, ok := rowOf[e.from]; !ok || onMain[i] || (mutual[i] && rowOf[e.to] > rowOf[e.from]) {
 			continue
 		}
 		l := edgeLabel(e.tr)

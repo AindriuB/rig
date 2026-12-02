@@ -191,3 +191,18 @@ func TestRenderGraphLaneBottomOnJoinedRow(t *testing.T) {
 		t.Errorf("lane bottom with a farther lane joining must draw ┴:\n%s", out)
 	}
 }
+
+func TestRenderGraphMutualUpwardLabel(t *testing.T) {
+	w := chainWF(t, "a>b", "b>a")
+	w.AllTransitions[1].Gates = []Gate{{Kind: "futureGate"}}
+	out := graphOf(t, w)
+	if !strings.Contains(out, "⇅") {
+		t.Errorf("want ⇅:\n%s", out)
+	}
+	for _, s := range []string{"▶", "◀", "┌", "└"} {
+		if strings.Contains(out, s) {
+			t.Errorf("no lane expected, found %q:\n%s", s, out)
+		}
+	}
+	lineWith(t, out, "b → a", "futureGate")
+}
