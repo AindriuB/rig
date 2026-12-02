@@ -38,6 +38,8 @@ const Previous = "$previous"
 
 // Workflow is one parsed workflow file.
 type Workflow struct {
+	// Schema is the file's "$schema" key: accepted and kept, read by no rule.
+	Schema  string `json:"$schema,omitempty"`
 	Name    string `json:"name"`
 	Version int    `json:"version"`
 	Initial string `json:"initial"`
