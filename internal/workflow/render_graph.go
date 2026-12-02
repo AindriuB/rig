@@ -465,7 +465,9 @@ func rightLanes(cells []rune, lanes []graphLane, laneX func(side, k int) int,
 		d := dirs{u: i > l.top, d: i < l.bottom}
 		if far >= 0 && k <= far {
 			d.l = true
-			d.r = k < far && !l.joints[i] // a joined lane ends in ┤; only a passed lane crosses
+			// A mid-lane joint ends in ┤ (no arm, else ┼); a lane's end row keeps
+			// the arm so it draws ┬/┴ and the line continues.
+			d.r = k < far && (!l.joints[i] || i == l.top || i == l.bottom)
 		}
 		cells[laneX(1, k)] = boxRune(d)
 	}

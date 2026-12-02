@@ -172,6 +172,9 @@ func TestRenderGraphJoinVsCrossing(t *testing.T) {
 	if strings.Contains(strings.Split(out, "\n")[2], "┼") {
 		t.Errorf("a joined lane must not draw as a crossing:\n%s", out)
 	}
+	if strings.Contains(out, "┐─") || strings.Contains(out, "┘─") {
+		t.Errorf("a lane end with the line continuing must draw ┬/┴:\n%s", out)
+	}
 }
 
 func TestRenderGraphWidestRowKeepsGap(t *testing.T) {

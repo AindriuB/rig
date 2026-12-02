@@ -6,7 +6,7 @@
 │ │ │    no open findings                 │
 │ │ ● reviewed ───────────────────────────┤ verify
 │ │ │    sha is head, takes sha           │
-│ │ ● verified ─────────────────────────┐─┤ record
+│ │ ● verified ─────────────────────────┬─┤ record
 │ │ │    takes pr                       │ │
 │ │ ● pr_open ──────────────────────────┤─┤ wait-ci
 │ │ │    sha = verified, takes sha      │ │
