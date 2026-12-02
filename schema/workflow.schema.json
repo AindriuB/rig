@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/AindriuB/rig/main/schema/workflow.schema.json",
+  "title": "rig workflow",
+  "description": "A rig workflow file: states, transitions, gates, hooks and fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "version", "initial", "states"],
+  "properties": {
+    "$schema": { "type": "string", "description": "The schema this file follows; ignored by rig." },
+    "name": { "type": "string", "description": "The workflow's name." },
+    "version": { "type": "integer", "minimum": 1, "description": "The format version, a positive integer." },
+    "initial": { "type": "string", "description": "The state a new task starts in." },
+    "branch": { "type": "string", "description": "Branch name template; {short}, {slug}, {id} and {key} are replaced." },
+    "states": {
+      "type": "object",
+      "description": "The workflow's states, by name.",
+      "additionalProperties": { "$ref": "#/$defs/state" }
+    },
+    "onNewCommit": { "type": "string", "description": "The effective state of a sha-bound task whose branch head has moved." },
+    "transitions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/transition" }
+    },
+    "fields": {
+      "type": "object",
+      "description": "Typed fields tasks carry.",
+      "additionalProperties": { "$ref": "#/$defs/field" }
+    },
+    "findings": { "$ref": "#/$defs/findings" },
+    "counters": {
+      "type": "array",
+      "description": "Counter names transitions and gates use.",
+      "items": { "type": "string" }
+    },
+    "hooks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/hook" }
+    },
+    "tracker": { "$ref": "#/$defs/tracker" }
+  },
+  "$defs": {
+    "stringOrList": {
+      "description": "A string or a list of strings.",
+      "oneOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "action": { "type": "string", "description": "What to do next in this state, for rig next." },
+        "who": { "type": "string", "enum": ["agent", "human"] },
+        "final": { "type": "boolean", "description": "A final state takes no transitions out." },
+        "drop": { "type": "boolean", "description": "The final state rig task drop moves a task to." },
+        "shaBound": { "type": "boolean", "description": "Tied to the sha the task entered at." }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "$ref": "#/$defs/stringOrList" },
+        "to": { "type": "string", "description": "A state, or $previous." },
+        "takes": { "type": "string", "enum": ["sha", "pr", "reason"] },
+        "count": { "type": "string", "description": "A counter this transition adds one to." },
+        "gates": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/gate" }
+        }
+      }
+    },
+    "gate": {
+      "description": "A one-key object whose key is the gate's kind.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["noOpenFindings"],
+          "properties": {
+            "noOpenFindings": {
+              "type": "object", "additionalProperties": false, "required": ["severity"],
+              "properties": { "severity": { "$ref": "#/$defs/stringOrList" } }
+            }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["shaIsHead"],
+          "properties": { "shaIsHead": { "type": "boolean", "enum": [true] } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["shaIs"],
+          "properties": { "shaIs": { "type": "string" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["dependsIn"],
+          "properties": { "dependsIn": { "$ref": "#/$defs/stringOrList" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["fieldSet"],
+          "properties": { "fieldSet": { "type": "string" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["counterBelow"],
+          "properties": {
+            "counterBelow": {
+              "type": "object", "additionalProperties": false, "required": ["counter", "max"],
+              "properties": {
+                "counter": { "type": "string" },
+                "max": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["command"],
+          "properties": { "command": { "type": "array", "items": { "type": "string" } } }
+        }
+      ]
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "enum": ["string", "text", "int", "bool", "list", "enum", "paths", "tasks"] },
+        "context": { "type": "boolean", "description": "Shown in rig context's fixed part." },
+        "owns": { "type": "boolean", "description": "Marks the paths field rig context keys on." },
+        "values": { "type": "array", "items": { "type": "string" }, "description": "An enum's allowed values." }
+      }
+    },
+    "findings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "severities": { "type": "array", "items": { "type": "string" } },
+        "fields": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/field" }
+        }
+      }
+    },
+    "hook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "run"],
+      "properties": {
+        "name": { "type": "string" },
+        "on": { "$ref": "#/$defs/stringOrList" },
+        "run": { "type": "array", "items": { "type": "string" }, "description": "The argument vector." },
+        "mode": { "type": "string", "enum": ["inline", "queued"] },
+        "timeout": { "type": "string" },
+        "env": { "type": "array", "items": { "type": "string" } },
+        "from": { "type": "string" },
+        "maxDepth": { "type": "integer", "minimum": 1 },
+        "when": { "type": "string", "enum": ["linked"] }
+      }
+    },
+    "tracker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "intake": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "states": { "type": "array", "items": { "type": "string" } } }
+        },
+        "map": {
+          "type": "object",
+          "description": "A rig field name to a neutral attribute.",
+          "additionalProperties": { "type": "string" }
+        },
+        "report": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "status": { "type": "object", "additionalProperties": { "type": "string" } }
+          }
+        },
+        "push": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "levels": { "type": "array", "items": { "type": "string" } },
+            "types": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    }
+  }
+}
