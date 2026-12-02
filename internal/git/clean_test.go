@@ -112,6 +112,20 @@ func TestIgnoredPathsAndCheckIgnored(t *testing.T) {
 	}
 }
 
+func TestIgnoredPathsUnquotedNonASCII(t *testing.T) {
+	repo, _ := newRepo(t)
+	r := Repo{Dir: repo}
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("café/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(repo, "café"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, "café", "f"), []byte("x"), 0o644)
+	got, err := r.IgnoredPaths(ctx)
+	if err != nil || len(got) != 1 || got[0] != "café/" {
+		t.Fatalf("IgnoredPaths = %v, %v", got, err)
+	}
+}
+
 func TestCheckIgnoredErrorIsNotNotIgnored(t *testing.T) {
 	if ok, err := (Repo{Dir: t.TempDir()}).CheckIgnored(ctx, "a.log"); err == nil || ok {
 		t.Fatalf("CheckIgnored outside a repository = %v, %v", ok, err)

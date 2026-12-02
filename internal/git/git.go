@@ -220,11 +220,19 @@ func (r Repo) DirtyCountAll(ctx context.Context) (int, error) {
 // IgnoredPaths lists the ignored paths of the working tree; a wholly ignored
 // folder is one entry ending in "/".
 func (r Repo) IgnoredPaths(ctx context.Context) ([]string, error) {
-	out, err := r.out(ctx, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
-	if err != nil || out == "" {
-		return nil, err
+	// -z: without it git quotes non-ASCII and control characters in names.
+	args := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"}
+	res, err := r.run(ctx, queryTimeout, args...)
+	if err != nil {
+		return nil, wrap(args, res, err)
 	}
-	return strings.Split(out, "\n"), nil
+	var paths []string
+	for _, p := range strings.Split(string(res.Stdout), "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
 }
 
 // CheckIgnored reports whether git ignores path. Exit 1 means not ignored;
