@@ -90,6 +90,7 @@ rig task unlink <task> [--actor <name>] [--json] [--repo <dir>]
 rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--actor <name>] [--json] [--repo <dir>]
 rig task set <task> --field <name>=<value>... [--actor <name>] [--json] [--repo <dir>]
 rig task count <task> <counter> [--actor <name>] [--json] [--repo <dir>]
+rig task graph [--format <text|mermaid|dot>] [--all] [--repo <dir>]
 rig task start <task> [--task-file <path>] [--json] [--repo <dir>]
 rig task finish <task> --sha <sha> [--json] [--repo <dir>]
 rig task is <task> <state> [--repo <dir>]
@@ -158,6 +159,7 @@ is trimmed; an empty one, one with a control character, or `--actor` and
 | `rig task`, `rig finding`, `rig note` | Create and read tasks, findings and notes, and move a task between states. `rig task is` answers "is it in this state?" with its exit code. | 0; 1 refused by a workflow gate, nothing written; 2 on any error |
 | `rig task show --children`, `rig task list --parent`, `--roots`, `--tree` | Show a task with its children; list the children of one task, the tasks with no parent, or all tasks as a forest. | as `rig task` |
 | `rig task drop <task> --reason <text>` | Ends a task that will not be merged, by moving it to the workflow's drop state (`"drop": true`, in `basic` it is `dropped`). It is `rig task move <task> <drop-state> --reason <text>`, with the same gates, hooks and output. With no drop state it is refused. | as `rig task move`: 0; 1 refused, nothing written; 2 on any error, and no `--reason` |
+| `rig task graph` | Prints the tasks' `depends` links as a graph: indented trees as `text` (the default), or `--format mermaid` or `dot`. It covers tasks not in a final state and what they depend on; `--all` covers every task. A dependency that matches no task, and a cycle, are listed, and the graph is still printed. | 0; 1 a missing dependency or a cycle; 2 on any error |
 | `rig task parent <task> <parent\|none>` | Sets or clears a task's parent. A missing parent or a cycle is refused. | 0; 1 refused, nothing written; 2 on any error |
 | `rig task new --from [<kind>:]<key>` | Creates a task linked to a tracker issue and copies the issue's fields into it. If the issue is already linked, prints that task, with a note on stderr. `--state` must be one of the workflow's intake states. | 0; 1 refused (`--state`); 2 on any error |
 | `rig task link <task> [<kind>:]<key>`, `rig task unlink <task>` | Links an existing task to an issue and refreshes it, or removes the link and keeps the fields. A linked task's owned fields cannot be changed by `rig task set` or `rig task edit`. | 0; 1 refused (issue already linked; task not linked); 2 on any error |

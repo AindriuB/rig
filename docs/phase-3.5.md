@@ -123,7 +123,11 @@ parent), the issue is linked, listed `created-with-error`, and the run stops.
 If only the attach failed, the child is listed `created-not-attached` and the next
 push resumes it: it reads the child back, attaches it if needed, and records
 the parent as `parentKey`. The resume statuses are `verified`, `attached`,
-`attach-failed`, `not-verified` and `wrong-parent`.
+`attach-failed`, `not-verified` and `wrong-parent`. A GitHub parent in another
+repository is `wrong-parent`. The record is written only while the attach is
+still pending, under the lock. A resume writes no `tracker-sync` snapshot when
+the link already has one; when the link has none (`SyncedAt` zero) and its last
+read has a `Rev`, it writes one from that read.
 If the issue is made but linking it fails, the message names it, and a re-run
 finds it by the marker.
 

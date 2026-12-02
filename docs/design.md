@@ -430,6 +430,12 @@ descendants, parents first, then links each task to its issue. See
   skips the event kind.
 - After the create the task gets an `external` link and a `tracker-sync`
   snapshot in one write, so the tracker owns the owned fields from then on.
+- A resume writes its `parentKey` record only while the attach is still
+  pending, checked under the lock on the log it commits against. It leaves an
+  existing `tracker-sync` snapshot alone, so a later refresh compares against
+  the values the task was last synced with. It writes one, from its last read,
+  only when the link has none (`SyncedAt` zero) and that read has a `Rev`. A
+  GitHub parent in another repository resumes as `wrong-parent`.
 - `--dry-run` creates and writes nothing and prints each payload.
 
 **Tracker report.** `rig tracker report` sends a task's progress to the issue
