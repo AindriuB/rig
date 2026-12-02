@@ -60,6 +60,25 @@ func (r Repo) WorktreeRemove(ctx context.Context, path string) error {
 	return wrap(args, res, err)
 }
 
+// FetchPrune runs `git fetch --prune <remote>`.
+func (r Repo) FetchPrune(ctx context.Context, remote string) error {
+	if remote == "" || strings.HasPrefix(remote, "-") {
+		return fmt.Errorf("git fetch: invalid remote %q", remote)
+	}
+	args := []string{"fetch", "--quiet", "--prune", remote}
+	res, err := r.run(ctx, fetchTimeout, args...)
+	if err != nil {
+		return wrap(args, res, err)
+	}
+	return nil
+}
+
+// WorktreePrune drops the records of worktrees whose folders are gone.
+func (r Repo) WorktreePrune(ctx context.Context) error {
+	_, err := r.out(ctx, "worktree", "prune")
+	return err
+}
+
 // AbsGitDir is the absolute path of this working tree's own git directory,
 // which for a linked worktree is private to it.
 func (r Repo) AbsGitDir(ctx context.Context) (string, error) {

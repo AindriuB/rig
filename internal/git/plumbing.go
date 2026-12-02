@@ -94,6 +94,28 @@ func (r Repo) UpdateRef(ctx context.Context, ref, newOID, oldOID string) error {
 	return wrap(args, res, err)
 }
 
+// DeleteBranchAt deletes refs/heads/<branch> only if it is still at tip, with
+// update-ref -d. A branch that moved or is gone returns ErrRefMoved.
+func (r Repo) DeleteBranchAt(ctx context.Context, branch, tip string) error {
+	if branch == "" || strings.HasPrefix(branch, "-") || tip == "" {
+		return fmt.Errorf("git update-ref: invalid branch %q or tip", branch)
+	}
+	ref := "refs/heads/" + branch
+	args := []string{"update-ref", "-d", ref, tip}
+	res, err := r.run(ctx, queryTimeout, args...)
+	if err == nil {
+		return nil
+	}
+	var ee *proc.ExitError
+	if errors.As(err, &ee) {
+		cur, ok, rerr := r.ResolveRef(ctx, ref)
+		if rerr == nil && (!ok || cur != tip) {
+			return ErrRefMoved
+		}
+	}
+	return wrap(args, res, err)
+}
+
 // ResolveRef returns the object id ref points at; ok is false if it does not
 // exist.
 func (r Repo) ResolveRef(ctx context.Context, ref string) (oid string, ok bool, err error) {
