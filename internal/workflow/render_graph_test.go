@@ -183,3 +183,11 @@ func TestRenderGraphWidestRowKeepsGap(t *testing.T) {
 		t.Errorf("want ◀─┘ after the widest row:\n%s", out)
 	}
 }
+
+func TestRenderGraphLaneBottomOnJoinedRow(t *testing.T) {
+	// c is a lane bottom (a>c) and the source of a farther lane (c>f).
+	out := graphOf(t, chainWF(t, "a>b", "b>c", "c>d", "d>e", "e>f", "a>c", "c>f"))
+	if strings.Contains(out, "┘─") || !strings.Contains(lineWith(t, out, "c"), "┴") {
+		t.Errorf("lane bottom with a farther lane joining must draw ┴:\n%s", out)
+	}
+}
