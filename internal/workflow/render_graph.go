@@ -269,7 +269,7 @@ func drawGraph(w *Workflow, edges []graphEdge, edgeAt map[[2]string]int,
 		cells[node] = '●'
 		put(cells, node+2, texts[i])
 		leftLanes(cells, backs, nl, i, node)
-		rightLanes(cells, rights, laneX, i, node+2+utf8.RuneCountInString(texts[i]), r0)
+		rightLanes(cells, rights, laneX, i, node+2+utf8.RuneCountInString(texts[i]))
 		emit(cells, rights2[i])
 		if i+1 == n {
 			break
@@ -448,7 +448,7 @@ func leftLanes(cells []rune, lanes []graphLane, nl, i, node int) {
 // rightLanes draws row i's cells of the right lanes: the horizontal from the
 // end of the row text to the farthest lane that joins this row.
 func rightLanes(cells []rune, lanes []graphLane, laneX func(side, k int) int,
-	i, textEnd, r0 int) {
+	i, textEnd int) {
 	far, target := -1, false
 	for k, l := range lanes {
 		if l.top <= i && i <= l.bottom && l.joints[i] {
