@@ -21,3 +21,4 @@ Tests that sweep declarations; a new change must keep them in step.
 - `cmd/rig/usage_test.go` with `cmd/rig/testdata/usage.golden`: asserts the usage text lists every command.
 - `cmd/rig/help_test.go` with the help goldens in `cmd/rig/testdata/*.golden`: asserts each command's help output matches its golden.
 - `internal/workflow/imports_test.go`: asserts the workflow engine imports neither `internal/git` nor a store backend.
+- `internal/workflow/schema_test.go`: asserts `schema/workflow.schema.json` covers every workflow key.

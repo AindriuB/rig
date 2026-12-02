@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `rig workflow validate` now says where each problem is and what was probably meant: text output adds `(line N, column M)` and `did you mean "x"?`, and `--json` problems gain `line`, `column` and `suggestion` (omitted when they do not apply). A file that does not parse is still exit 2.
+- The workflow JSON Schema is published at `schema/workflow.schema.json` (`https://raw.githubusercontent.com/AindriuB/rig/main/schema/workflow.schema.json`), and a workflow file may carry a top-level `"$schema"` key, which rig accepts and ignores.
+- `rig task graph [--format text|mermaid|dot] [--all]` prints the tasks' `depends` links as a graph and flags missing dependencies and cycles (exit 1).
+
+### Fixed
+
+- A `rig tracker push` resume no longer replaces an existing `tracker-sync` snapshot, so a later refresh still compares against the values the task was last synced with. It writes one from its last read only when the link has none and the read has a revision.
+- A resume writes its parent record only while the attach is still pending, checked under the lock, so a link changed during the push is refused instead of overwritten.
+- A GitHub issue whose parent is in another repository resumes as `wrong-parent` and is not moved.
+
 ## [1.0.1] - 2026-11-30
 
 ### Fixed

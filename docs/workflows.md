@@ -25,6 +25,29 @@ reports any task that is in a state the workflow does not have. It exits 0 when
 valid, 1 when invalid and 2 on an error. To see what a file does before you
 use it, see [Checking a workflow](#checking-a-workflow) below.
 
+Each problem names its JSON path and, where the file is known, the line and
+column of the value, and a `did you mean` when a name is close to a valid one:
+
+```text
+workflow demo is invalid:
+  transitions[0].to: state "dnoe" is not declared (line 6, column 44); did you mean "done"?
+```
+
+With `--json` each entry of `problems` has `path` and `message`, and gains
+`line`, `column` (both 1-based) and `suggestion`; each is left out when it does
+not apply. A file that does not parse at all is still exit 2, with the line and
+column of the syntax error in the message.
+
+A workflow file may start with a `"$schema"` key. rig accepts it and reads it
+for nothing; an editor uses it for completion and checks. The schema is
+published at
+`https://raw.githubusercontent.com/AindriuB/rig/main/schema/workflow.schema.json`
+(`schema/workflow.schema.json` in the repository):
+
+```json
+{ "$schema": "https://raw.githubusercontent.com/AindriuB/rig/main/schema/workflow.schema.json", "name": "mine", "version": 1 }
+```
+
 ## The `basic` preset
 
 ```text
