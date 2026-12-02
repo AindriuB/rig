@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -116,6 +117,8 @@ func walkType(t *testing.T, root map[string]any, where string, typ reflect.Type,
 	case typ.Kind() == reflect.Slice:
 		if it, ok := node["items"].(map[string]any); ok {
 			walkType(t, root, where+"[]", typ.Elem(), it)
+		} else {
+			t.Errorf("%s: a slice needs a schema for its items", where)
 		}
 	}
 }
@@ -334,50 +337,59 @@ func TestSchemaKeyLoads(t *testing.T) {
 	}
 }
 
-// TestSchemaRequiredIsReported drops each required key from a file that
-// declares it and wants Validate or Parse to complain, so the schema never
-// refuses a file that loads.
+// TestSchemaRequiredIsReported drops each required key from every shipped
+// file that declares it, in each oneOf branch that file matches, and wants
+// Validate or Parse to complain, so the schema never refuses a file that loads.
 func TestSchemaRequiredIsReported(t *testing.T) {
 	root := loadSchema(t)
-	data, _ := Template("kit-loop")
-	var walk func(node map[string]any, v any, path string)
-	walk = func(node map[string]any, v any, path string) {
-		node = resolve(root, node)
-		switch x := v.(type) {
-		case map[string]any:
-			req, _ := node["required"].([]any)
-			props, _ := node["properties"].(map[string]any)
-			for _, r := range req {
-				k := r.(string)
-				if _, has := x[k]; !has {
-					continue
+	for name, data := range schemaCorpus(t) {
+		var walk func(node map[string]any, v any, path string)
+		walk = func(node map[string]any, v any, path string) {
+			node = resolve(root, node)
+			if branches, ok := node["oneOf"].([]any); ok {
+				for _, b := range branches {
+					bm := b.(map[string]any)
+					if check(root, bm, v, "$") == nil {
+						walk(bm, v, path)
+					}
 				}
-				doc := decodeAny(t, data)
-				if !deleteAt(doc, path, k) {
-					continue
-				}
-				b, _ := json.Marshal(doc)
-				w, err := Parse(b)
-				if err == nil && len(w.Validate()) == 0 {
-					t.Errorf("%s: dropping required %q is not reported", path, k)
-				}
+				return
 			}
-			for k, e := range x {
-				sub, ok := props[k].(map[string]any)
-				if !ok {
-					sub, _ = node["additionalProperties"].(map[string]any)
+			switch x := v.(type) {
+			case map[string]any:
+				req, _ := node["required"].([]any)
+				props, _ := node["properties"].(map[string]any)
+				for _, r := range req {
+					k := r.(string)
+					doc := decodeAny(t, data)
+					if !deleteAt(doc, path, k) {
+						continue
+					}
+					b, _ := json.Marshal(doc)
+					w, err := Parse(b)
+					if err == nil && len(w.Validate()) == 0 {
+						t.Errorf("%s %s: dropping required %q is not reported", name, path, k)
+					}
 				}
-				if sub != nil {
-					walk(sub, e, path+"/"+k)
+				for k, e := range x {
+					sub, ok := props[k].(map[string]any)
+					if !ok {
+						sub, _ = node["additionalProperties"].(map[string]any)
+					}
+					if sub != nil {
+						walk(sub, e, path+"/"+k)
+					}
 				}
-			}
-		case []any:
-			if it, ok := node["items"].(map[string]any); ok && len(x) > 0 {
-				walk(it, x[0], path+"/0")
+			case []any:
+				if it, ok := node["items"].(map[string]any); ok {
+					for i, e := range x {
+						walk(it, e, path+"/"+strconv.Itoa(i))
+					}
+				}
 			}
 		}
+		walk(root, decodeAny(t, data), "")
 	}
-	walk(root, decodeAny(t, data), "")
 }
 
 // deleteAt removes key k from the object at the slash path in doc.
@@ -391,7 +403,8 @@ func deleteAt(doc map[string]any, path, k string) bool {
 		case map[string]any:
 			cur = c[p]
 		case []any:
-			cur = c[0]
+			i, _ := strconv.Atoi(p)
+			cur = c[i]
 		}
 	}
 	m, ok := cur.(map[string]any)

@@ -52,7 +52,7 @@
       "additionalProperties": false,
       "properties": {
         "action": { "type": "string", "description": "What to do next in this state, for rig next." },
-        "who": { "type": "string", "enum": ["agent", "human"] },
+        "who": { "type": "string", "enum": ["", "agent", "human"] },
         "final": { "type": "boolean", "description": "A final state takes no transitions out." },
         "drop": { "type": "boolean", "description": "The final state rig task drop moves a task to." },
         "shaBound": { "type": "boolean", "description": "Tied to the sha the task entered at." }
@@ -65,7 +65,7 @@
       "properties": {
         "from": { "$ref": "#/$defs/stringOrList" },
         "to": { "type": "string", "description": "A state, or $previous." },
-        "takes": { "type": "string", "enum": ["sha", "pr", "reason"] },
+        "takes": { "type": "string", "enum": ["", "sha", "pr", "reason"] },
         "count": { "type": "string", "description": "A counter this transition adds one to." },
         "gates": {
           "type": "array",
@@ -149,12 +149,12 @@
         "name": { "type": "string" },
         "on": { "$ref": "#/$defs/stringOrList" },
         "run": { "type": "array", "items": { "type": "string" }, "description": "The argument vector." },
-        "mode": { "type": "string", "enum": ["inline", "queued"] },
+        "mode": { "type": "string", "enum": ["", "inline", "queued"] },
         "timeout": { "type": "string" },
         "env": { "type": "array", "items": { "type": "string" } },
         "from": { "type": "string" },
         "maxDepth": { "type": "integer", "minimum": 1 },
-        "when": { "type": "string", "enum": ["linked"] }
+        "when": { "type": "string", "enum": ["", "linked"] }
       }
     },
     "tracker": {
