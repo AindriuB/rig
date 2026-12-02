@@ -163,7 +163,7 @@ func order(key string) []string {
 	case KeyUpdateAuto:
 		// Read from the global file alone, as UpdateAuto does.
 		return []string{ScopeGlobal, ScopeDefault}
-	case KeyWorkflow, KeyTrackerCommand:
+	case KeyWorkflow, KeyTrackerCommand, KeyCleanBuildDirs, KeyCleanDisposable:
 		return []string{ScopeRepo, ScopeGlobal, ScopeDefault}
 	}
 	return []string{ScopeLocal, ScopeRepo, ScopeRigJSON, ScopeGlobal, ScopeDefault}

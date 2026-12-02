@@ -84,6 +84,7 @@ func TestCheckSettableRefusesGlobalOnlyAndUnknown(t *testing.T) {
 	for _, key := range []string{
 		"push.prefixes", "pushPrefixes", "pushprefixes", "push_prefixes",
 		"Push.Prefixes", "PUSH-PREFIXES", "workflow", "Workflow",
+		"clean.buildDirs", "Clean.BuildDirs", "clean_disposable", "clean.disposable",
 	} {
 		err := checkSettable(key)
 		if err == nil || !strings.Contains(err.Error(), "global file") {

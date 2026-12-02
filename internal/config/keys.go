@@ -33,6 +33,11 @@ const (
 	// KeyUpdateAuto is the automatic update mode: off, notify or install.
 	// Global file only; a repository can never switch it on.
 	KeyUpdateAuto = "update.auto"
+
+	// KeyCleanBuildDirs and KeyCleanDisposable are lists of relative folder
+	// patterns `rig clean` may delete. Global file only.
+	KeyCleanBuildDirs  = "clean.buildDirs"
+	KeyCleanDisposable = "clean.disposable"
 )
 
 // Automatic update modes.
@@ -62,7 +67,7 @@ const DefaultWorkflow = "basic"
 
 // keys is the allow-list, sorted.
 var keys = []string{
-	KeyForgeHost, KeyForgeKind, KeyPushPrefixes,
+	KeyCleanBuildDirs, KeyCleanDisposable, KeyForgeHost, KeyForgeKind, KeyPushPrefixes,
 	KeyTrackerCommand, KeyTrackerJiraAcceptanceField, KeyTrackerJiraAPI, KeyTrackerJiraEpicField,
 	KeyTrackerKind, KeyTrackerProject, KeyTrackerURL, KeyUpdateAuto, KeyWorkflow, KeyWorktreesRoot,
 }
@@ -103,7 +108,7 @@ func Keys() []string { return slices.Clone(keys) }
 
 // globalOnly are the keys that widen what rig does without asking: read only
 // from the global file and never written by Set or Unset.
-var globalOnly = []string{KeyPushPrefixes, KeyTrackerCommand, KeyUpdateAuto, KeyWorkflow}
+var globalOnly = []string{KeyCleanBuildDirs, KeyCleanDisposable, KeyPushPrefixes, KeyTrackerCommand, KeyUpdateAuto, KeyWorkflow}
 
 var (
 	credentialRE = regexp.MustCompile(`(?i)token|secret|password|apikey|key|auth|credential`)
@@ -145,7 +150,8 @@ func checkSettable(key string) error {
 		}
 		return -1
 	}, key)
-	if norm == "pushprefixes" || norm == "workflow" || norm == "trackercommand" {
+	if norm == "pushprefixes" || norm == "workflow" || norm == "trackercommand" ||
+		norm == "cleanbuilddirs" || norm == "cleandisposable" {
 		return fmt.Errorf("%q is read only from the global file ~/.rig/config.json; edit that file by hand", key)
 	}
 	return checkKey(key)
@@ -172,10 +178,46 @@ func parseCommand(v any) ([]string, error) {
 	return out, nil
 }
 
+// parsePatterns checks a clean.* value: a list of relative patterns with no
+// '..' segment. An empty list is allowed.
+func parsePatterns(key string, v any) ([]string, error) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s must be a list of relative folder patterns", key)
+	}
+	out := make([]string, 0, len(list))
+	for _, e := range list {
+		s, ok := e.(string)
+		if !ok || s == "" || strings.ContainsRune(s, 0) {
+			return nil, fmt.Errorf("%s entry %v is not a folder pattern", key, e)
+		}
+		if !insideCheckout(s) {
+			return nil, fmt.Errorf("%s entry %q must be a relative pattern without '..'", key, s)
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// CleanBuildDirs is clean.buildDirs, empty when unset.
+func (l *Layers) CleanBuildDirs() []string { return l.patterns(KeyCleanBuildDirs) }
+
+// CleanDisposable is clean.disposable, empty when unset.
+func (l *Layers) CleanDisposable() []string { return l.patterns(KeyCleanDisposable) }
+
+func (l *Layers) patterns(key string) []string {
+	v, _ := l.Get(key)
+	s, _ := v.Value.([]string)
+	return append([]string{}, s...)
+}
+
 // parseValue turns a decoded JSON value into the key's type and checks it.
 func parseValue(key string, v any) (any, error) {
 	if key == KeyTrackerCommand {
 		return parseCommand(v)
+	}
+	if key == KeyCleanBuildDirs || key == KeyCleanDisposable {
+		return parsePatterns(key, v)
 	}
 	if key == KeyPushPrefixes {
 		list, ok := v.([]any)

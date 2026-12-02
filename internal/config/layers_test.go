@@ -486,3 +486,64 @@ func repoKind(t *testing.T, global string) string {
 	b, _ := json.Marshal(m)
 	return string(b)
 }
+
+func TestCleanKeys(t *testing.T) {
+	keys := []string{KeyCleanBuildDirs, KeyCleanDisposable}
+	get := func(l *Layers, k string) []string {
+		if k == KeyCleanBuildDirs {
+			return l.CleanBuildDirs()
+		}
+		return l.CleanDisposable()
+	}
+	t.Run("unset is empty", func(t *testing.T) {
+		l := open(t, newEnv(t))
+		for _, k := range keys {
+			if g := get(l, k); g == nil || len(g) != 0 {
+				t.Errorf("%s = %#v", k, g)
+			}
+		}
+	})
+	t.Run("global and repos section", func(t *testing.T) {
+		e := newEnv(t)
+		e.global(t, `{"clean":{"buildDirs":["a"],"disposable":["d"]}}`)
+		l := open(t, e)
+		if g := l.CleanBuildDirs(); !reflect.DeepEqual(g, []string{"a"}) {
+			t.Errorf("buildDirs = %v", g)
+		}
+		e.global(t, `{"clean":{"buildDirs":["a"]},"repos":{"github.com/acme/rig":{"clean":{"buildDirs":["r"],"disposable":["x/{n}"]}}}}`)
+		l = open(t, e)
+		if g := l.CleanBuildDirs(); !reflect.DeepEqual(g, []string{"r"}) {
+			t.Errorf("repo buildDirs = %v", g)
+		}
+		if g := l.CleanDisposable(); !reflect.DeepEqual(g, []string{"x/{n}"}) {
+			t.Errorf("repo disposable = %v", g)
+		}
+	})
+	t.Run("repo file ignored with warning", func(t *testing.T) {
+		e := newEnv(t)
+		e.local(t, `{"clean":{"buildDirs":["a"],"disposable":["/abs"]}}`)
+		l := open(t, e)
+		for _, k := range keys {
+			if g := get(l, k); len(g) != 0 {
+				t.Errorf("%s = %v", k, g)
+			}
+		}
+		w := strings.Join(l.Warnings(), "\n")
+		if !strings.Contains(w, KeyCleanBuildDirs) || !strings.Contains(w, KeyCleanDisposable) {
+			t.Errorf("warnings = %q", w)
+		}
+	})
+	t.Run("absolute and dotdot rejected", func(t *testing.T) {
+		for _, k := range keys {
+			name := strings.TrimPrefix(k, "clean.")
+			for _, bad := range []string{"/abs", "a/../b", ".."} {
+				e := newEnv(t)
+				e.global(t, fmt.Sprintf(`{"clean":{%q:[%q]}}`, name, bad))
+				_, err := Open(e.opts())
+				if err == nil || !strings.Contains(err.Error(), k) {
+					t.Errorf("%s %q: err = %v", k, bad, err)
+				}
+			}
+		}
+	})
+}
