@@ -187,9 +187,9 @@ func check(root, node map[string]any, v any, path string) error {
 	if en, ok := node["enum"].([]any); ok && !slices.Contains(en, v) {
 		return fmt.Errorf("%s: %v is not one of %v", path, v, en)
 	}
-	if min, ok := node["minimum"].(float64); ok {
-		if f, isNum := v.(float64); isNum && f < min {
-			return fmt.Errorf("%s: %v is below %v", path, f, min)
+	if lo, ok := node["minimum"].(float64); ok {
+		if f, isNum := v.(float64); isNum && f < lo {
+			return fmt.Errorf("%s: %v is below %v", path, f, lo)
 		}
 	}
 	if pat, ok := node["pattern"].(string); ok {
