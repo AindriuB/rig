@@ -67,6 +67,13 @@ func ancestor(ctx context.Context, repo git.Repo, in Input) (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
+	if in.Tip == "" {
+		return false, nil
+	}
+	// A tip absent from the local object db cannot be an ancestor; let the forge proof decide.
+	if _, ok, err := repo.ResolveRef(ctx, in.Tip+"^{commit}"); err != nil || !ok {
+		return false, err
+	}
 	return repo.IsAncestor(ctx, in.Tip, ref)
 }
 

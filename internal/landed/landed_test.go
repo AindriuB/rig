@@ -187,3 +187,22 @@ func TestErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestUnknownTipFallsThroughToForge(t *testing.T) {
+	f := setup(t)
+	for _, tip := range []string{"", "1111111111111111111111111111111111111111"} {
+		in := input(f, nil)
+		in.Tip = tip
+		if got, err := Check(ctx, f.repo, in); err != nil || got.Landed {
+			t.Fatalf("tip %q no forge: got %+v, %v; want not landed", tip, got, err)
+		}
+	}
+	pr := mergedPR(f)
+	pr.HeadSHA = "1111111111111111111111111111111111111111"
+	in := input(f, &forgetest.Forge{PRs: []forge.PullRequest{pr}})
+	in.Tip = pr.HeadSHA
+	got, err := Check(ctx, f.repo, in)
+	if err != nil || got.Proof != ProofForge {
+		t.Fatalf("got %+v, %v; want forge", got, err)
+	}
+}
