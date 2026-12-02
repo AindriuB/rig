@@ -1,0 +1,22 @@
+planned (start)                                          fanout
+├─ intake                                                plan
+│  └─ planned [owns set, spec set] ↩
+└─ implementing [deps merged]                            review
+   ├─ reviewed [no open findings]                        verify
+   │  ├─ changes (rounds += 1)                           fanout
+   │  │  └─ implementing [rounds < 4] ↩
+   │  └─ verified [sha is head, takes sha]               record
+   │     ├─ changes (rounds += 1) ↩
+   │     ├─ pr_open [takes pr]                           wait-ci
+   │     │  ├─ changes (rounds += 1) ↩
+   │     │  ├─ ci_green [sha = verified, takes sha]      pr-review
+   │     │  │  ├─ changes (rounds += 1) ↩
+   │     │  │  ├─ ready [no open findings]               merge  (human)
+   │     │  │  │  ├─ changes (rounds += 1) ↩
+   │     │  │  │  └─ merged [sha = verified, takes sha]  -  (final)
+   │     │  │  └─ merged [sha = verified, takes sha] ↩
+   │     │  └─ merged [sha = verified, takes sha] ↩
+   │     └─ merged [sha = verified, takes sha] ↩
+   └─ changes (rounds += 1) ↩
+* → stopped [takes reason] → resumed [takes reason] ↩ implementing
+on new commit → implementing

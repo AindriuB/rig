@@ -1,1 +1,2 @@
 cmd/rig/testdata/*.golden text eol=lf
+internal/workflow/testdata/**/*.golden text eol=lf
