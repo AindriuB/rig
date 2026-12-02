@@ -151,6 +151,16 @@ func TestForgeDoesNotProve(t *testing.T) {
 	}
 }
 
+// viewFails fails only ViewPR; ListPRs would still prove the landing.
+type viewFails struct {
+	*forgetest.Forge
+	err error
+}
+
+func (v viewFails) ViewPR(context.Context, string) (forge.PullRequest, error) {
+	return forge.PullRequest{}, v.err
+}
+
 func TestErrors(t *testing.T) {
 	f := setup(t)
 	t.Run("empty default branch", func(t *testing.T) {
@@ -169,7 +179,7 @@ func TestErrors(t *testing.T) {
 	})
 	t.Run("recorded PR lookup error", func(t *testing.T) {
 		boom := errors.New("boom")
-		in := input(f, &forgetest.Forge{Err: boom})
+		in := input(f, viewFails{&forgetest.Forge{PRs: []forge.PullRequest{mergedPR(f)}}, boom})
 		in.PR = 7
 		got, err := Check(ctx, f.repo, in)
 		if !errors.Is(err, boom) || got.Landed {
