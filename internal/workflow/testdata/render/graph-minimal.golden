@@ -1,0 +1,8 @@
+● open  (start) ──┐ work
+│                 │
+● done            │ -  (final)
+                  │
+● dropped ◀───────┘ -  (final) (drop)
+
+edges:
+  open → dropped  takes reason

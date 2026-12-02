@@ -1,0 +1,29 @@
+    ● intake                                plan
+    ⇅    ↓ owns set, spec set
+    ● planned  (start)                      fanout
+    │    deps merged
+┌─┬▶● implementing ───────────────────────┐ review
+│ │ │    no open findings                 │
+│ │ ● reviewed ───────────────────────────┤ verify
+│ │ │    sha is head, takes sha           │
+│ │ ● verified ─────────────────────────┬─┤ record
+│ │ │    takes pr                       │ │
+│ │ ● pr_open ──────────────────────────┤─┤ wait-ci
+│ │ │    sha = verified, takes sha      │ │
+│ │ ● ci_green ─────────────────────────┤─┤ pr-review
+│ │ │    no open findings               │ │
+│ │ ● ready ────────────────────────────┼─┤ merge  (human)
+│ │ │    sha = verified, takes sha      │ │
+│ │ ● merged ◀──────────────────────────┘ │ -  (final)
+│ │                                       │
+│ └─● changes ◀───────────────────────────┘ fanout  (rounds += 1)
+│
+│   ● stopped ◀── any non-final state       decide  (human)
+│   │
+└───● resumed                               resume  (human)
+
+edges:
+  changes → implementing              rounds < 4
+  verified|pr_open|ci_green → merged  sha = verified, takes sha
+  stopped → resumed                   takes reason
+on new commit → implementing
