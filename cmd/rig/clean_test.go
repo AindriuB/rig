@@ -226,6 +226,23 @@ func TestCleanUsageAndEnvironmentErrors(t *testing.T) {
 	}
 }
 
+// A malformed user config exits 2 with one JSON document.
+func TestCleanMalformedConfigExits2(t *testing.T) {
+	e := newCleanEnv(t, cleanFlow(t, ""), false, false)
+	cfg := filepath.Join(e.env["HOME"], ".rig")
+	if err := os.MkdirAll(cfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "config.json"), []byte(`{not json`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := rig(t, e.repo, nil, e.env, append([]string{"clean", "--json"}, cleanQuiet...)...)
+	doc := oneDoc(t, r.out)
+	if r.code != 2 || doc["error"] == nil {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestCleanUnknownDefaultBranchChangesNothing(t *testing.T) {
 	root := t.TempDir()
 	gitc(t, root, "init", "-q", "-b", "feature")
