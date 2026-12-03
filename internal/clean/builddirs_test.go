@@ -113,6 +113,13 @@ func TestBuildDirs(t *testing.T) {
 		wantItem(t, rep, KindBuildDir, "target/110-x", ActionKeep, "owned")
 		wantItem(t, rep, KindBuildDir, "target/orphan", ActionRemove, "")
 	})
+	t.Run("slug owned by folder name alone", func(t *testing.T) {
+		f := bd(t, "205-foo", "bar")
+		sh(t, f.main, "worktree", "add", "-q", "-b", "feature/bar", filepath.Join(f.wtRoot, "205-foo"), "main")
+		rep := f.run(Options{BuildDirs: []string{"target/{slug}"}})
+		wantItem(t, rep, KindBuildDir, "target/205-foo", ActionKeep, "owned")
+		wantItem(t, rep, KindBuildDir, "target/bar", ActionKeep, "owned")
+	})
 	t.Run("symlink kept", func(t *testing.T) {
 		f := bd(t)
 		outside := t.TempDir()
