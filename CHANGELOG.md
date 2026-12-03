@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The workflow JSON Schema is published at `schema/workflow.schema.json` (`https://raw.githubusercontent.com/AindriuB/rig/main/schema/workflow.schema.json`), and a workflow file may carry a top-level `"$schema"` key, which rig accepts and ignores.
 - `rig task graph [--format text|mermaid|dot] [--all]` prints the tasks' `depends` links as a graph and flags missing dependencies and cycles (exit 1).
 
+- `rig clean` previews, and with `--apply` removes, stale task worktrees, their branches, stale worktree metadata and build folders, only when every guard passes, and reports the space freed. It deletes a branch only on proof that it landed (git ancestry, or with `--online` a merged forge PR) or with `--dropped`. See [docs/design.md](docs/design.md).
+- `rig task landed <task> [--sha <sha>] [--online] [--json]` exits 0 when the task's commit is on the default branch, 1 when it is not and 2 on an error. It works as a `command` gate on the merged transition (offline it refuses squash merges; use `--online` for those).
+- `clean.buildDirs` and `clean.disposable` config keys name the build folders and ignored paths `rig clean` may remove. They are read only from the global config.
+
 ### Fixed
 
 - A `rig tracker push` resume no longer replaces an existing `tracker-sync` snapshot, so a later refresh still compares against the values the task was last synced with. It writes one from its last read only when the link has none and the read has a revision.

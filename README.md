@@ -73,6 +73,7 @@ and when the check cannot reach GitHub within 2 seconds.
 
 ```text
 rig push <task|branch> [--worktree <path>]
+rig clean [--apply] [--online] [--fetch] [--dropped] [--min-age <dur>] [--keep <branch>]... [--include-ignored] [--no-open-files-check] [--no-sizes] [--json] [--repo <dir>] [--branch <exact> [--sha <sha>]]
 rig pr view [<pr|branch> | --task <id>] [--json] [--repo <dir>]
 rig pr list [--mine] [--head <branch>] [--state open|closed|merged] [--limit <n>] [--json] [--repo <dir>]
 rig pr checks [<pr|branch> | --task <id>] [--json] [--repo <dir>]
@@ -94,6 +95,7 @@ rig task graph [--format <text|mermaid|dot>] [--all] [--repo <dir>]
 rig task start <task> [--task-file <path>] [--json] [--repo <dir>]
 rig task finish <task> --sha <sha> [--json] [--repo <dir>]
 rig task is <task> <state> [--repo <dir>]
+rig task landed <task> [--sha <sha>] [--online] [--json] [--repo <dir>]
 rig task log <task> [--json] [--repo <dir>]
 rig task drop <task> --reason <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
 rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]... [--actor <name>] [--json] [--repo <dir>]
@@ -331,6 +333,8 @@ The keys of `rig config` (see `rig config list`) are:
 | `tracker.jira.api` | `auto`, `v2` or `v3` | `auto` |
 | `tracker.jira.epicField` | The Jira Server or Data Center "Epic Link" field id | found by name |
 | `tracker.jira.acceptanceField` | The Jira field id that holds acceptance criteria | none |
+| `clean.buildDirs` | Patterns for build folders in the main checkout that `rig clean` may remove once no worktree owns them (`{n}`, `{slug}`, `*`). Global file only | none |
+| `clean.disposable` | Ignored paths inside a worktree that may be discarded with it; a trailing `/` covers a folder (`["target/", "node_modules/"]`). Global file only | none |
 | `update.auto` | `off`, `notify` or `install`: what rig does after a command when a newer release exists. Global file only | `off` |
 | `worktrees.root` | Where `rig task start` puts worktrees: `<root>/<repo name>/<slug>` | `.worktrees` |
 
