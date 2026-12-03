@@ -29,26 +29,28 @@ end. The two flags and `--json` are mutually exclusive: giving more than one is
 exit 2. This is the start of `--tree` on the `kit-loop` workflow:
 
 ```text
-planned (start)                                                   fanout
-├─ intake                                                         plan
+planned (start)                                          fanout
+├─ intake                                                plan
 │  └─ planned [owns set, spec set] ↩
-├─ design                                                         design-review
-│  └─ design_review                                               revise-or-approve
-│     ├─ design (design_rounds += 1) [design_rounds < 1] ↩
-│     └─ approved [no open findings, takes sha]                   -  (final)
+└─ implementing [deps merged]                            review
+   ├─ reviewed [no open findings]                        verify
+   │  ├─ changes (rounds += 1)                           fanout
+   │  │  └─ implementing [rounds < 4] ↩
+   │  └─ verified [sha is head, takes sha]               record
 …
 ```
 
 and this is the start of `--graph`:
 
 ```text
-      ● intake                                        plan
-      ⇅    ↓ owns set, spec set
-      ● planned  (start) ───────────────────────┬─┐   fanout
-      │    deps merged                          │ │
-┌─┬──▶● implementing ───────────────────────────┼─┼─┐ review  (implement_starts += 1)
-│ │   │    no open findings                     │ │ │
-│ │   ● reviewed ───────────────────────────────┼─┼─┤ verify
+    ● intake                                plan
+    ⇅    ↓ owns set, spec set
+    ● planned  (start)                      fanout
+    │    deps merged
+┌─┬▶● implementing ───────────────────────┐ review
+│ │ │    no open findings                 │
+│ │ ● reviewed ───────────────────────────┤ verify
+│ │ │    sha is head, takes sha           │
 …
 ```
 `rig workflow validate [<file>]` checks a file, or the one in effect, and
