@@ -185,7 +185,7 @@ func TestCleanUsageAndEnvironmentErrors(t *testing.T) {
 }
 
 func TestCleanUnknownDefaultBranchChangesNothing(t *testing.T) {
-	root, _ := os.MkdirTemp(t.TempDir(), "r")
+	root := t.TempDir()
 	gitc(t, root, "init", "-q", "-b", "feature")
 	gitc(t, root, "commit", "-q", "--allow-empty", "-m", "first")
 	wt := filepath.Join(t.TempDir(), "wt")
