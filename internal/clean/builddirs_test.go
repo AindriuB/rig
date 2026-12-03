@@ -91,6 +91,28 @@ func TestBuildDirs(t *testing.T) {
 		f.write(filepath.Join(f.main, "build", "wt-5", "o"), "x")
 		wantItem(t, f.run(Options{Apply: true, BuildDirs: []string{"build/wt-{n}"}}), KindBuildDir, "build/wt-5", ActionKept, "not-ignored")
 	})
+	t.Run("tracked file in ignored folder kept", func(t *testing.T) {
+		f := bd(t)
+		keep := filepath.Join(f.main, "target", "wt-5", "keep.txt")
+		f.write(keep, "x")
+		sh(t, f.main, "add", "-f", "target/wt-5/keep.txt")
+		sh(t, f.main, "commit", "-q", "-m", "force")
+		f.write(keep, "edited")
+		wantItem(t, f.run(Options{Apply: true, BuildDirs: patterns}), KindBuildDir, "target/wt-5", ActionKept, "tracked")
+		if !exists(keep) {
+			t.Fatal("tracked file deleted")
+		}
+	})
+	t.Run("slug placeholder ownership", func(t *testing.T) {
+		slugPat := []string{"target/{slug}"}
+		f := bd(t, "93-docs-110", "110-x", "orphan")
+		f.task("93-docs-110", "open")
+		sh(t, f.main, "worktree", "add", "-q", "-b", "spike/110-x", filepath.Join(f.wtRoot, "other"), "main")
+		rep := f.run(Options{BuildDirs: slugPat})
+		wantItem(t, rep, KindBuildDir, "target/93-docs-110", ActionKeep, "owned")
+		wantItem(t, rep, KindBuildDir, "target/110-x", ActionKeep, "owned")
+		wantItem(t, rep, KindBuildDir, "target/orphan", ActionRemove, "")
+	})
 	t.Run("symlink kept", func(t *testing.T) {
 		f := bd(t)
 		outside := t.TempDir()

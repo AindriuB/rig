@@ -222,6 +222,11 @@ func (s *sweep) buildDir(f found, mainDir, realMain string, live []liveKeys, liv
 			return
 		}
 	}
+	// An ignored folder can still hold force-added tracked files.
+	if tracked, err := s.main.LsFiles(s.ctx, []string{":(literal)" + f.rel}); err != nil || len(tracked) > 0 {
+		s.keep(it, "tracked", "")
+		return
+	}
 	if ign, err := s.main.CheckIgnored(s.ctx, f.rel); err != nil || !ign {
 		s.keep(it, "not-ignored", "")
 		return
