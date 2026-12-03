@@ -80,3 +80,13 @@ func TestTaskLandedAsMergedGate(t *testing.T) {
 		t.Fatalf("landed sha: %+v", r)
 	}
 }
+
+// A bad flag before --json still yields one JSON document, and one stderr line.
+func TestTaskLandedBadFlagBeforeJSON(t *testing.T) {
+	e := newCleanEnv(t, cleanFlow(t, ""), true, false)
+	r := rig(t, e.repo, nil, e.env, "task", "landed", "x", "--bogus", "--json")
+	doc := oneDoc(t, r.out)
+	if r.code != 2 || doc["error"] == nil || strings.Count(strings.TrimSpace(r.errOut), "\n") != 0 {
+		t.Fatalf("bad flag: %+v", r)
+	}
+}

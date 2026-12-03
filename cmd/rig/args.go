@@ -38,18 +38,22 @@ func (f *flagSet) boolean(name string) *bool {
 // is missing here, whether it is registered with str/boolean or named in a
 // []string literal handed to splitRepeated or takeRepeated.
 var knownOptions = map[string]bool{
-	"--actor": true, "--all": true, "--apply": true, "--base": true, "--branch": true, "--blocking": true, "--body": true,
-	"--body-file": true, "--budget": true, "--check": true, "--children": true, "--comment": true,
-	"--draft": true, "--dropped": true, "--dry-run": true, "--field": true, "--fetch": true, "--findings": true, "--force": true, "--format": true,
-	"--from": true, "--global": true, "--graph": true, "--head": true, "--help": true, "--history": true,
-	"--if-linked": true, "--include": true, "--include-ignored": true, "--json": true, "--key": true, "--keep": true, "--kind": true, "--label": true, "--limit": true,
-	"--local": true, "--markdown": true, "--min-age": true, "--mine": true, "--no-open-files-check": true, "--no-sizes": true, "--online": true, "--notes": true, "--once": true, "--out": true, "--parent": true,
-	"--pat": true, "--path": true, "--pr": true, "--query": true, "--reason": true,
-	"--repo": true, "--role": true, "--roots": true, "--run": true, "--severity": true,
-	"--sha": true, "--show-origin": true, "--slug": true, "--state": true, "--status": true,
-	"--store": true, "--summary": true, "--task": true, "--task-file": true, "--template": true, "--text": true,
-	"--title": true, "--to": true, "--token": true, "--tree": true, "--url": true, "--user": true,
-	"--version": true, "--who": true, "--worktree": true, "-h": true,
+	"--actor": true, "--all": true, "--apply": true, "--base": true, "--blocking": true,
+	"--body": true, "--body-file": true, "--branch": true, "--budget": true, "--check": true,
+	"--children": true, "--comment": true, "--draft": true, "--dropped": true, "--dry-run": true,
+	"--fetch": true, "--field": true, "--findings": true, "--force": true, "--format": true,
+	"--from": true, "--global": true, "--graph": true, "--head": true, "--help": true,
+	"--history": true, "--if-linked": true, "--include": true, "--include-ignored": true,
+	"--json": true, "--keep": true, "--key": true, "--kind": true, "--label": true, "--limit": true,
+	"--local": true, "--markdown": true, "--min-age": true, "--mine": true,
+	"--no-open-files-check": true, "--no-sizes": true, "--notes": true, "--once": true,
+	"--online": true, "--out": true, "--parent": true, "--pat": true, "--path": true, "--pr": true,
+	"--query": true, "--reason": true, "--repo": true, "--role": true, "--roots": true, "--run": true,
+	"--severity": true, "--sha": true, "--show-origin": true, "--slug": true, "--state": true,
+	"--status": true, "--store": true, "--summary": true, "--task": true, "--task-file": true,
+	"--template": true, "--text": true, "--title": true, "--to": true, "--token": true,
+	"--tree": true, "--url": true, "--user": true, "--version": true, "--who": true,
+	"--worktree": true, "-h": true,
 }
 
 // shownOption is how an unknown option appears in an error. The value after

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/AindriuB/rig/internal/landed"
 	"github.com/AindriuB/rig/internal/task"
@@ -31,26 +32,25 @@ func (a *app) taskLanded(ctx context.Context, args []string) int {
 	repoFlag, shaFlag := fs.str("--repo"), fs.str("--sha")
 	online, asJSON := fs.boolean("--online"), fs.boolean("--json")
 	pos, err := fs.parse(args)
+	// A parse error stops before a later --json is seen, so look at args.
+	jsonOut := *asJSON || slices.Contains(args, "--json")
 	out := landedOut{}
 	if len(pos) == 1 {
 		out.Slug = pos[0]
 	}
 	fail := func(format string, v ...any) int {
 		out.Error = fmt.Sprintf(format, v...)
-		if *asJSON {
+		if jsonOut {
 			a.printJSON(out)
 		}
 		return a.fail(cmd, "%s", out.Error)
 	}
 	if err != nil || len(pos) != 1 {
+		msg := taskLandedUsage
 		if err != nil {
-			a.fail(cmd, "%v", err)
+			msg = err.Error()
 		}
-		out.Error = taskLandedUsage
-		if *asJSON {
-			a.printJSON(out)
-		}
-		return a.fail(cmd, "%s", taskLandedUsage)
+		return fail("%s", msg)
 	}
 	if *shaFlag != "" && !task.FullCommitID(*shaFlag) {
 		return fail("--sha must be the full commit id (40 or 64 lowercase hex characters), not %s", *shaFlag)
@@ -108,7 +108,7 @@ func (a *app) taskLanded(ctx context.Context, args []string) int {
 	if res.Landed {
 		code = 0
 	}
-	if *asJSON {
+	if jsonOut {
 		a.printJSON(out)
 		return code
 	}
