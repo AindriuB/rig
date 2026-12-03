@@ -390,8 +390,8 @@ check is `unavailable` and every item is kept as `open-files-unknown` until
 `rig clean` deletes, so they are read only from the global config
 (`~/.rig/config.json`), never from a repository's `.rig/config.json` (a repo
 file that sets them is ignored with a warning). The global file's per-repo
-`repos[...]` section may set them. Without them rig never deletes ignored
-files or build folders.
+`repos[...]` section may set them. Without them rig deletes no build
+folders and no ignored files, except when `--include-ignored` is passed.
 
 ```json
 { "clean": {
