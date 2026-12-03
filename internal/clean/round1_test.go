@@ -66,10 +66,10 @@ func TestRunLsofExitCodes(t *testing.T) {
 			t.Fatalf("%q %v", out, err)
 		}
 	})
-	t.Run("exit 1 empty means none open", func(t *testing.T) {
+	t.Run("exit 1 empty is unavailable", func(t *testing.T) {
 		fake(t, "exit 1\n")
-		if out, err := runLsof(bg); err != nil || len(out) != 0 {
-			t.Fatalf("%q %v", out, err)
+		if _, err := runLsof(bg); err == nil {
+			t.Fatal("want error")
 		}
 	})
 	t.Run("exit 1 with output is an error", func(t *testing.T) {

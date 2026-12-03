@@ -1,9 +1,7 @@
 package clean
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"regexp"
 	"strings"
 	"time"
@@ -13,18 +11,14 @@ import (
 
 const lsofTimeout = 30 * time.Second
 
-// runLsof lists every open path once. Exit 1 with no output means none are
-// open; any other failure is an error.
+// runLsof lists every open path once. Only exit 0 counts; any other result,
+// including exit 1 with no output, makes the check unavailable.
 func runLsof(ctx context.Context) ([]byte, error) {
 	res, err := proc.Run(ctx, proc.Options{Timeout: lsofTimeout}, "lsof", "-n", "-P", "-F", "n")
-	if err == nil {
-		return res.Stdout, nil
+	if err != nil {
+		return nil, err
 	}
-	var ee *proc.ExitError
-	if errors.As(err, &ee) && ee.Code == 1 && len(bytes.TrimSpace(res.Stdout)) == 0 {
-		return nil, nil
-	}
-	return nil, err
+	return res.Stdout, nil
 }
 
 // openGuard returns "open-files" or "open-files-unknown" for a rp path, or
