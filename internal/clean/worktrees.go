@@ -82,7 +82,7 @@ func (s *sweep) doWorktree(w git.Worktree) error {
 		s.keep(it, "git-refused", err.Error())
 		return nil
 	}
-	s.removed[rp] = true
+	s.removed[pathKey(rp)] = true
 	it.Action = ActionRemove
 	s.add(it)
 	s.settleBranch(it, v.strong)
@@ -369,18 +369,18 @@ func (s *sweep) prune() {
 // pruneSetUnchanged re-lists and reports whether the prunable entries are
 // exactly the ones that were planned.
 func (s *sweep) pruneSetUnchanged(ents []git.Worktree) bool {
-	now, err := s.main.Worktrees(s.ctx)
+	now, err := listWorktrees(s.ctx, s.main)
 	if err != nil {
 		return false
 	}
 	want := map[string]bool{}
 	for _, w := range ents {
-		want[w.Path] = true
+		want[pathKey(w.Path)] = true
 	}
 	n := 0
 	for i, w := range now {
 		if i > 0 && w.Prunable {
-			if !want[w.Path] {
+			if !want[pathKey(w.Path)] {
 				return false
 			}
 			n++

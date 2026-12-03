@@ -174,7 +174,7 @@ func (s *sweep) buildDirs() {
 	var live []liveKeys
 	var livePaths []string
 	for _, w := range s.wts {
-		if w.Bare || s.removed[realPath(w.Path)] {
+		if w.Bare || s.removed[pathKey(realPath(w.Path))] {
 			continue
 		}
 		live = append(live, keysOf(w))
@@ -212,7 +212,7 @@ func (s *sweep) buildDir(f found, mainDir, realMain string, live []liveKeys, liv
 		return
 	}
 	rp := realPath(abs)
-	if rp == realMain || !within(rp, realMain) {
+	if pathKey(rp) == pathKey(realMain) || !within(rp, realMain) {
 		s.keep(it, "outside-checkout", "")
 		return
 	}
@@ -271,5 +271,5 @@ func safeToRemove(mainDir, realMain, rel, listed string) bool {
 		}
 	}
 	resolved, err := filepath.EvalSymlinks(cur)
-	return err == nil && resolved == listed && resolved != realMain && within(resolved, realMain)
+	return err == nil && pathKey(resolved) == pathKey(listed) && pathKey(resolved) != pathKey(realMain) && within(resolved, realMain)
 }

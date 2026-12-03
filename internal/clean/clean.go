@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -164,7 +165,7 @@ func Run(ctx context.Context, in Input) (*Report, error) {
 			return nil, err
 		}
 	}
-	wts, err := in.Repo.Worktrees(ctx)
+	wts, err := listWorktrees(ctx, in.Repo)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +312,7 @@ func (s *sweep) unlanded(tip string) *int {
 // checkedOut reports whether any registered worktree has branch checked out,
 // read fresh because DeleteBranchAt does not look.
 func (s *sweep) checkedOut(branch string) (bool, error) {
-	wts, err := s.main.Worktrees(s.ctx)
+	wts, err := listWorktrees(s.ctx, s.main)
 	if err != nil {
 		return true, err
 	}
@@ -328,13 +329,41 @@ func realPath(p string) string {
 		return ""
 	}
 	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
+		return normPath(r)
 	}
-	return filepath.Clean(p)
+	return normPath(p)
+}
+
+// normPath turns git's forward-slash paths into the platform form.
+func normPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	return filepath.Clean(filepath.FromSlash(p))
+}
+
+// pathKey is the form two paths are compared in: normalised, and lower-cased
+// on Windows, where the file system ignores case.
+func pathKey(p string) string {
+	p = normPath(p)
+	if runtime.GOOS == "windows" {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
+// listWorktrees lists the worktrees with every path normalised on entry.
+func listWorktrees(ctx context.Context, r git.Repo) ([]git.Worktree, error) {
+	wts, err := r.Worktrees(ctx)
+	for i := range wts {
+		wts[i].Path = normPath(wts[i].Path)
+	}
+	return wts, err
 }
 
 // within reports whether p is root or below it.
 func within(p, root string) bool {
+	p, root = pathKey(p), pathKey(root)
 	return p == root || strings.HasPrefix(p, root+string(filepath.Separator))
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,9 @@ func TestRunErrorKeepsReport(t *testing.T) {
 }
 
 func TestRunLsofExitCodes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell-script lsof")
+	}
 	fake := func(t *testing.T, body string) {
 		t.Helper()
 		dir := t.TempDir()
@@ -129,5 +133,22 @@ func TestBuildDirParentSwappedForSymlink(t *testing.T) {
 	wantItem(t, rep, KindBuildDir, "target/wt-184", ActionKept, "symlink")
 	if !exists(filepath.Join(f.main, "target.bak", "wt-184", "out.o")) {
 		t.Fatal("folder content removed")
+	}
+}
+
+func TestPathNormalisation(t *testing.T) {
+	root := filepath.Join(string(filepath.Separator), "r", "main")
+	slash := filepath.ToSlash(root)
+	if normPath(slash) != root || normPath(root+"/") != root {
+		t.Fatalf("normPath: %q %q", normPath(slash), normPath(root+"/"))
+	}
+	if normPath("") != "" {
+		t.Fatal("empty path must stay empty")
+	}
+	if !within(slash+"/sub/x", root) || !within(root, slash) || within(slash+"x", root) {
+		t.Fatal("within must agree across slash forms")
+	}
+	if (pathKey(strings.ToUpper(root)) == pathKey(root)) != (runtime.GOOS == "windows") {
+		t.Fatal("pathKey case folding is for Windows only")
 	}
 }
