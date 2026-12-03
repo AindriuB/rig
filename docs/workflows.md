@@ -193,6 +193,23 @@ A `command` gate gets the task as JSON on standard input and has 30 seconds.
 `rig next` never runs one: it reports the move's `ok` as `null` and the gate
 as `"ok": null`, meaning "not run". Only `rig task move` runs them.
 
+To refuse a move to `merged` unless the commit landed on the default branch,
+gate it with `rig task landed`:
+
+```json
+{"command": ["rig", "task", "landed", "{slug}", "--sha", "{sha}"]}
+```
+
+The move must take `sha`. Offline, `rig task landed` proves a landing only by
+git ancestry, so this gate refuses every squash merge: only the forge can prove
+one. A repository that squash-merges needs `--online` in the argv:
+
+```json
+{"command": ["rig", "task", "landed", "{slug}", "--sha", "{sha}", "--online"]}
+```
+
+The forge answer has to arrive within the gate's 30 seconds.
+
 ### Fields, severities and counters
 
 Task fields have a type: `string`, `text`, `int`, `bool`, `list`, `enum`

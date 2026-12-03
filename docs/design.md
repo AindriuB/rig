@@ -142,6 +142,7 @@ anything in the tables below raises the major version.
 | `rig version` | 0 |
 | `rig update [--check] [--to <version>] [--json]` | 0 updated, or already current (with `--check`: no newer release, or the target is before 0.5.2); 1 refused (the latest release is older than the running rig, `--to` names a version before 0.5.2 or one that is not a version, or the binary's directory is not writable, or another update is in progress), or with `--check` a newer release exists; 2 a usage error (an extra argument, an unknown flag, or `--to` with no value), a network error, a failed check, or with `--check` a `--to` that is not a version |
 | `rig push <task\|branch> [--worktree <path>]` | 0 pushed; 1 git ran and the push failed; 2 refused, git push never started |
+| `rig clean [--apply] [--online] [--fetch] [--dropped] [--min-age <dur>] [--keep <branch>]... [--include-ignored] [--no-open-files-check] [--no-sizes] [--json] [--repo <dir>] [--branch <exact> [--sha <sha>]]` | 0 the run finished and nothing failed (kept items are not failures); 1 at least one item `failed` under `--apply` (the rest still run), or, with `--branch`, the target was kept or `--sha` did not match; 2 usage or environment error: not a git repo, unknown default branch, forge unreachable with `--online`, bad config, a bad `--min-age`, or `--sha` without `--branch` |
 | `rig pr view [<pr\|branch> \| --task <id>] [--json] [--repo <dir>]` | 0; 2 on any error, including no such pull request |
 | `rig pr checks [<pr\|branch> \| --task <id>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig pr list [--mine] [--head <branch>] [--state open\|closed\|merged] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
@@ -163,6 +164,7 @@ anything in the tables below raises the major version.
 | `rig task count <task> <counter> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig task drop <task> --reason <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]` | as `rig task move` to the workflow's drop state: 0 moved; 1 refused (no drop state, no transition into it, or a gate), nothing written; 2 on any error, including no `--reason` |
 | `rig task is <task> <state> [--repo <dir>]` | 0 the effective state is `<state>`; 1 it is not; 2 on any error |
+| `rig task landed <task> [--sha <sha>] [--online] [--json] [--repo <dir>]` | 0 landed; 1 not landed; 2 usage or any other error, including an unknown default branch, an unreachable forge under `--online`, and a `--sha` that is not a full commit id |
 | `rig task log <task> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]… [--json] [--repo <dir>]` | 0, also for a duplicate; 2 on any error |
 | `rig finding list <task> [--status <s>]… [--blocking] [--json] [--repo <dir>]` | 0; 2 on any error |
@@ -339,6 +341,80 @@ state, parent?, external?}`, where `state` is the effective state, `parent` is
 the parent's short id and `external` is `{kind, key}`; `findings` is `{open, byTask}`, with `byTask` mapping a task's
 short id to its open findings. `error` is set, and `tasks` empty, when the
 store could not be read.
+
+`rig task landed --json` is `{slug, sha, landed, proof}`, where `proof` is
+`ancestor` or `forge` when `landed` is true and empty otherwise; on exit 2 it
+also carries `error`.
+
+`rig clean --json` is always exactly one document, also on a refusal or an
+error (then `error` is set):
+`{repo, default, applied, checks: {openFiles}, items, freedBytes}`. `checks.openFiles` is
+`lsof`, `skipped` (`--no-open-files-check`) or `unavailable`. Each item is
+`{kind, path?, branch?, task?, tip?, proof?, action, reason?, message?, bytes?,
+ignored?, unlanded?}`:
+
+- `kind` is `worktree`, `branch`, `prunable` or `buildDir`; `action` is
+  `remove` or `keep` in a preview, and `removed`, `kept` or `failed` with
+  `--apply`.
+- `proof` is `ancestor`, `forge`, `dropped` or `recorded`.
+- `ignored` lists `{path, bytes?}` for the ignored files in a worktree;
+  `unlanded` is a dropped item's count of commits not on the default branch.
+- `freedBytes` is measured with `--apply` and estimated in a preview. `bytes`
+  and sizes are left out with `--no-sizes`.
+- A removed branch keeps its tip in `tip`, because deleting the branch also
+  deletes its reflog.
+
+`rig clean` previews by default and removes nothing without `--apply`. Reason
+codes for a kept item:
+
+- Worktrees and branches: `current-checkout`, `default-branch`, `not-rig-task`,
+  `detached`, `task-open`, `unproven`, `branch-unproven` (the worktree went, the
+  branch stays), `dropped` (without `--dropped`), `dirty`, `ignored-files`,
+  `locked`, `busy`, `recent`, `open-files`, `open-files-unknown`, `keep`,
+  `moved`, `checked-out` (the branch is checked out in a worktree, or in the
+  main checkout) and `git-refused` (git's own message is in `message`).
+- Stale worktree metadata (`prunable`): `prune-blocked`, and `locked`. A locked
+  worktree whose folder is missing is shown as a kept `locked` entry and is
+  never pruned.
+- Build folders: `owned`, `ambiguous`, `symlink`, `outside-checkout`,
+  `contains-worktree`, `tracked`, `not-ignored`, `recent`, `open-files` and
+  `open-files-unknown`.
+
+The open-files guard runs `lsof -n -P -F n` once per sweep, with a 30-second
+limit. Only exit 0 with output counts. Exit 1 with empty output means "unknown",
+and so does any other non-zero exit, a timeout or a missing `lsof`: the
+check is `unavailable` and every item is kept as `open-files-unknown` until
+`--no-open-files-check` is given. `lsof` only sees processes the user may inspect.
+
+**Build output config.** `clean.buildDirs` and `clean.disposable` widen what
+`rig clean` deletes, so they are read only from the global config
+(`~/.rig/config.json`), never from a repository's `.rig/config.json` (a repo
+file that sets them is ignored with a warning). The global file's per-repo
+`repos[...]` section may set them. Without them rig deletes no build
+folders and no ignored files, except when `--include-ignored` is passed.
+
+```json
+{ "clean": {
+    "buildDirs":  ["target/wt-{n}", "target/wt-{n}-*"],
+    "disposable": ["target/", "node_modules/"] } }
+```
+
+- `clean.disposable` lists ignored paths inside a worktree that may go with it,
+  relative to the worktree root. An entry ending in `/` covers that folder and
+  everything under it; any other entry matches one path exactly. `*` matches
+  within one path segment. Without a match, an ignored file keeps the worktree
+  (`ignored-files`) unless `--include-ignored` is given.
+- `clean.buildDirs` lists folders in the main checkout that belong to a task's
+  worktree. A pattern is relative: an absolute pattern or one with `..` is
+  rejected. `{n}` matches a run of digits, `{slug}` one path segment and `*`
+  anything within one segment, so `wt-{n}` matches `wt-21` but not `wt-214x`.
+- A worktree's keys are its folder name and the last segment of its branch; its
+  number is the leading digits of either (`spike/201-gpui-limits` is 201). A
+  folder is `owned` while any registered worktree matches it, rig task or not,
+  locked or kept. A folder that more than one worktree could own is `ambiguous`.
+- An unowned folder goes only if it is not a symlink, is inside the main
+  checkout, holds no tracked file, is git-ignored, has nothing newer than
+  `--min-age`, and has no open files. It needs no landing proof.
 
 `rig task start --json` is `{worktree, branch, base, baseSha, taskFile}`.
 `rig task finish --json` is `{merged: {branch, sha, base}, kept?: {worktree,
