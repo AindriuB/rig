@@ -163,6 +163,48 @@ func TestCleanExitCodes(t *testing.T) {
 	}
 }
 
+// An item that fails under --apply exits 1, with one JSON document.
+func TestCleanFailedItemExits1(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	e := newCleanEnv(t, cleanFlow(t, ""), false, false)
+	cfg := filepath.Join(e.env["HOME"], ".rig")
+	if err := os.MkdirAll(cfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "config.json"), []byte(`{"clean":{"buildDirs":["target/wt-{n}"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.repo, ".gitignore"), []byte("target/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A folder whose contents cannot be unlinked makes the removal fail.
+	locked := filepath.Join(e.repo, "target", "wt-7", "sub")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "out.o"), []byte("o"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	r := rig(t, e.repo, nil, e.env, append([]string{"clean", "--apply", "--json"}, cleanQuiet...)...)
+	doc := oneDoc(t, r.out)
+	failed := false
+	for _, it := range doc["items"].([]any) {
+		if m := it.(map[string]any); m["kind"] == "buildDir" && m["action"] == "failed" {
+			failed = true
+		}
+	}
+	if r.code != 1 || doc["error"] != nil || !failed {
+		t.Fatalf("failed removal: %+v", r)
+	}
+}
+
 func TestCleanUsageAndEnvironmentErrors(t *testing.T) {
 	e := newCleanEnv(t, cleanFlow(t, ""), false, false)
 	notRepo := t.TempDir()

@@ -67,12 +67,15 @@ func TestTaskLandedAsMergedGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("RIG_HOOK_REENTER", "1")
 	flow := cleanFlow(t, `["`+exe+`", "task", "landed", "{slug}", "--sha", "{sha}"]`)
+	// The gate child inherits this process's env: keep it off the real home.
+	t.Setenv("RIG_HOOK_REENTER", "1")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("RIG_WORKFLOW", flow)
 
 	e := newCleanEnv(t, flow, false, false)
 	r := e.move(t, "merged", "--sha", e.tip)
-	if r.code != 1 || !strings.Contains(r.errOut, "command") {
+	if r.code != 1 || !strings.Contains(r.errOut, "command") || !strings.Contains(r.errOut, "exited 1") {
 		t.Fatalf("unlanded sha: %+v", r)
 	}
 	gitc(t, e.repo, "push", "-q", "origin", "task/x:main")
