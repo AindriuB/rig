@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rig workflow show --tree` prints the workflow as an indented tree and `--graph` as a box-drawing graph. Each is exclusive with `--json` and with the other (exit 2) (#154, #155).
 - `rig workflow validate` now says where each problem is and what was probably meant: text output adds `(line N, column M)` and `did you mean "x"?`, and `--json` problems gain `line`, `column` and `suggestion` (omitted when they do not apply). A file that does not parse is still exit 2.
 - The workflow JSON Schema is published at `schema/workflow.schema.json` (`https://raw.githubusercontent.com/AindriuB/rig/main/schema/workflow.schema.json`), and a workflow file may carry a top-level `"$schema"` key, which rig accepts and ignores.
 - `rig task graph [--format text|mermaid|dot] [--all]` prints the tasks' `depends` links as a graph and flags missing dependencies and cycles (exit 1).
