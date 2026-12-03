@@ -141,7 +141,7 @@ func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
 func find(t *testing.T, r *Report, kind, key string) Item {
 	t.Helper()
 	for _, it := range r.Items {
-		if it.Kind == kind && (it.Path == key || it.Branch == key || strings.HasSuffix(it.Path, "/"+key)) {
+		if it.Kind == kind && (it.Path == key || it.Branch == key || filepath.Base(it.Path) == key) {
 			return it
 		}
 	}
