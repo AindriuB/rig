@@ -244,12 +244,27 @@ func (s *sweep) buildDir(f found, mainDir, realMain string, live []liveKeys, liv
 		return
 	}
 	s.hook(it)
-	if fi, err := os.Lstat(abs); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+	if !safeToRemove(mainDir, realMain, f.rel, rp) {
 		s.keep(it, "symlink", "the folder changed since listing")
 		return
 	}
-	if err := os.RemoveAll(abs); err != nil {
+	if err := os.RemoveAll(rp); err != nil {
 		it.Action, it.Message = ActionFailed, err.Error()
 	}
 	s.add(it)
+}
+
+// safeToRemove re-checks, just before removal, that no component from the main
+// checkout down is a symlink and that the folder still resolves to the listed
+// real path inside the checkout.
+func safeToRemove(mainDir, realMain, rel, listed string) bool {
+	cur := mainDir
+	for _, c := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, c)
+		if fi, err := os.Lstat(cur); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	real, err := filepath.EvalSymlinks(cur)
+	return err == nil && real == listed && real != realMain && within(real, realMain)
 }

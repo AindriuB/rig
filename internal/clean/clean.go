@@ -140,8 +140,9 @@ type sweep struct {
 	openPaths   []string
 }
 
-// Run sweeps the repository. A forge failure under Online is an error and
-// nothing has been changed by then.
+// Run sweeps the repository. A forge failure under Online is an error; under
+// Apply earlier items may already be removed, so the report so far comes back
+// with the error.
 func Run(ctx context.Context, in Input) (*Report, error) {
 	if in.Default == "" {
 		return nil, ErrNoDefault
@@ -181,10 +182,12 @@ func Run(ctx context.Context, in Input) (*Report, error) {
 		s.rep.Checks.OpenFiles = "skipped"
 	}
 	if err := s.worktrees(); err != nil {
-		return nil, err
+		s.finish()
+		return s.rep, err
 	}
 	if err := s.branches(); err != nil {
-		return nil, err
+		s.finish()
+		return s.rep, err
 	}
 	s.prune()
 	if !s.single {

@@ -126,6 +126,17 @@ func (s *sweep) recheck(w git.Worktree) (reason, msg string, ign []IgnoredPath) 
 		return "moved", "", nil
 	}
 	repo := git.Repo{Dir: w.Path}
+	// The worktree's own HEAD must still be the listed branch at the listed tip.
+	if b, err := repo.CurrentBranch(s.ctx); err != nil {
+		return "git-refused", err.Error(), nil
+	} else if b != w.Branch {
+		return "moved", "HEAD is no longer on " + w.Branch, nil
+	}
+	if h, ok, err := repo.ResolveRef(s.ctx, "HEAD"); err != nil {
+		return "git-refused", err.Error(), nil
+	} else if !ok || h != w.Head {
+		return "moved", "HEAD moved since listing", nil
+	}
 	if r, m := s.busyDirty(repo); r != "" {
 		return r, m, nil
 	}
@@ -337,6 +348,15 @@ func (s *sweep) prune() {
 		return
 	}
 	s.hook(Item{Kind: KindPrunable})
+	if !s.pruneSetUnchanged(ents) {
+		for i := range s.rep.Items {
+			if it := &s.rep.Items[i]; it.Kind == KindPrunable && it.Action == ActionRemoved {
+				it.Action, it.Reason = ActionKept, "prune-blocked"
+				it.Message = "the prunable set changed since listing"
+			}
+		}
+		return
+	}
 	if err := s.main.WorktreePrune(s.ctx); err != nil {
 		for i := range s.rep.Items {
 			if it := &s.rep.Items[i]; it.Kind == KindPrunable && it.Action == ActionRemoved {
@@ -344,6 +364,29 @@ func (s *sweep) prune() {
 			}
 		}
 	}
+}
+
+// pruneSetUnchanged re-lists and reports whether the prunable entries are
+// exactly the ones that were planned.
+func (s *sweep) pruneSetUnchanged(ents []git.Worktree) bool {
+	now, err := s.main.Worktrees(s.ctx)
+	if err != nil {
+		return false
+	}
+	want := map[string]bool{}
+	for _, w := range ents {
+		want[w.Path] = true
+	}
+	n := 0
+	for i, w := range now {
+		if i > 0 && w.Prunable {
+			if !want[w.Path] {
+				return false
+			}
+			n++
+		}
+	}
+	return n == len(want)
 }
 
 func nameOf(w git.Worktree) string {
