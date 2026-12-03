@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-03
+
 ### Added
 
 - `rig workflow show --tree` prints the workflow as an indented tree and `--graph` as a box-drawing graph. Each is exclusive with `--json` and with the other (exit 2) (#154, #155).
@@ -221,7 +223,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/AindriuB/rig/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/AindriuB/rig/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/AindriuB/rig/compare/v0.10.0...v1.0.0
 [0.10.0]: https://github.com/AindriuB/rig/compare/v0.9.0...v0.10.0
