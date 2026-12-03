@@ -265,6 +265,6 @@ func safeToRemove(mainDir, realMain, rel, listed string) bool {
 			return false
 		}
 	}
-	real, err := filepath.EvalSymlinks(cur)
-	return err == nil && real == listed && real != realMain && within(real, realMain)
+	resolved, err := filepath.EvalSymlinks(cur)
+	return err == nil && resolved == listed && resolved != realMain && within(resolved, realMain)
 }

@@ -48,6 +48,7 @@ func TestRunErrorKeepsReport(t *testing.T) {
 
 func TestRunLsofExitCodes(t *testing.T) {
 	fake := func(t *testing.T, body string) {
+		t.Helper()
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "lsof"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 			t.Fatal(err)
