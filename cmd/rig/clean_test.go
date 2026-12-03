@@ -52,7 +52,8 @@ func newCleanEnv(t *testing.T, flow string, onMain, stale bool) *cleanEnv {
 		t.Setenv(k, "t@example.com")
 	}
 	repo, _ := newRepo(t)
-	e := &cleanEnv{repo: repo, env: map[string]string{"RIG_WORKFLOW": flow, "HOME": t.TempDir()}}
+	home := t.TempDir()
+	e := &cleanEnv{repo: repo, env: map[string]string{"RIG_WORKFLOW": flow, "HOME": home, "USERPROFILE": home}}
 	e.wt = filepath.Join(filepath.Dir(repo), "wt-x")
 	gitc(t, repo, "worktree", "add", "-q", "-b", "task/x", e.wt)
 	if err := os.WriteFile(filepath.Join(e.wt, "f.txt"), []byte("x\n"), 0o644); err != nil {

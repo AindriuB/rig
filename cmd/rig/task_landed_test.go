@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -67,10 +68,16 @@ func TestTaskLandedAsMergedGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	flow := cleanFlow(t, `["`+exe+`", "task", "landed", "{slug}", "--sha", "{sha}"]`)
+	argv, err := json.Marshal([]string{exe, "task", "landed", "{slug}", "--sha", "{sha}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := cleanFlow(t, string(argv))
 	// The gate child inherits this process's env: keep it off the real home.
 	t.Setenv("RIG_HOOK_REENTER", "1")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("RIG_WORKFLOW", flow)
 
 	e := newCleanEnv(t, flow, false, false)
