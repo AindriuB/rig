@@ -24,6 +24,7 @@
 - `gh release download v<version> -D <dir>` to a temp dir, then `go run ./tools/rigsign verify <dir>` prints `verified 5 assets`.
 - `go install github.com/AindriuB/rig/cmd/rig@v<version>` in a temp `GOBIN`, then `rig version` prints `<version>`.
 - `GOPROXY=https://proxy.golang.org GOPRIVATE= GONOPROXY= go list -m github.com/AindriuB/rig@v<version>` prints `github.com/AindriuB/rig v<version>` (no fallback to direct).
+- `gh run list -R AindriuB/rig-site --event repository_dispatch -L 1 --json workflowName,createdAt` shows a `pages` run created after the release was published.
 
 ## If a step fails
 - Do not delete or move a pushed tag. Fix forward with `<version+patch>`.
