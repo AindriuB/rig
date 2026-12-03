@@ -30,6 +30,7 @@ var shortSections = []shortSection{
 	}},
 	{"Branches and pull requests:", []shortEntry{
 		{"rig push <task|branch>", "Push a task or record branch to origin"},
+		{"rig clean", "Remove stale worktrees, branches and build output"},
 		{"rig pr <subcommand>", "View, list, open and wait for pull requests"},
 	}},
 	{"Tracker:", []shortEntry{
