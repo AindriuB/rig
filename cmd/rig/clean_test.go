@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -166,8 +167,8 @@ func TestCleanExitCodes(t *testing.T) {
 
 // An item that fails under --apply exits 1, with one JSON document.
 func TestCleanFailedItemExits1(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permissions not enforced")
 	}
 	e := newCleanEnv(t, cleanFlow(t, ""), false, false)
 	cfg := filepath.Join(e.env["HOME"], ".rig")
