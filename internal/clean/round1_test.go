@@ -112,12 +112,12 @@ func TestBuildDirParentSwappedForSymlink(t *testing.T) {
 	in := f.input(Options{Apply: true, BuildDirs: patterns})
 	in.Hook = func(it Item) {
 		if it.Kind == KindBuildDir {
-			t := filepath.Join(f.main, "target")
-			if err := os.Rename(t, t+".bak"); err != nil {
-				panic(err)
+			dir := filepath.Join(f.main, "target")
+			if err := os.Rename(dir, dir+".bak"); err != nil {
+				t.Fatal(err)
 			}
-			if err := os.Symlink(t+".bak", t); err != nil {
-				panic(err)
+			if err := os.Symlink(dir+".bak", dir); err != nil {
+				t.Fatal(err)
 			}
 		}
 	}
