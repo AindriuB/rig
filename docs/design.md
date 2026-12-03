@@ -169,7 +169,7 @@ anything in the tables below raises the major version.
 | `rig finding set <task> <finding> --status <s> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig note add [<task>] --kind <k> --text <text> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig note list [<task>] [--kind <k>] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
-| `rig workflow show [--json] [--repo <dir>]` | 0; 2 on any error |
+| `rig workflow show [--tree \| --graph \| --json] [--repo <dir>]` | 0; 2 on any error, including more than one of `--tree`, `--graph` and `--json` |
 | `rig workflow validate [<file>] [--json] [--repo <dir>]` | 0 valid; 1 invalid; 2 on any error |
 | `rig workflow explain [<file>] [--json] [--repo <dir>]` | 0; 2 invalid file or any error |
 | `rig workflow try [<file>] [--json] [--repo <dir>]` | 0 every move can be taken, every state is reached and none is a dead end; 1 a move is unreachable, a state has no move reaching it or a non-final state has no way out; 2 on any error. Gates that need the outside world are assumed to pass and reported as `assumed` |

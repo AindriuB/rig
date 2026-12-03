@@ -20,6 +20,37 @@ A relative path is refused. rig never looks for a workflow inside a
 repository, so cloning a repository never makes rig run its programs.
 
 `rig workflow show` prints the workflow in effect and where it came from.
+`--tree` prints the states as an indented tree from the initial state, with
+each transition's guards in brackets, its counters in parentheses and the
+program that runs in the right-hand column. A `↩` marks a state already shown
+higher up. `--graph` prints a box-drawing graph of the same states, with the
+guards under each state and the edges that cross the picture listed at the
+end. The two flags and `--json` are mutually exclusive: giving more than one is
+exit 2. This is the start of `--tree` on the `kit-loop` workflow:
+
+```text
+planned (start)                                                   fanout
+├─ intake                                                         plan
+│  └─ planned [owns set, spec set] ↩
+├─ design                                                         design-review
+│  └─ design_review                                               revise-or-approve
+│     ├─ design (design_rounds += 1) [design_rounds < 1] ↩
+│     └─ approved [no open findings, takes sha]                   -  (final)
+…
+```
+
+and this is the start of `--graph`:
+
+```text
+      ● intake                                        plan
+      ⇅    ↓ owns set, spec set
+      ● planned  (start) ───────────────────────┬─┐   fanout
+      │    deps merged                          │ │
+┌─┬──▶● implementing ───────────────────────────┼─┼─┐ review  (implement_starts += 1)
+│ │   │    no open findings                     │ │ │
+│ │   ● reviewed ───────────────────────────────┼─┼─┤ verify
+…
+```
 `rig workflow validate [<file>]` checks a file, or the one in effect, and
 reports any task that is in a state the workflow does not have. It exits 0 when
 valid, 1 when invalid and 2 on an error. To see what a file does before you
