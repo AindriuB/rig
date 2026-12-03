@@ -77,6 +77,8 @@ func (a *app) task(ctx context.Context, args []string) int {
 		return a.taskStart(ctx, rest)
 	case "finish":
 		return a.taskFinish(ctx, rest)
+	case "landed":
+		return a.taskLanded(ctx, rest)
 	}
 	return a.groupHelp("task", args[0])
 }

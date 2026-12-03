@@ -100,6 +100,8 @@ Tasks:
       [--task-file <path>] [--json] [--repo <dir>]
   rig task finish <task>                    Merge a task's verified commit, remove worktree
       --sha <sha> [--json] [--repo <dir>]
+  rig task landed <task>                    Exit 0 when a task's commit is on the default branch
+      [--sha <sha>] [--online] [--json] [--repo <dir>]
   rig task is <task> <state>                Exit 0 when the task is in the given state
       [--repo <dir>]
   rig task log <task>                       Show a task's history
@@ -141,6 +143,10 @@ Planning:
 Branches and pull requests:
   rig push <task|branch>                    Push a task or record branch to origin
       [--worktree <path>]
+  rig clean                                 Remove stale worktrees, branches and build output
+      [--apply] [--online] [--fetch] [--dropped] [--min-age <dur>] [--keep <branch>]...
+      [--include-ignored] [--no-open-files-check] [--no-sizes] [--json] [--repo <dir>]
+      [--branch <exact> [--sha <sha>]]
   rig pr view                               Show a pull request
       [<pr|branch> | --task <id>] [--json] [--repo <dir>]
   rig pr list                               List pull requests
@@ -244,6 +250,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 	switch args[0] {
 	case "push":
 		return a.push(ctx, args[1:])
+	case "clean":
+		return a.cleanCmd(ctx, args[1:])
 	case "pr":
 		return a.pr(ctx, args[1:])
 	case "status":

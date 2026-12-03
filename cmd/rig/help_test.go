@@ -36,7 +36,7 @@ func TestHelpScreen(t *testing.T) {
 	}
 }
 
-// TestHelpScreenLayout: the short screen parses, has 18 entries matching the
+// TestHelpScreenLayout: the short screen parses, has 20 entries matching the
 // contract and fits in 100 columns (AC2).
 func TestHelpScreenLayout(t *testing.T) {
 	golden := readFile(t, "help.golden")
@@ -50,6 +50,7 @@ func TestHelpScreenLayout(t *testing.T) {
 		{head: "  rig context <task>", desc: "Print the context an agent needs for a task"},
 		{head: "  rig status", desc: "Show a summary of tasks by state"},
 		{head: "  rig push <task|branch>", desc: "Push a task or record branch to origin"},
+		{head: "  rig clean", desc: "Remove stale worktrees, branches and build output"},
 		{head: "  rig pr <subcommand>", desc: "View, list, open and wait for pull requests"},
 		{head: "  rig tracker <subcommand>", desc: "Pull, push, refresh and report tracker issues"},
 		{head: "  rig hooks <subcommand>", desc: "Start, deliver and inspect queued hooks"},
@@ -62,8 +63,8 @@ func TestHelpScreenLayout(t *testing.T) {
 		{head: "  rig version", desc: "Print the rig version"},
 		{head: "  rig help [<command> | --all]", desc: "Show a command's forms, or every command"},
 	}
-	if len(entries) != 19 || len(want) != 19 {
-		t.Fatalf("%d entries, want 19", len(entries))
+	if len(entries) != 20 || len(want) != 20 {
+		t.Fatalf("%d entries, want 20", len(entries))
 	}
 	for i, w := range want {
 		if strings.TrimRight(entries[i].head, " ") != w.head || entries[i].desc != w.desc {
@@ -96,8 +97,8 @@ func firstWords(t *testing.T) []string {
 // TestHelpCommand: every first word has command help on all three forms (AC4).
 func TestHelpCommand(t *testing.T) {
 	ws := firstWords(t)
-	if len(ws) != 18 {
-		t.Fatalf("%d first words, want 18: %v", len(ws), ws)
+	if len(ws) != 19 {
+		t.Fatalf("%d first words, want 19: %v", len(ws), ws)
 	}
 	for _, w := range ws {
 		want, ok := commandHelp(w)
