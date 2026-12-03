@@ -67,6 +67,8 @@ func (s *sweep) doWorktree(w git.Worktree) error {
 		it.Bytes, _ = dirStats(w.Path)
 	}
 	if !s.apply {
+		// Preview treats a planned removal as done, as --apply would after it succeeds.
+		s.removed[pathKey(rp)] = true
 		it.Action = ActionRemove
 		s.add(it)
 		s.settleBranch(it, v.strong)

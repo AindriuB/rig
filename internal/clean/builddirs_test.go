@@ -86,6 +86,17 @@ func TestBuildDirs(t *testing.T) {
 			t.Fatal("first worktree should be gone")
 		}
 	})
+	t.Run("preview agrees with apply on a planned worktree removal", func(t *testing.T) {
+		f := bd(t, "wt-7")
+		f.task("7-done", "merged")
+		rep := f.run(Options{BuildDirs: patterns})
+		wantItem(t, rep, KindWorktree, "7-done", ActionRemove, "")
+		wantItem(t, rep, KindBuildDir, "target/wt-7", ActionRemove, "")
+		f2 := bd(t, "wt-7")
+		d2 := f2.task("7-done", "merged")
+		f2.write(filepath.Join(d2, "new.txt"), "x")
+		wantItem(t, f2.run(Options{BuildDirs: patterns}), KindBuildDir, "target/wt-7", ActionKeep, "owned")
+	})
 	t.Run("not ignored", func(t *testing.T) {
 		f := bd(t)
 		f.write(filepath.Join(f.main, "build", "wt-5", "o"), "x")
