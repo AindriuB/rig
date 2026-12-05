@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/task"
 	"github.com/AindriuB/rig/internal/tracker"
@@ -23,7 +24,7 @@ func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, r
 	}
 	fields, err := task.ParseFieldArgs(w.wf, rawFields, false)
 	if err != nil {
-		return a.fail(cmd, "%v", err)
+		return a.fail(cmd, "%v", errcode.New(errcode.Usage, err))
 	}
 	// Before the tracker is read.
 	startState, err := intakeState(w.wf, state)

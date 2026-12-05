@@ -123,7 +123,7 @@ func (a *app) login(ctx context.Context, args []string) int {
 		return a.fail("login", "%v", err)
 	}
 	if len(pos) > 1 {
-		return a.fail("login", "expected at most one service, got %d arguments", len(pos))
+		return a.failUsage("login", "expected at most one service, got %d arguments", len(pos))
 	}
 	service := ""
 	if len(pos) == 1 {
@@ -132,17 +132,17 @@ func (a *app) login(ctx context.Context, args []string) int {
 	switch service {
 	case "", "github", "gitlab", "jira", "status":
 	default:
-		return a.fail("login", "unknown service: use github, gitlab, jira or status")
+		return a.failUsage("login", "unknown service: use github, gitlab, jira or status")
 	}
 	jiraFlags := *o.url != "" || *o.user != "" || *o.store != "" || *o.repo || *o.pat
 	if (service == "github" || service == "gitlab" || service == "status") && jiraFlags {
-		return a.fail("login", "--url, --user, --repo, --store and --token apply to jira only")
+		return a.failUsage("login", "--url, --user, --repo, --store and --token apply to jira only")
 	}
 	if *o.pat && *o.user != "" {
-		return a.fail("login", "--token stores a token with no user; drop --user")
+		return a.failUsage("login", "--token stores a token with no user; drop --user")
 	}
 	if *o.asJSON && service != "status" {
-		return a.fail("login", "--json applies to `rig login status` only")
+		return a.failUsage("login", "--json applies to `rig login status` only")
 	}
 
 	layers, root, remote, err := a.openConfig(ctx)
@@ -323,10 +323,10 @@ func (a *app) loginJira(ctx context.Context, layers *config.Layers, root string,
 		store = storeKeychain
 	case storeKeychain, storeFile:
 	default:
-		return a.fail("login", "--store must be keychain or file")
+		return a.failUsage("login", "--store must be keychain or file")
 	}
 	if store == storeFile && runtime.GOOS == "windows" {
-		return a.fail("login", "--store file is not offered on Windows, which has Credential Manager")
+		return a.failUsage("login", "--store file is not offered on Windows, which has Credential Manager")
 	}
 	// A tracker.url the repository supplies is never used: the shared check in
 	// internal/config hides it, and says why here before any site is named.
