@@ -25,6 +25,7 @@ func updateErr(s store.Store, ref string, kind string, data any) error {
 
 // Two concurrent claims on an unclaimed task: one wins, the other is held.
 func testConcurrentClaims(t *testing.T, s store.Store) {
+	t.Helper()
 	task := create(t, s, "race")
 	errs := make([]error, 2)
 	var wg sync.WaitGroup
@@ -55,6 +56,7 @@ func testConcurrentClaims(t *testing.T, s store.Store) {
 // After a take-over, events carrying the old claim id are refused and the
 // new id is accepted.
 func testTakeOverFences(t *testing.T, s store.Store) {
+	t.Helper()
 	task := create(t, s, "fence")
 	got := update(t, s, task.ID, []string{store.KindClaim}, store.ClaimData{Action: store.ClaimActionClaim, Holder: "a"})
 	oldID := got.Claim.ID

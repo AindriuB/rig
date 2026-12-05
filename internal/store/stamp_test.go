@@ -169,7 +169,7 @@ func TestStampClaimsAndEvals(t *testing.T) {
 				if err != nil || len(out) != len(tc.in) {
 					t.Fatalf("err = %v, out = %d, want written", err, len(out))
 				}
-			case tc.want == errPlain:
+			case errors.Is(tc.want, errPlain):
 				if err == nil || errors.Is(err, ErrClaimHeld) || errors.Is(err, ErrClaimSuperseded) {
 					t.Fatalf("err = %v, want a plain refusal", err)
 				}
