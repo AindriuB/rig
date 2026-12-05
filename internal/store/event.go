@@ -20,6 +20,8 @@ const (
 	KindTrackerSync   = eventlog.KindTrackerSync
 	KindTrackerReport = eventlog.KindTrackerReport
 	KindTrackerPush   = eventlog.KindTrackerPush
+	KindEval          = eventlog.KindEval
+	KindClaim         = eventlog.KindClaim
 )
 
 // Event is one line of a task log. Events are ordered by (Seq, ID); Seq counts
@@ -101,3 +103,30 @@ type FindingStatusData = eventlog.FindingStatusData
 
 // NoteData records a note. The store fills ID and Short when they are empty.
 type NoteData = eventlog.NoteData
+
+// Claim actions.
+const (
+	ClaimActionClaim    = eventlog.ClaimActionClaim
+	ClaimActionTakeOver = eventlog.ClaimActionTakeOver
+	ClaimActionRelease  = eventlog.ClaimActionRelease
+)
+
+// EvalData records an evaluation result bound to a commit. The store fills ID
+// and Short when they are empty. Claim, when set, fences the write.
+type EvalData = eventlog.EvalData
+
+// Eval is an evaluation result on a task.
+type Eval = eventlog.Eval
+
+// Flake records a test that failed and was dispositioned in an eval.
+type Flake = eventlog.Flake
+
+// Skip records skipped tests and why.
+type Skip = eventlog.Skip
+
+// ClaimData claims, takes over or releases a task. The store fills ID when
+// it is empty on a claim or take-over.
+type ClaimData = eventlog.ClaimData
+
+// Claim is a task's current claim.
+type Claim = eventlog.Claim

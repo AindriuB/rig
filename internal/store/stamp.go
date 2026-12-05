@@ -78,6 +78,14 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 	o = o.WithDefaults()
 	task, findings, notes, _ := Fold(log)
 	linked := task.External != nil
+	claim := ""
+	if task.Claim != nil {
+		claim = task.Claim.ID
+	}
+	evalShort := map[string]bool{}
+	for _, x := range task.Evals {
+		evalShort[x.Short] = true
+	}
 	findingShort := map[string]bool{}
 	for _, f := range findings {
 		findingShort[f.Short] = true
@@ -105,7 +113,7 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 				if d.To == "" {
 					return errors.New("no target state")
 				}
-				return nil
+				return fenced(d.Claim, claim)
 			})
 		case KindField:
 			err = check(e, func(d *FieldData) error {
@@ -122,7 +130,7 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 				if d.Counter == "" {
 					return errors.New("no counter name")
 				}
-				return nil
+				return fenced(d.Claim, claim)
 			})
 		case KindParent:
 			err = check(e, func(*ParentData) error { return nil })
@@ -179,6 +187,9 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 				if d.Summary == "" {
 					return errors.New("no summary")
 				}
+				if err := checkSha(d.Sha); err != nil {
+					return err
+				}
 				if d.ID == "" {
 					d.ID = e.ID
 				}
@@ -209,6 +220,9 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 				if d.Text == "" {
 					return errors.New("no text")
 				}
+				if err := checkSha(d.Sha); err != nil {
+					return err
+				}
 				if d.ID == "" {
 					d.ID = e.ID
 				}
@@ -216,6 +230,61 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 					d.Short = ShortID(NotePrefix, d.ID, func(s string) bool { return noteShort[s] })
 				}
 				noteShort[d.Short] = true
+				return nil
+			})
+		case KindEval:
+			e.Data, err = rewrite(e, func(d *EvalData) error {
+				if d.Stage == "" || d.Verdict == "" {
+					return errors.New("no stage or verdict")
+				}
+				if d.Sha == "" {
+					return errors.New("no sha")
+				}
+				if err := checkSha(d.Sha); err != nil {
+					return err
+				}
+				if err := fenced(d.Claim, claim); err != nil {
+					return err
+				}
+				if d.ID == "" {
+					d.ID = e.ID
+				}
+				if d.Short == "" {
+					d.Short = ShortID(EvalPrefix, d.ID, func(s string) bool { return evalShort[s] })
+				}
+				evalShort[d.Short] = true
+				return nil
+			})
+		case KindClaim:
+			e.Data, err = rewrite(e, func(d *ClaimData) error {
+				switch d.Action {
+				case ClaimActionClaim:
+					if d.Holder == "" {
+						return errors.New("no holder")
+					}
+					if claim != "" && d.Prev != claim {
+						return ErrClaimHeld
+					}
+				case ClaimActionTakeOver:
+					if d.Holder == "" {
+						return errors.New("no holder")
+					}
+					if claim == "" || d.Prev != claim {
+						return ErrClaimSuperseded
+					}
+				case ClaimActionRelease:
+					if d.ID != claim {
+						return ErrClaimSuperseded
+					}
+					claim = ""
+					return nil
+				default:
+					return fmt.Errorf("unknown action %q", d.Action)
+				}
+				if d.ID == "" {
+					d.ID = e.ID
+				}
+				claim = d.ID
 				return nil
 			})
 		default:
@@ -227,6 +296,31 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+// fenced refuses a write that carries a claim id other than the current one.
+// An empty id is unfenced.
+func fenced(id, current string) error {
+	if id != "" && id != current {
+		return ErrClaimSuperseded
+	}
+	return nil
+}
+
+// checkSha accepts an empty sha or a full lowercase hex object id.
+func checkSha(s string) error {
+	if s == "" {
+		return nil
+	}
+	if len(s) != 40 && len(s) != 64 {
+		return fmt.Errorf("sha %q is not 40 or 64 hex digits", s)
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return fmt.Errorf("sha %q is not lowercase hex", s)
+		}
+	}
+	return nil
 }
 
 // check decodes e's payload into a T and runs valid on it.
