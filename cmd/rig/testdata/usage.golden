@@ -145,3 +145,5 @@ Setup:
   rig update                                Update rig to the latest release
       [--check] [--to <version>] [--json]
   rig version                               Print the rig version
+  rig features                              List what this rig can do, by name
+      [--json]

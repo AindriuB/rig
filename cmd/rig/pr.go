@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/forge"
 	"github.com/AindriuB/rig/internal/git"
 )
@@ -103,7 +104,7 @@ func (a *app) lookup(ctx context.Context, cmd string, args []string) (pr forge.P
 	}
 	f, err := a.forge(ctx, dir)
 	if err != nil {
-		return pr, false, a.fail(cmd, "%v", err)
+		return pr, false, a.failCode(errcode.ForgeUnavailable, cmd, "%v", err)
 	}
 	pr, err = f.ViewPR(ctx, ref)
 	if errors.Is(err, forge.ErrNotFound) {
@@ -113,7 +114,7 @@ func (a *app) lookup(ctx context.Context, cmd string, args []string) (pr forge.P
 		return pr, false, a.fail(cmd, "no pull request for %s", ref)
 	}
 	if err != nil {
-		return pr, false, a.fail(cmd, "%v", err)
+		return pr, false, a.failCode(errcode.ForgeUnavailable, cmd, "%v", err)
 	}
 	return pr, *jsonOut, 0
 }
@@ -205,11 +206,11 @@ func (a *app) prList(ctx context.Context, args []string) int {
 	}
 	f, err := a.forge(ctx, dir)
 	if err != nil {
-		return a.fail("pr list", "%v", err)
+		return a.failCode(errcode.ForgeUnavailable, "pr list", "%v", err)
 	}
 	prs, err := f.ListPRs(ctx, opts)
 	if err != nil {
-		return a.fail("pr list", "%v", err)
+		return a.failCode(errcode.ForgeUnavailable, "pr list", "%v", err)
 	}
 	if *jsonOut {
 		out := make([]prOut, 0, len(prs))
@@ -254,11 +255,11 @@ func (a *app) prOpen(ctx context.Context, args []string) int {
 	}
 	f, err := a.forge(ctx, dir)
 	if err != nil {
-		return a.fail("pr open", "%v", err)
+		return a.failCode(errcode.ForgeUnavailable, "pr open", "%v", err)
 	}
 	pr, err := f.CreatePR(ctx, forge.CreatePRInput{Head: *head, Base: *base, Title: *title, Body: *body, Draft: *draft})
 	if err != nil {
-		return a.fail("pr open", "%v", err)
+		return a.failCode(errcode.ForgeUnavailable, "pr open", "%v", err)
 	}
 	_, _ = fmt.Fprintf(a.stdout, "#%d  %s\n", pr.Number, pr.URL)
 	return 0

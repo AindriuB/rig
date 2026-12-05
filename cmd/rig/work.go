@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/AindriuB/rig/internal/config"
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/gitref"
@@ -144,6 +145,9 @@ func (w *work) env() workflow.Env {
 type refusal struct {
 	reason string
 	gates  []workflow.GateResult
+	// code is why it was refused; empty is errcode.Other. task is its slug.
+	code errcode.Code
+	task string
 }
 
 func (r *refusal) Error() string { return r.reason }
@@ -204,20 +208,24 @@ func (w *work) moveOnce(ctx context.Context, ref, to string, args workflow.Args)
 
 	if to == workflow.Previous {
 		if t.Previous == "" {
-			return moveResult{}, &refusal{reason: fmt.Sprintf("%s has no previous state", t.Short)}
+			return moveResult{}, &refusal{reason: fmt.Sprintf("%s has no previous state", t.Short), code: errcode.NoTransition, task: t.Slug}
 		}
 		to = t.Previous
 	}
 	tr, found := pickTransition(w.wf.Transitions(from), to, t.Previous)
 	if !found {
-		return moveResult{}, &refusal{reason: fmt.Sprintf("no transition from %s to %s", from, to)}
+		return moveResult{}, &refusal{reason: fmt.Sprintf("no transition from %s to %s", from, to), code: errcode.NoTransition, task: t.Slug}
 	}
 
 	env, deps := w.recordingEnv()
 	gates := w.wf.Check(ctx, env, t, findings, tr, args)
 	for _, g := range gates {
 		if !g.OK {
-			return moveResult{}, &refusal{reason: fmt.Sprintf("%s → %s refused by its gates", from, to), gates: gates}
+			code := errcode.GateRefused
+			if len(w.wf.Validate()) > 0 {
+				code = errcode.WorkflowInvalid
+			}
+			return moveResult{}, &refusal{reason: fmt.Sprintf("%s → %s refused by its gates", from, to), gates: gates, code: code, task: t.Slug}
 		}
 	}
 
@@ -384,6 +392,11 @@ func (a *app) storeFail(cmd string, err error) int {
 				_, _ = fmt.Fprintf(a.stderr, "  %s: %s\n", g.Gate, g.Message)
 			}
 		}
+		code := r.code
+		if code == "" {
+			code = errcode.Other
+		}
+		a.printErrorDoc(errBody{Code: code, Message: r.reason, Task: r.task, Gates: r.gates})
 		return 1
 	}
 	return a.fail(cmd, "%v", err)

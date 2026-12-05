@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/AindriuB/rig/internal/config"
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/forge"
 	"github.com/AindriuB/rig/internal/forge/github"
 	"github.com/AindriuB/rig/internal/forge/gitlab"
@@ -118,7 +119,7 @@ func selectForgeWith(home func() (string, error)) func(context.Context, string) 
 	return func(ctx context.Context, dir string) (forge.Forge, error) {
 		kind, err := forgeKind(ctx, dir, home)
 		if err != nil {
-			return nil, err
+			return nil, errcode.New(errcode.ForgeUnavailable, err)
 		}
 		switch kind {
 		case forge.GitHub:
@@ -126,6 +127,6 @@ func selectForgeWith(home func() (string, error)) func(context.Context, string) 
 		case forge.GitLab:
 			return gitlab.New(dir), nil
 		}
-		return nil, fmt.Errorf("no adapter for forge %q in this build", kind)
+		return nil, errcode.New(errcode.ForgeUnavailable, fmt.Errorf("no adapter for forge %q in this build", kind))
 	}
 }

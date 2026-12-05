@@ -62,6 +62,8 @@ type app struct {
 	stderrTTY func() bool
 	// autoRun is the update.auto pass; nil is selfupdate.Auto.
 	autoRun func(context.Context, selfupdate.AutoOptions)
+	// jsonErr says a failure of this run is also printed as a JSON document.
+	jsonErr bool
 }
 
 const usage = `usage: rig <command>
@@ -211,6 +213,8 @@ Setup:
   rig update                                Update rig to the latest release
       [--check] [--to <version>] [--json]
   rig version                               Print the rig version
+  rig features                              List what this rig can do, by name
+      [--json]
 `
 
 func main() {
@@ -233,6 +237,7 @@ func (a *app) run(ctx context.Context, args []string) int {
 	// stamp one run's events with another run's flag.
 	a.actorFlag = ""
 	a.onceKey, a.onceJSON = "", false
+	a.jsonErr = len(args) > 0 && machineOutput(args) && !ownsErrorDoc(args)
 	// Only the Windows swap leaves <rig>.old; elsewhere it is the user's file.
 	if a.goos == "windows" || (a.goos == "" && runtime.GOOS == "windows") {
 		cleanupOld(a.executable)
@@ -284,6 +289,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.logout(ctx, args[1:])
 	case "update":
 		return a.update(ctx, args[1:])
+	case "features":
+		return a.features(args[1:])
 	case "version", "--version":
 		if len(args) > 1 {
 			_, _ = fmt.Fprintln(a.stderr, "usage: rig version")
@@ -298,8 +305,12 @@ func (a *app) run(ctx context.Context, args []string) int {
 	return 2
 }
 
-// fail prints "rig <cmd>: message" and returns exit code 2.
+// fail prints "rig <cmd>: message" and returns exit code 2. With --json it
+// also prints the failure document; its code comes from the arguments.
 func (a *app) fail(cmd, format string, args ...any) int {
-	_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, fmt.Sprintf(format, args...))
+	msg := fmt.Sprintf(format, args...)
+	_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, msg)
+	code, details := classify(msg, args)
+	a.printErrorDoc(errBody{Code: code, Message: msg, Details: details})
 	return 2
 }

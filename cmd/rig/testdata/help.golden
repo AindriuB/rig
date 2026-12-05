@@ -32,6 +32,7 @@ Setup:
   rig logout <service>                      Log out of jira; github/gitlab print the gh/glab command
   rig update                                Update rig to the latest release
   rig version                               Print the rig version
+  rig features                              List what this rig can do, by name
 
 Help:
   rig help [<command> | --all]              Show a command's forms, or every command

@@ -61,10 +61,11 @@ func TestHelpScreenLayout(t *testing.T) {
 		{head: "  rig logout <service>", desc: "Log out of jira; github/gitlab print the gh/glab command"},
 		{head: "  rig update", desc: "Update rig to the latest release"},
 		{head: "  rig version", desc: "Print the rig version"},
+		{head: "  rig features", desc: "List what this rig can do, by name"},
 		{head: "  rig help [<command> | --all]", desc: "Show a command's forms, or every command"},
 	}
-	if len(entries) != 20 || len(want) != 20 {
-		t.Fatalf("%d entries, want 20", len(entries))
+	if len(entries) != 21 || len(want) != 21 {
+		t.Fatalf("%d entries, want 21", len(entries))
 	}
 	for i, w := range want {
 		if strings.TrimRight(entries[i].head, " ") != w.head || entries[i].desc != w.desc {
@@ -97,8 +98,8 @@ func firstWords(t *testing.T) []string {
 // TestHelpCommand: every first word has command help on all three forms (AC4).
 func TestHelpCommand(t *testing.T) {
 	ws := firstWords(t)
-	if len(ws) != 19 {
-		t.Fatalf("%d first words, want 19: %v", len(ws), ws)
+	if len(ws) != 20 {
+		t.Fatalf("%d first words, want 20: %v", len(ws), ws)
 	}
 	for _, w := range ws {
 		want, ok := commandHelp(w)
