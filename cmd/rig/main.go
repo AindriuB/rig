@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/forge"
 	"github.com/AindriuB/rig/internal/proc"
 	"github.com/AindriuB/rig/internal/secret"
@@ -302,6 +303,7 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.help(args[1:])
 	}
 	_, _ = fmt.Fprintf(a.stderr, "rig: unknown command %q\n%s", args[0], shortUsage())
+	a.printErrorDoc(errBody{Code: errcode.Usage, Message: fmt.Sprintf("unknown command %q", args[0])})
 	return 2
 }
 
