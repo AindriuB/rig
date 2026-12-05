@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/AindriuB/rig/internal/proc"
 )
 
 func writeLease(t *testing.T, dir, hook string, h Holder) {
@@ -20,7 +22,7 @@ func writeLease(t *testing.T, dir, hook string, h Holder) {
 
 func ownStart(t *testing.T) uint64 {
 	t.Helper()
-	s, ok, err := processStart(os.Getpid())
+	s, ok, err := proc.StartTime(os.Getpid())
 	if err != nil || !ok {
 		t.Fatalf("own start: %v %v", ok, err)
 	}
@@ -71,7 +73,7 @@ func TestAC4ExitedChildIsTakenOver(t *testing.T) {
 	pid := cmd.Process.Pid
 	var start uint64
 	for i := 0; i < 100; i++ {
-		s, ok, err := processStart(pid)
+		s, ok, err := proc.StartTime(pid)
 		if err == nil && ok {
 			start = s
 			break
@@ -89,7 +91,7 @@ func TestAC4ExitedChildIsTakenOver(t *testing.T) {
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	// Not reaped yet: processStart of the killed child returns start 0
+	// Not reaped yet: proc.StartTime of the killed child returns start 0
 	// (its dead-process check: zombie or exited), so the lease's recorded
 	// start no longer matches and Beat reports not live. Disabling that
 	// check makes the dead child report its real start, and this fails.

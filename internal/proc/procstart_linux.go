@@ -1,4 +1,4 @@
-package hookstate
+package proc
 
 import (
 	"fmt"
@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// processStart returns pid's start time (clock ticks since boot) and whether
+// StartTime returns pid's start time (clock ticks since boot) and whether
 // the process exists.
-func processStart(pid int) (uint64, bool, error) {
+func StartTime(pid int) (uint64, bool, error) {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if os.IsNotExist(err) {
 		return 0, false, nil
