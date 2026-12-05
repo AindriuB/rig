@@ -2,7 +2,9 @@ package gitref
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/store"
@@ -279,4 +281,50 @@ func TestFeedBaselineNoReadableAncestorLeavesLogOut(t *testing.T) {
 func parseLogEvents(raw []byte) []store.Event {
 	e, _ := parseLog(raw)
 	return e
+}
+
+func TestFeedInterleavesTasksByTime(t *testing.T) {
+	repo := newRepo(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := newStore(repo, store.Options{Actor: "tester", Now: func() time.Time { return now }})
+	tick := func() { now = now.Add(time.Minute) }
+	move := func(id string) {
+		tick()
+		if _, err := s.Update(ctx, id, func(store.Task, []store.Finding) ([]store.Event, error) {
+			e, err := store.NewEvent(store.KindTransition, store.TransitionData{From: "todo", To: "doing"})
+			return []store.Event{e}, err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick()
+	a, err := s.CreateTask(ctx, store.NewTask{Slug: "a", Initial: "todo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick()
+	b, err := s.CreateTask(ctx, store.NewTask{Slug: "b", Initial: "todo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	move(a.ID)
+	move(b.ID)
+	order := func() string {
+		res, err := s.Feed(ctx, store.NewCursor())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, it := range res.Items {
+			out = append(out, it.Task.Slug+":"+string(it.Event.Kind))
+		}
+		return strings.Join(out, " ")
+	}
+	want := "a:created b:created a:transition b:transition"
+	if got := order(); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := order(); got != want {
+		t.Fatalf("second call: got %q", got)
+	}
 }

@@ -14,10 +14,13 @@ var _ store.Feeder = (*Store)(nil)
 // save once they are delivered. A nil cur (the baseline) returns no items and
 // records each readable log at its tip, and a log with unreadable lines at its
 // newest readable first-parent ancestor, or not at all when there is none.
-// Only logs whose tip moved since cur are read. Within a log, items come in
-// (seq, id) order; there is no order across logs. Outside the baseline a log
-// with lines that did not parse is held: it delivers nothing past its cursor,
-// and its cursor entry stays as it was.
+// Only logs whose tip moved since cur are read. Items come in global time
+// order: within a log in write order, even if a later event has an earlier
+// time; across logs by event time, with equal times going to the lower ref
+// name (notes before tasks, tasks by id). The order is the same on every call
+// over the same refs and cursor. Outside the baseline a log with lines that
+// did not parse is held: it delivers nothing past its cursor, and its cursor
+// entry stays as it was.
 func (s *Store) Feed(ctx context.Context, cur *store.Cursor) (store.FeedResult, error) {
 	if err := ctx.Err(); err != nil {
 		return store.FeedResult{}, err
@@ -56,6 +59,7 @@ func (s *Store) Feed(ctx context.Context, cur *store.Cursor) (store.FeedResult, 
 	if err != nil {
 		return store.FeedResult{}, fmt.Errorf("read store: %w", err)
 	}
+	var runs []store.FeedRun
 	for i, name := range changed {
 		if blobs[i].Missing {
 			return store.FeedResult{}, fmt.Errorf("read store: %s has no %s", name, LogFile)
@@ -93,16 +97,19 @@ func (s *Store) Feed(ctx context.Context, cur *store.Cursor) (store.FeedResult, 
 		if seen {
 			start = min(old.Count, len(events))
 		}
+		run := store.FeedRun{Ref: name}
 		for j := start; j < len(events); j++ {
 			item := store.FeedItem{Event: events[j]}
 			if name != NotesRef {
 				t, _, _, _ := store.Fold(events[:j+1])
 				item.Task = &t
 			}
-			res.Items = append(res.Items, item)
+			run.Items = append(run.Items, item)
 		}
+		runs = append(runs, run)
 		next.Logs[name] = store.LogPos{Tip: tips[name], Count: len(events)}
 	}
+	res.Items = store.MergeFeed(runs)
 	return res, nil
 }
 
