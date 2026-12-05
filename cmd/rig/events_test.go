@@ -515,3 +515,67 @@ func TestEventsFollowBaselineHeldStaysHeld(t *testing.T) {
 		t.Errorf("released while still unreadable: %q", s)
 	}
 }
+
+// errCode decodes the one --json error document in out.
+func errCode(t *testing.T, out string) string {
+	t.Helper()
+	var doc struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout %q is not one document: %v", out, err)
+	}
+	return doc.Error.Code
+}
+
+// noCursors fails if the named-cursor folder exists.
+func (e *evEnv) noCursors() {
+	e.t.Helper()
+	if _, err := os.Stat(filepath.Join(e.repo, ".git", "rig", "cursors")); err == nil {
+		e.t.Errorf("cursors folder exists")
+	}
+}
+
+// AC7: any two cursor flags are a usage error that writes nothing.
+func TestEventsCursorFlagsExclusive(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	c := filepath.Join(t.TempDir(), "c")
+	for _, args := range [][]string{
+		{"--cursor", "w", "--cursor-file", c},
+		{"--cursor", "w", "--since", c},
+		{"--cursor-file", c, "--since", c},
+		{"--cursor", "w", "--cursor-file", c, "--since", c},
+	} {
+		r := e.events(append(args, "--json", "--from-start")...)
+		if r.code != 2 || errCode(t, r.out) != "usage" {
+			t.Errorf("%v: %+v", args, r)
+		}
+		if _, err := os.Stat(c); err == nil {
+			t.Errorf("%v: wrote the cursor file", args)
+		}
+	}
+	e.noCursors()
+}
+
+// AC8: a bad cursor name is a usage error and creates nothing.
+func TestEventsCursorBadName(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	for _, name := range []string{"../x", "A", "a/b", strings.Repeat("a", 41)} {
+		r := e.events("--cursor", name, "--json", "--from-start")
+		if r.code != 2 || errCode(t, r.out) != "usage" {
+			t.Errorf("%q: %+v", name, r)
+		}
+	}
+	if r := e.events("--cursor=-x", "--json", "--from-start"); r.code != 2 || errCode(t, r.out) != "usage" {
+		t.Errorf("-x: %+v", r)
+	}
+	e.noCursors()
+	// A well-formed name is accepted.
+	if r := e.events("--cursor", "ok-1", "--json"); r.code != 0 {
+		t.Errorf("valid name: %+v", r)
+	}
+}
