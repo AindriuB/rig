@@ -59,7 +59,7 @@ func TestJSONErrorDocument(t *testing.T) {
 		{"usage", []string{"task", "show"}, "", "usage", 2},
 		{"unknown option", []string{"task", "show", "r", "--bogus"}, "", "usage", 2},
 		{"bad pr state", []string{"pr", "list", "--state", "bogus"}, "", "usage", 2},
-		{"actor value", []string{"task", "show", "r", "--actor", ""}, "", "usage", 2},
+		{"actor value", []string{"task", "set", "r", "--field", "x=y", "--actor", ""}, "", "usage", 2},
 		{"format value", []string{"task", "show", "r", "--format", "bogus"}, "", "usage", 2},
 		{"field value", []string{"task", "set", "r", "--field", "nope"}, "", "usage", 2},
 		{"task new --from field", []string{"task", "new", "--from", "X-1", "--field", "nope"}, "", "usage", 2},
@@ -82,7 +82,7 @@ func TestJSONErrorDocument(t *testing.T) {
 			if r.code != c.exit || plain.code != c.exit || plain.out != "" {
 				t.Fatalf("exit %d / %d, plain stdout %q, want exit %d", r.code, plain.code, plain.out, c.exit)
 			}
-			if !strings.Contains(r.errOut, strings.TrimPrefix(plain.errOut, "rig ")[:8]) {
+			if r.errOut != plain.errOut {
 				t.Errorf("stderr changed: %q vs %q", r.errOut, plain.errOut)
 			}
 			doc := errDoc(t, r)
