@@ -87,9 +87,10 @@ func MergeFeed(runs []FeedRun) []FeedItem {
 
 // Feeder is a Store that can list events across all tasks. Feed returns one
 // scan's items in global time order: within a log in write order, across logs
-// by event time with ties going to the lower ref name (see MergeFeed). Feed with a nil
-// cursor returns no items and records each readable log at its tip, and a log
-// with unreadable lines at its newest readable ancestor, or not at all.
+// by event time with ties going to the lower ref name (see MergeFeed). Feed
+// with a nil cursor returns no items and records each readable log at its tip,
+// and a log with unreadable lines at its newest readable ancestor, or not at
+// all.
 type Feeder interface {
 	Feed(ctx context.Context, cur *Cursor) (FeedResult, error)
 }

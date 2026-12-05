@@ -18,9 +18,9 @@ var _ store.Feeder = (*Store)(nil)
 // order: within a log in write order, even if a later event has an earlier
 // time; across logs by event time, with equal times going to the lower ref
 // name (notes before tasks, tasks by id). The order is the same on every call
-// over the same refs and cursor. Outside the baseline a log
-// with lines that did not parse is held: it delivers nothing past its cursor,
-// and its cursor entry stays as it was.
+// over the same refs and cursor. Outside the baseline a log with lines that
+// did not parse is held: it delivers nothing past its cursor, and its cursor
+// entry stays as it was.
 func (s *Store) Feed(ctx context.Context, cur *store.Cursor) (store.FeedResult, error) {
 	if err := ctx.Err(); err != nil {
 		return store.FeedResult{}, err
