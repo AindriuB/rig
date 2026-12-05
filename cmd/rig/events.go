@@ -125,8 +125,10 @@ func (a *app) events(ctx context.Context, args []string) int {
 		}
 		cur = res.Next
 		if save {
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return a.fail("events", "%v", err)
+			if *cursorName != "" {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					return a.fail("events", "%v", err)
+				}
 			}
 			if err := cur.Save(path); err != nil {
 				return a.fail("events", "%v", err)

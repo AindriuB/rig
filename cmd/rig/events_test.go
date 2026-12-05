@@ -297,6 +297,19 @@ func TestEventsCursorFileResumes(t *testing.T) {
 	}
 }
 
+func TestEventsCursorFileMissingDirFails(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	dir := filepath.Join(t.TempDir(), "missing")
+	c := filepath.Join(dir, "deeper", "c")
+	if r := e.events("--cursor-file", c, "--from-start"); r.code != 2 {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatalf("--cursor-file created %s", dir)
+	}
+}
+
 func TestEventsDelayedTransitionState(t *testing.T) {
 	e := newEventsEnv(t)
 	e.newTask("a")
