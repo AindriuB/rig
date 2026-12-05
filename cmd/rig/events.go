@@ -114,7 +114,11 @@ func (a *app) events(ctx context.Context, args []string) int {
 			}
 		}
 		held = now
-		for _, it := range res.Items {
+		items := res.Items
+		if recent && len(items) > recentEvents {
+			items = items[len(items)-recentEvents:]
+		}
+		for _, it := range items {
 			if err := a.printEvent(w.wf, it, *jsonOut); err != nil {
 				return a.fail("events", "%v", err)
 			}
