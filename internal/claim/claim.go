@@ -92,19 +92,23 @@ func MachineID(dir string) (string, error) {
 			return "", err
 		}
 		id := hex.EncodeToString(raw[:])
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if os.IsExist(err) {
-			continue
-		}
+		tmp, err := os.CreateTemp(dir, "machine-id-*.tmp")
 		if err != nil {
 			return "", err
 		}
-		_, werr := f.WriteString(id)
-		if cerr := f.Close(); werr == nil {
+		_, werr := tmp.WriteString(id)
+		if cerr := tmp.Close(); werr == nil {
 			werr = cerr
 		}
+		// Link publishes the complete file or fails with EEXIST, so no reader sees it empty.
+		if werr == nil {
+			werr = os.Link(tmp.Name(), path)
+		}
+		_ = os.Remove(tmp.Name())
+		if os.IsExist(werr) {
+			continue
+		}
 		if werr != nil {
-			_ = os.Remove(path)
 			return "", werr
 		}
 		return id, nil
