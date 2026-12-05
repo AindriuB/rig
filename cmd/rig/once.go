@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/store"
 )
 
@@ -33,12 +33,12 @@ func (a *app) onceFlag(fs *flagSet, cmd string, args []string) func() error {
 			}
 			v := strings.TrimSpace(*once)
 			if v == "" {
-				return errors.New("--once must not be empty")
+				return errcode.Usagef("--once must not be empty")
 			}
 			if strings.IndexFunc(v, func(r rune) bool {
 				return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 			}) >= 0 {
-				return errors.New("--once must not contain control, format or line-separator characters")
+				return errcode.Usagef("--once must not contain control, format or line-separator characters")
 			}
 			a.onceKey = v
 			return nil

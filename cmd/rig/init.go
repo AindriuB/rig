@@ -43,14 +43,14 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 		return a.fail(cmd, "%v", err)
 	}
 	if len(pos) > 0 {
-		return a.fail(cmd, "unexpected argument %q", pos[0])
+		return a.failUsage(cmd, "unexpected argument %q", pos[0])
 	}
 	data, ok := workflow.Template(*tmpl)
 	if !ok {
 		if *tmpl == "" {
-			return a.fail(cmd, "--template is required; templates are:\n%s", templateList())
+			return a.failUsage(cmd, "--template is required; templates are:\n%s", templateList())
 		}
-		return a.fail(cmd, "no template %q; templates are:\n%s", *tmpl, templateList())
+		return a.failUsage(cmd, "no template %q; templates are:\n%s", *tmpl, templateList())
 	}
 
 	path, localRoot, rel := *out, "", ""
@@ -73,7 +73,7 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 		if main, err := a.mainCheckout(ctx, ""); err == nil {
 			if r, ok := underLocalDir(main.Dir, path); ok {
 				if r == "" {
-					return a.fail(cmd, "--out %s is the %s directory itself; name a file in it", path, config.Dir)
+					return a.failUsage(cmd, "--out %s is the %s directory itself; name a file in it", path, config.Dir)
 				}
 				localRoot, rel = main.Dir, r
 			}

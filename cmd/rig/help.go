@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"github.com/AindriuB/rig/internal/errcode"
 )
 
 // shortEntry is one line of the short help screen.
@@ -47,6 +49,7 @@ var shortSections = []shortSection{
 		{"rig logout <service>", "Log out of jira; github/gitlab print the gh/glab command"},
 		{"rig update", "Update rig to the latest release"},
 		{"rig version", "Print the rig version"},
+		{"rig features", "List what this rig can do, by name"},
 	}},
 	{"Help:", []shortEntry{
 		{"rig help [<command> | --all]", "Show a command's forms, or every command"},
@@ -113,9 +116,12 @@ func commandHelp(w string) (string, bool) {
 // groupHelp prints a group's command help to stderr and returns 2, naming bad
 // when the subcommand was not one the group has.
 func (a *app) groupHelp(group, bad string) int {
+	msg := "missing subcommand"
 	if bad != "" {
-		_, _ = fmt.Fprintf(a.stderr, "rig %s: unknown subcommand %q\n", group, bad)
+		msg = fmt.Sprintf("unknown subcommand %q", bad)
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", group, msg)
 	}
+	a.printErrorDoc(errBody{Code: errcode.Usage, Message: "rig " + group + ": " + msg})
 	h, _ := commandHelp(group)
 	_, _ = fmt.Fprint(a.stderr, h)
 	return 2

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/store"
 )
 
@@ -28,9 +29,22 @@ const GateHistory = "history"
 
 // GateResult is one gate's verdict.
 type GateResult struct {
-	Gate    string `json:"gate"`
-	OK      bool   `json:"ok"`
-	Message string `json:"message,omitempty"`
+	Gate string `json:"gate"`
+	OK   bool   `json:"ok"`
+	// Code says why a failing gate failed; a passing result has none.
+	Code    errcode.Code `json:"code,omitempty"`
+	Message string       `json:"message,omitempty"`
+}
+
+// gateCodes is the code each gate kind fails with.
+var gateCodes = map[string]errcode.Code{
+	GateNoOpenFindings: errcode.FindingsOpen,
+	GateShaIsHead:      errcode.HeadMoved,
+	GateShaIs:          errcode.ShaMismatch,
+	GateDependsIn:      errcode.DependsWaiting,
+	GateFieldSet:       errcode.FieldUnset,
+	GateCounterBelow:   errcode.CapReached,
+	GateCommand:        errcode.CommandRefused,
 }
 
 // Check evaluates tr's gates, in order, for task t with its findings and the
@@ -42,24 +56,30 @@ func (w *Workflow) Check(ctx context.Context, env Env, t store.Task, findings []
 	if ps := w.Validate(); len(ps) > 0 {
 		msg := (&InvalidError{Name: w.Name, Problems: ps}).Error()
 		if len(tr.Gates) == 0 {
-			return []GateResult{{Gate: "workflow", Message: msg}}
+			return []GateResult{{Gate: "workflow", Code: errcode.GateInvalid, Message: msg}}
 		}
 		out := make([]GateResult, len(tr.Gates))
 		for i, g := range tr.Gates {
-			out[i] = GateResult{Gate: g.Kind, Message: msg}
+			out[i] = GateResult{Gate: g.Kind, Code: errcode.GateInvalid, Message: msg}
 		}
 		return out
 	}
 	out := make([]GateResult, 0, len(tr.Gates)+1)
 	if t.Skipped > 0 {
-		out = append(out, GateResult{Gate: GateHistory, Message: fmt.Sprintf("%d log entries could not be read; upgrade rig", t.Skipped)})
+		out = append(out, GateResult{Gate: GateHistory, Code: errcode.HistoryUnreadable, Message: fmt.Sprintf("%d log entries could not be read; upgrade rig", t.Skipped)})
 	}
 	for _, g := range tr.Gates {
 		r := GateResult{Gate: g.Kind}
 		if g.problem != "" {
-			r.Message = "invalid gate: " + g.problem
+			r.Code, r.Message = errcode.GateInvalid, "invalid gate: "+g.problem
 		} else {
 			r.OK, r.Message = w.check(ctx, env, t, findings, tr, args, g)
+			if !r.OK {
+				r.Code = gateCodes[g.Kind]
+				if r.Code == "" {
+					r.Code = errcode.GateInvalid
+				}
+			}
 		}
 		out = append(out, r)
 	}

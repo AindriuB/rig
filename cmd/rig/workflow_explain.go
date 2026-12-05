@@ -53,7 +53,7 @@ func (a *app) workflowExplain(ctx context.Context, args []string) int {
 		return a.fail("workflow explain", "%v", err)
 	}
 	if len(pos) > 1 {
-		return a.fail("workflow explain", "at most one file, got %d arguments", len(pos))
+		return a.failUsage("workflow explain", "at most one file, got %d arguments", len(pos))
 	}
 	wf, sv, invalid, err := a.workflowArg(ctx, *repo, pos)
 	if err != nil {
@@ -120,7 +120,7 @@ func (a *app) workflowTry(ctx context.Context, args []string) int {
 		return a.fail("workflow try", "%v", err)
 	}
 	if len(pos) > 1 {
-		return a.fail("workflow try", "at most one file, got %d arguments", len(pos))
+		return a.failUsage("workflow try", "at most one file, got %d arguments", len(pos))
 	}
 	wf, _, _, err := a.workflowArg(ctx, *repo, pos)
 	if err != nil {
@@ -174,7 +174,7 @@ func (a *app) workflowDiff(ctx context.Context, args []string) int {
 		return a.fail("workflow diff", "%v", err)
 	}
 	if len(pos) != 1 {
-		return a.fail("workflow diff", "want one file, got %d arguments", len(pos))
+		return a.failUsage("workflow diff", "want one file, got %d arguments", len(pos))
 	}
 	next, _, invalid, err := a.workflowArg(ctx, "", pos)
 	if err != nil {

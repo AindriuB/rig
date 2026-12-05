@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/store"
 )
 
@@ -134,6 +135,17 @@ func TestGates(t *testing.T) {
 			if res[0].OK != c.ok || !c.ok && !strings.Contains(res[0].Message, c.msg) {
 				t.Fatalf("result = %+v, want ok %v with %q", res[0], c.ok, c.msg)
 			}
+			// AC3: a failing result has its gate's code; a passing one has none.
+			want := gateCodes[g.Kind]
+			if g.problem != "" {
+				want = errcode.GateInvalid
+			}
+			if c.ok {
+				want = ""
+			}
+			if res[0].Code != want {
+				t.Fatalf("code = %q, want %q", res[0].Code, want)
+			}
 		})
 	}
 }
@@ -198,7 +210,7 @@ func TestCheckRefusesInvalidWorkflow(t *testing.T) {
 	var g Gate
 	_ = g.UnmarshalJSON([]byte(`{"counterBelow": {"counter": "rounds", "max": 9}}`))
 	res := w.Check(ctx, Env{}, store.Task{}, nil, Transition{From: StateList{"reviewed"}, Gates: []Gate{g, g}}, Args{})
-	if len(res) != 2 || res[0].OK || res[1].OK || !strings.Contains(res[0].Message, "is invalid") || !strings.Contains(res[0].Message, "initial") {
+	if len(res) != 2 || res[0].OK || res[1].OK || res[0].Code != errcode.GateInvalid || !strings.Contains(res[0].Message, "is invalid") || !strings.Contains(res[0].Message, "initial") {
 		t.Fatalf("results = %+v", res)
 	}
 	// A transition with no gates still gets a failing result.
@@ -218,7 +230,7 @@ func TestCheckHistoryGate(t *testing.T) {
 		}
 	}
 	got := w.Check(ctx, Env{}, store.Task{State: tr.From[0], Skipped: 3}, nil, tr, Args{})
-	if len(got) != len(clean)+1 || got[0].Gate != "history" || got[0].OK ||
+	if len(got) != len(clean)+1 || got[0].Gate != "history" || got[0].OK || got[0].Code != errcode.HistoryUnreadable ||
 		!strings.Contains(got[0].Message, "3") || !strings.Contains(got[0].Message, "upgrade rig") {
 		t.Fatalf("got %+v", got)
 	}
@@ -240,5 +252,18 @@ func TestDependsInDegradedDependency(t *testing.T) {
 	ok, msg := w.check(ctx, env, task, nil, Transition{}, Args{}, g)
 	if ok || !strings.Contains(msg, "t-dep1") || !strings.Contains(msg, "upgrade rig") {
 		t.Fatalf("ok=%v msg=%q", ok, msg)
+	}
+}
+
+// AC3: each configurable gate kind maps to its listed code.
+func TestGateCodesByKind(t *testing.T) {
+	want := map[string]errcode.Code{
+		GateNoOpenFindings: errcode.FindingsOpen, GateShaIsHead: errcode.HeadMoved,
+		GateShaIs: errcode.ShaMismatch, GateDependsIn: errcode.DependsWaiting,
+		GateFieldSet: errcode.FieldUnset, GateCounterBelow: errcode.CapReached,
+		GateCommand: errcode.CommandRefused,
+	}
+	if !reflect.DeepEqual(gateCodes, want) {
+		t.Fatalf("gateCodes = %v", gateCodes)
 	}
 }

@@ -47,17 +47,17 @@ func (a *app) config(ctx context.Context, args []string) int {
 		}
 	}
 	if len(scopes) > 1 {
-		return a.fail(cmd, "give at most one of --global, --repo, --local")
+		return a.failUsage(cmd, "give at most one of --global, --repo, --local")
 	}
 	scope := ""
 	if len(scopes) == 1 {
 		scope = scopes[0]
 	}
 	if len(pos) != nargs {
-		return a.fail(cmd, "expected %d argument(s), got %d", nargs, len(pos))
+		return a.failUsage(cmd, "expected %d argument(s), got %d", nargs, len(pos))
 	}
 	if (sub == "set" || sub == "unset") && scope == "" {
-		return a.fail(cmd, "a scope is required: --global, --repo or --local")
+		return a.failUsage(cmd, "a scope is required: --global, --repo or --local")
 	}
 
 	layers, root, remote, err := a.openConfig(ctx)
@@ -81,7 +81,7 @@ func (a *app) config(ctx context.Context, args []string) int {
 	case "get":
 		key := pos[0]
 		if !slices.Contains(config.Keys(), key) {
-			return a.fail(cmd, "unknown config key %q", key)
+			return a.failUsage(cmd, "unknown config key %q", key)
 		}
 		var v config.Value
 		var found bool

@@ -1,10 +1,11 @@
 package main
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/AindriuB/rig/internal/errcode"
 )
 
 // outFormat is how a command prints its result.
@@ -41,7 +42,7 @@ func (f *formatFlags) resolve() (outFormat, error) {
 		case "json":
 			got = append(got, formatJSON)
 		default:
-			return formatText, fmt.Errorf("unknown --format %q (want text, markdown or json)", *f.format)
+			return formatText, errcode.Usagef("unknown --format %q (want text, markdown or json)", *f.format)
 		}
 	}
 	if *f.asJSON {
@@ -52,7 +53,7 @@ func (f *formatFlags) resolve() (outFormat, error) {
 	}
 	for _, g := range got {
 		if g != got[0] {
-			return formatText, fmt.Errorf("--format, --json and --markdown name different formats")
+			return formatText, errcode.Usagef("--format, --json and --markdown name different formats")
 		}
 	}
 	if len(got) == 0 {
@@ -71,7 +72,7 @@ func (f *formatFlags) resolveArgs(args []string) (outFormat, error) {
 	}
 	for _, v := range vals["--format"] {
 		if v != vals["--format"][0] {
-			return formatText, fmt.Errorf("--format given with different values %s", slices.Compact(slices.Clone(vals["--format"])))
+			return formatText, errcode.Usagef("--format given with different values %s", slices.Compact(slices.Clone(vals["--format"])))
 		}
 	}
 	return f.resolve()

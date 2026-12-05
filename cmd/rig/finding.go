@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/workflow"
 )
@@ -102,18 +103,18 @@ func (a *app) findingAdd(ctx context.Context, args []string) int {
 		return a.storeFail("finding add", err)
 	}
 	if !slices.Contains(w.wf.Findings.Severities, *sev) {
-		return a.fail("finding add", "severity %q is not one of %s", *sev, strings.Join(w.wf.Findings.Severities, ", "))
+		return a.failUsage("finding add", "severity %q is not one of %s", *sev, strings.Join(w.wf.Findings.Severities, ", "))
 	}
 	var fields map[string]any
 	for _, kv := range fieldArgs {
 		name, raw, ok := strings.Cut(kv, "=")
 		def, known := w.wf.Findings.Fields[name]
 		if !ok || !known {
-			return a.fail("finding add", "%q: want <name>=<value> for a finding field of %s", kv, w.wf.Name)
+			return a.failUsage("finding add", "%q: want <name>=<value> for a finding field of %s", kv, w.wf.Name)
 		}
 		v, err := workflow.ParseFieldValue(def, raw)
 		if err != nil {
-			return a.fail("finding add", "field %s: %v", name, err)
+			return a.failUsage("finding add", "field %s: %v", name, err)
 		}
 		if fields == nil {
 			fields = map[string]any{}
@@ -186,7 +187,7 @@ func (a *app) findingList(ctx context.Context, args []string) int {
 	}
 	for _, s := range statuses {
 		if !validFindingStatus(s) {
-			return a.fail("finding list", "status %q is not one of open, fixed, wontfix, deferred", s)
+			return a.failUsage("finding list", "status %q is not one of open, fixed, wontfix, deferred", s)
 		}
 	}
 	w, err := a.openWork(ctx, *repoFlag, true)
@@ -268,7 +269,7 @@ func (a *app) findingSet(ctx context.Context, args []string) int {
 		return a.fail("finding set", "%v", err)
 	}
 	if !validFindingStatus(*status) {
-		return a.fail("finding set", "status %q is not one of open, fixed, wontfix, deferred", *status)
+		return a.failUsage("finding set", "status %q is not one of open, fixed, wontfix, deferred", *status)
 	}
 	w, err := a.openWork(ctx, *repoFlag, true)
 	if err != nil {
@@ -282,7 +283,7 @@ func (a *app) findingSet(ctx context.Context, args []string) int {
 		id = ""
 		i := slices.IndexFunc(cur, func(f store.Finding) bool { return f.ID == pos[1] || f.Short == pos[1] })
 		if i < 0 {
-			return nil, fmt.Errorf("finding %q: %w", pos[1], store.ErrNotFound)
+			return nil, errcode.New(errcode.UnknownFinding, fmt.Errorf("finding %q: %w", pos[1], store.ErrNotFound))
 		}
 		id = cur[i].ID
 		if cur[i].Status == *status {

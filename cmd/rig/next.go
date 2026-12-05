@@ -70,13 +70,13 @@ func (a *app) next(ctx context.Context, args []string) int {
 		return a.fail("next", "%s", usage)
 	}
 	if *who != "" && *who != workflow.WhoAgent && *who != workflow.WhoHuman {
-		return a.fail("next", "--who is agent or human, got %q", *who)
+		return a.failUsage("next", "--who is agent or human, got %q", *who)
 	}
 	limit := 0
 	if *limitS != "" {
 		n, err := strconv.Atoi(*limitS)
 		if err != nil || n < 1 {
-			return a.fail("next", "--limit needs a positive number, got %q", *limitS)
+			return a.failUsage("next", "--limit needs a positive number, got %q", *limitS)
 		}
 		limit = n
 	}

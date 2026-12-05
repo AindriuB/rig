@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/forge"
 	"github.com/AindriuB/rig/internal/git"
 )
@@ -85,7 +86,7 @@ func (a *app) lookup(ctx context.Context, cmd string, args []string) (pr forge.P
 		return pr, false, a.fail(cmd, "%v", err)
 	}
 	if len(pos) > 1 || (len(pos) == 1 && *task != "") {
-		return pr, false, a.fail(cmd, "expected one pull request: a number, a URL, a branch, or --task <id>")
+		return pr, false, a.failUsage(cmd, "expected one pull request: a number, a URL, a branch, or --task <id>")
 	}
 	dir, err := a.repoDir(*repo)
 	if err != nil {
@@ -103,7 +104,7 @@ func (a *app) lookup(ctx context.Context, cmd string, args []string) (pr forge.P
 	}
 	f, err := a.forge(ctx, dir)
 	if err != nil {
-		return pr, false, a.fail(cmd, "%v", err)
+		return pr, false, a.failCode(errcode.ForgeUnavailable, cmd, "%v", err)
 	}
 	pr, err = f.ViewPR(ctx, ref)
 	if errors.Is(err, forge.ErrNotFound) {
@@ -113,7 +114,7 @@ func (a *app) lookup(ctx context.Context, cmd string, args []string) (pr forge.P
 		return pr, false, a.fail(cmd, "no pull request for %s", ref)
 	}
 	if err != nil {
-		return pr, false, a.fail(cmd, "%v", err)
+		return pr, false, a.failCode(errcode.ForgeUnavailable, cmd, "%v", err)
 	}
 	return pr, *jsonOut, 0
 }
@@ -185,18 +186,18 @@ func (a *app) prList(ctx context.Context, args []string) int {
 		return a.fail("pr list", "%v", err)
 	}
 	if len(pos) > 0 {
-		return a.fail("pr list", "unexpected argument %q", pos[0])
+		return a.failUsage("pr list", "unexpected argument %q", pos[0])
 	}
 	opts := forge.ListOptions{Mine: *mine, Head: *head}
 	switch forge.PRState(*state) {
 	case "", forge.StateOpen, forge.StateClosed, forge.StateMerged:
 		opts.State = forge.PRState(*state)
 	default:
-		return a.fail("pr list", "--state must be open, closed or merged")
+		return a.failUsage("pr list", "--state must be open, closed or merged")
 	}
 	if *limit != "" {
 		if opts.Limit, err = strconv.Atoi(*limit); err != nil || opts.Limit < 1 {
-			return a.fail("pr list", "--limit must be a positive number")
+			return a.failUsage("pr list", "--limit must be a positive number")
 		}
 	}
 	dir, err := a.repoDir(*repo)
@@ -205,11 +206,11 @@ func (a *app) prList(ctx context.Context, args []string) int {
 	}
 	f, err := a.forge(ctx, dir)
 	if err != nil {
-		return a.fail("pr list", "%v", err)
+		return a.failCode(errcode.ForgeUnavailable, "pr list", "%v", err)
 	}
 	prs, err := f.ListPRs(ctx, opts)
 	if err != nil {
-		return a.fail("pr list", "%v", err)
+		return a.failCode(errcode.ForgeUnavailable, "pr list", "%v", err)
 	}
 	if *jsonOut {
 		out := make([]prOut, 0, len(prs))
@@ -240,13 +241,13 @@ func (a *app) prOpen(ctx context.Context, args []string) int {
 		return a.fail("pr open", "%v", err)
 	}
 	if len(pos) > 0 {
-		return a.fail("pr open", "unexpected argument %q", pos[0])
+		return a.failUsage("pr open", "unexpected argument %q", pos[0])
 	}
 	if *head == "" {
-		return a.fail("pr open", "--head <branch> is required; rig pr open never guesses the branch and never pushes")
+		return a.failUsage("pr open", "--head <branch> is required; rig pr open never guesses the branch and never pushes")
 	}
 	if *title == "" {
-		return a.fail("pr open", "--title is required")
+		return a.failUsage("pr open", "--title is required")
 	}
 	dir, err := a.repoDir(*repo)
 	if err != nil {
@@ -254,11 +255,11 @@ func (a *app) prOpen(ctx context.Context, args []string) int {
 	}
 	f, err := a.forge(ctx, dir)
 	if err != nil {
-		return a.fail("pr open", "%v", err)
+		return a.failCode(errcode.ForgeUnavailable, "pr open", "%v", err)
 	}
 	pr, err := f.CreatePR(ctx, forge.CreatePRInput{Head: *head, Base: *base, Title: *title, Body: *body, Draft: *draft})
 	if err != nil {
-		return a.fail("pr open", "%v", err)
+		return a.failCode(errcode.ForgeUnavailable, "pr open", "%v", err)
 	}
 	_, _ = fmt.Fprintf(a.stdout, "#%d  %s\n", pr.Number, pr.URL)
 	return 0

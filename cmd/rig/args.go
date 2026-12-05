@@ -1,10 +1,11 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/AindriuB/rig/internal/errcode"
 )
 
 // flagSet is a strict flag parser: a flag it was not told about is an error,
@@ -124,17 +125,17 @@ func (a *app) actorFlags(fs *flagSet) func() error {
 			}
 			v := strings.TrimSpace(*f.v)
 			if v == "" {
-				return fmt.Errorf("%s must not be empty", f.name)
+				return errcode.Usagef("%s must not be empty", f.name)
 			}
 			if strings.IndexFunc(v, func(r rune) bool {
 				return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 			}) >= 0 {
-				return fmt.Errorf("%s must not contain control, format or line-separator characters", f.name)
+				return errcode.Usagef("%s must not contain control, format or line-separator characters", f.name)
 			}
 			vals = append(vals, v)
 		}
 		if len(vals) == 2 && vals[0] != vals[1] {
-			return errors.New("--actor and --role are the same flag and disagree")
+			return errcode.Usagef("--actor and --role are the same flag and disagree")
 		}
 		if len(vals) > 0 {
 			a.actorFlag = vals[0]

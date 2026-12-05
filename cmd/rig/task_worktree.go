@@ -64,7 +64,7 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 	}
 	slug := pos[0]
 	if !task.ValidTaskName(slug) {
-		return a.fail(cmd, "%q is not a task id", slug)
+		return a.failUsage(cmd, "%q is not a task id", slug)
 	}
 	repo, err := a.mainCheckout(ctx, *repoFlag)
 	if err != nil {
@@ -316,11 +316,11 @@ func (a *app) taskFinish(ctx context.Context, args []string) int {
 		return a.fail(cmd, "%s", taskFinishUsage)
 	}
 	if !task.FullCommitID(*sha) {
-		return a.fail(cmd, "--sha must be the full commit id (40 or 64 lowercase hex characters), not %s", *sha)
+		return a.failUsage(cmd, "--sha must be the full commit id (40 or 64 lowercase hex characters), not %s", *sha)
 	}
 	taskName := strings.TrimPrefix(pos[0], "task/")
 	if !task.ValidTaskName(taskName) {
-		return a.fail(cmd, "%q is not a task id", pos[0])
+		return a.failUsage(cmd, "%q is not a task id", pos[0])
 	}
 	repo, err := a.mainCheckout(ctx, *repoFlag)
 	if err != nil {

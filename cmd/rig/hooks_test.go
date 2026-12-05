@@ -95,3 +95,36 @@ func TestHooksUsage(t *testing.T) {
 		}
 	}
 }
+
+// A --json after the child's name belongs to the child, not to rig.
+func TestHooksStartChildJSONArgIsNotRigs(t *testing.T) {
+	for _, args := range [][]string{
+		{"hooks", "start", "rig-no-such-program", "--json"},
+		{"hooks", "start", "--", "rig-no-such-program", "--json"},
+	} {
+		r := rig(t, t.TempDir(), nil, nil, args...)
+		if r.code != 2 || r.out != "" || strings.Count(r.errOut, "\n") != 1 || !strings.HasPrefix(r.errOut, "rig hooks start: ") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, r.code, r.out, r.errOut)
+		}
+	}
+}
+
+// A --json before the child program is rig's own, so its errors are documents.
+func TestHooksStartOwnJSONArgIsRigs(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		code string
+	}{
+		{[]string{"hooks", "start", "--json"}, "usage"},
+		{[]string{"hooks", "start", "--json", "rig-no-such-program"}, ""},
+	} {
+		r := rig(t, t.TempDir(), nil, nil, tc.args...)
+		if r.code != 2 {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", tc.args, r.code, r.out, r.errOut)
+			continue
+		}
+		if got := errDoc(t, r).Code; tc.code != "" && got != tc.code {
+			t.Errorf("%v: code %q, want %q", tc.args, got, tc.code)
+		}
+	}
+}
