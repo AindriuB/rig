@@ -3,6 +3,7 @@ package claim
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -67,35 +68,40 @@ func TestDecide(t *testing.T) {
 }
 
 func TestMachineID(t *testing.T) {
-	dir := t.TempDir()
-	var wg sync.WaitGroup
-	ids := make([]string, 8)
-	for i := range ids {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			id, err := MachineID(dir)
-			if err != nil {
-				t.Error(err)
-			}
-			ids[i] = id
-		}()
-	}
-	wg.Wait()
-	for _, id := range ids {
-		if id != ids[0] {
-			t.Fatalf("ids differ: %v", ids)
+	// Many fresh dirs and goroutines: a reader must never see a half-written id.
+	var first string
+	for n := 0; n < 300; n++ {
+		dir := t.TempDir()
+		var wg sync.WaitGroup
+		ids := make([]string, 32)
+		for i := range ids {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				id, err := MachineID(dir)
+				if err != nil {
+					t.Error(err)
+				}
+				ids[i] = id
+			}()
 		}
+		wg.Wait()
+		for _, id := range ids {
+			if id != ids[0] || len(id) != 32 {
+				t.Fatalf("ids differ or are not 32 hex characters: %v", ids)
+			}
+		}
+		if tmp, _ := filepath.Glob(filepath.Join(dir, "machine-id-*.tmp")); len(tmp) > 0 {
+			t.Fatalf("temp files left behind: %v", tmp)
+		}
+		again, _ := MachineID(dir)
+		if again != ids[0] {
+			t.Fatalf("second call %q != %q", again, ids[0])
+		}
+		first = ids[0]
 	}
-	if len(ids[0]) != 32 {
-		t.Fatalf("id %q is not 32 hex characters", ids[0])
-	}
-	if host, _ := os.Hostname(); host != "" && strings.Contains(ids[0], host) {
-		t.Fatalf("id %q uses the hostname", ids[0])
-	}
-	again, _ := MachineID(dir)
-	if again != ids[0] {
-		t.Fatalf("second call %q != %q", again, ids[0])
+	if host, _ := os.Hostname(); host != "" && strings.Contains(first, host) {
+		t.Fatalf("id %q uses the hostname", first)
 	}
 }
 
