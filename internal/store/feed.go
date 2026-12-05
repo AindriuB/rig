@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 
 	eventlog "github.com/AindriuB/rig-eventlog"
 )
@@ -46,7 +47,47 @@ type FeedResult struct {
 	Held  []HeldLog
 }
 
-// Feeder is a Store that can list events across all tasks. Feed with a nil
+// FeedRun is one log's undelivered items, in write order, with the log's ref
+// name for tie-breaking.
+type FeedRun struct {
+	Ref   string
+	Items []FeedItem
+}
+
+// MergeFeed merges per-log runs into one slice in global time order. Within a
+// run, write order always holds, even when a later event has an earlier time.
+// Across runs, the next item is the head with the earliest event time
+// (compared as instants); equal times go to the run whose Ref sorts first in
+// byte order. The result does not depend on the order of runs.
+func MergeFeed(runs []FeedRun) []FeedItem {
+	pos := make([]int, len(runs))
+	var out []FeedItem
+	for {
+		best := -1
+		for i, r := range runs {
+			if pos[i] >= len(r.Items) {
+				continue
+			}
+			if best < 0 {
+				best = i
+				continue
+			}
+			a, b := r.Items[pos[i]].Event.Time, runs[best].Items[pos[best]].Event.Time
+			if a.Before(b) || (a.Equal(b) && strings.Compare(r.Ref, runs[best].Ref) < 0) {
+				best = i
+			}
+		}
+		if best < 0 {
+			return out
+		}
+		out = append(out, runs[best].Items[pos[best]])
+		pos[best]++
+	}
+}
+
+// Feeder is a Store that can list events across all tasks. Feed returns one
+// scan's items in global time order: within a log in write order, across logs
+// by event time with ties going to the lower ref name (see MergeFeed). Feed with a nil
 // cursor returns no items and records each readable log at its tip, and a log
 // with unreadable lines at its newest readable ancestor, or not at all.
 type Feeder interface {
