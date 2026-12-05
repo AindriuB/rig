@@ -62,6 +62,9 @@ func TestJSONErrorDocument(t *testing.T) {
 		{"actor value", []string{"task", "show", "r", "--actor", ""}, "", "usage", 2},
 		{"format value", []string{"task", "show", "r", "--format", "bogus"}, "", "usage", 2},
 		{"field value", []string{"task", "set", "r", "--field", "nope"}, "", "usage", 2},
+		{"task new --from field", []string{"task", "new", "--from", "X-1", "--field", "nope"}, "", "usage", 2},
+		{"login service", []string{"login", "bogus"}, "", "usage", 2},
+		{"login jira-only flag", []string{"login", "github", "--url", "x"}, "", "usage", 2},
 		{"unknown-finding", []string{"finding", "set", "r", "f-nope", "--status", "fixed"}, "", "unknown-finding", 2},
 		{"unknown-task finding set", []string{"finding", "set", "nope", "f-nope", "--status", "fixed"}, "", "unknown-task", 2},
 		{"no-transition", []string{"task", "move", "r", "nowhere"}, "", "no-transition", 1},
@@ -152,6 +155,17 @@ func TestJSONErrorStatusLogin(t *testing.T) {
 // AC9/AC10: --tree with --json is a usage error, not "error".
 func TestJSONErrorWorkflowShowTreeJSON(t *testing.T) {
 	r := newTaskEnv(t).rig("workflow", "show", "--tree", "--json")
+	if r.code != 2 {
+		t.Fatalf("exit %d", r.code)
+	}
+	if doc := errDoc(t, r); doc.Code != "usage" {
+		t.Fatalf("document = %+v", doc)
+	}
+}
+
+// `rig login github --json` is a usage error: --json is for status only.
+func TestJSONErrorLoginJSONNotStatus(t *testing.T) {
+	r := newTaskEnv(t).rig("login", "github", "--json")
 	if r.code != 2 {
 		t.Fatalf("exit %d", r.code)
 	}
