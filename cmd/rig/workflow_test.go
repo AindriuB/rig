@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,11 +114,18 @@ func TestWorkflowUnknownFlagsAndSubcommands(t *testing.T) {
 		{"workflow", "show", "--tree", "--graph"}, {"workflow", "show", "--tree", "--json"},
 		{"workflow", "show", "--graph", "--json"},
 	} {
+		wantJSON := slices.Contains(args, "--json")
 		a, out, _ := wfApp(t, st, "basic", "")
 		if code := a.run(ctx, args); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
-		if out.Len() != 0 {
+		if wantJSON {
+			// with --json the usage error is the error document
+			want := `{"error":{"code":"error","message":"--tree, --graph and --json are mutually exclusive"}}` + "\n"
+			if out.String() != want {
+				t.Errorf("%v: stdout %q, want %q", args, out, want)
+			}
+		} else if out.Len() != 0 {
 			t.Errorf("%v: stdout %q, want empty", args, out)
 		}
 	}
