@@ -129,6 +129,21 @@ func TestStampClaimsAndEvals(t *testing.T) {
 		{"take-over none current", base, []Event{claim(ClaimData{Action: ClaimActionTakeOver, Holder: "h2", Prev: "C1"})}, ErrClaimSuperseded},
 		{"take-over wrong prev", claimed, []Event{claim(ClaimData{Action: ClaimActionTakeOver, Holder: "h2", Prev: "C0"})}, ErrClaimSuperseded},
 		{"take-over no holder", claimed, []Event{claim(ClaimData{Action: ClaimActionTakeOver, Prev: "C1"})}, errPlain},
+		{"claim prev, none current", base, []Event{claim(ClaimData{Action: ClaimActionClaim, Holder: "h", Prev: "X"})}, ErrClaimSuperseded},
+		{"release none current", base, []Event{claim(ClaimData{Action: ClaimActionRelease})}, ErrClaimSuperseded},
+		{"take-over reuses id", claimed, []Event{
+			claim(ClaimData{Action: ClaimActionTakeOver, ID: "B", Holder: "h2", Prev: "C1"}),
+			claim(ClaimData{Action: ClaimActionTakeOver, ID: "C1", Holder: "h", Prev: "B"}),
+			ev(t, 0, KindCount, CountData{Counter: "r", By: 1, Claim: "C1"}),
+		}, ErrClaimSuperseded},
+		{"claim reuses released id", claimed, []Event{
+			claim(ClaimData{Action: ClaimActionRelease, ID: "C1"}),
+			claim(ClaimData{Action: ClaimActionClaim, ID: "C1", Holder: "h"}),
+		}, ErrClaimSuperseded},
+		{"eval repeats id", base, []Event{
+			eval(with(func(d *EvalData) { d.ID = "E1" })),
+			eval(with(func(d *EvalData) { d.ID = "E1" })),
+		}, errPlain},
 		{"release ok", claimed, []Event{claim(ClaimData{Action: ClaimActionRelease, ID: "C1"})}, nil},
 		{"release wrong id", claimed, []Event{claim(ClaimData{Action: ClaimActionRelease, ID: "C0"})}, ErrClaimSuperseded},
 		{"claim unknown action", base, []Event{claim(ClaimData{Action: "steal", Holder: "h"})}, errPlain},

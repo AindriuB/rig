@@ -72,8 +72,9 @@ func (o Options) cause() *Cause {
 // It fills V, ID, Seq, Time and Actor; gives a new finding or note its id
 // (the event's id), a short id unique within the log and, for a finding, the
 // default key when it has none; and writes a finding-status event's finding
-// as the full id. It refuses an unknown kind, a created event, and a payload
-// that is malformed or names a finding that does not exist.
+// as the full id. It refuses an unknown kind, a created event, a payload
+// that is malformed or names a finding that does not exist, and any eval or
+// claim event the fold would skip (stale claim id, reused claim or eval id).
 func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 	o = o.WithDefaults()
 	task, findings, notes, _ := Fold(log)
@@ -83,8 +84,21 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 		claim = task.Claim.ID
 	}
 	evalShort := map[string]bool{}
+	evalID := map[string]bool{}
 	for _, x := range task.Evals {
 		evalShort[x.Short] = true
+		evalID[x.ID] = true
+	}
+	// Every claim id the task has used; the fold skips a reused one.
+	claimIDs := map[string]bool{}
+	for _, e := range log {
+		if e.Kind != KindClaim {
+			continue
+		}
+		var d ClaimData
+		if json.Unmarshal(e.Data, &d) == nil && d.ID != "" {
+			claimIDs[d.ID] = true
+		}
 	}
 	findingShort := map[string]bool{}
 	for _, f := range findings {
@@ -249,6 +263,10 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 				if d.ID == "" {
 					d.ID = e.ID
 				}
+				if evalID[d.ID] {
+					return errors.New("eval id repeats an earlier eval")
+				}
+				evalID[d.ID] = true
 				if d.Short == "" {
 					d.Short = ShortID(EvalPrefix, d.ID, func(s string) bool { return evalShort[s] })
 				}
@@ -265,15 +283,18 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 					if claim != "" && d.Prev != claim {
 						return ErrClaimHeld
 					}
+					if (claim == "" && d.Prev != "") || claimIDs[d.ID] {
+						return ErrClaimSuperseded
+					}
 				case ClaimActionTakeOver:
 					if d.Holder == "" {
 						return errors.New("no holder")
 					}
-					if claim == "" || d.Prev != claim {
+					if claim == "" || d.Prev != claim || claimIDs[d.ID] {
 						return ErrClaimSuperseded
 					}
 				case ClaimActionRelease:
-					if d.ID != claim {
+					if claim == "" || d.ID != claim {
 						return ErrClaimSuperseded
 					}
 					claim = ""
@@ -284,6 +305,7 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 				if d.ID == "" {
 					d.ID = e.ID
 				}
+				claimIDs[d.ID] = true
 				claim = d.ID
 				return nil
 			})
