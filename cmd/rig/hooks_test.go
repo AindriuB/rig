@@ -95,3 +95,16 @@ func TestHooksUsage(t *testing.T) {
 		}
 	}
 }
+
+// A --json after the child's name belongs to the child, not to rig.
+func TestHooksStartChildJSONArgIsNotRigs(t *testing.T) {
+	for _, args := range [][]string{
+		{"hooks", "start", "rig-no-such-program", "--json"},
+		{"hooks", "start", "--", "rig-no-such-program", "--json"},
+	} {
+		r := rig(t, t.TempDir(), nil, nil, args...)
+		if r.code != 2 || r.out != "" || strings.Count(r.errOut, "\n") != 1 || !strings.HasPrefix(r.errOut, "rig hooks start: ") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, r.code, r.out, r.errOut)
+		}
+	}
+}
