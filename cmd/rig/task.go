@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/proc"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/task"
@@ -153,18 +154,18 @@ func (a *app) taskNew(ctx context.Context, args []string) int {
 	}
 	if *from != "" {
 		if *title != "" || *body != "" || *bodyFile != "" {
-			return a.fail("task new", "--from takes the title and body from the issue: drop --title, --body and --body-file")
+			return a.failUsage("task new", "--from takes the title and body from the issue: drop --title, --body and --body-file")
 		}
 		return a.taskNewFrom(ctx, *repo, *from, *state, *slug, rep["--field"], *asJSON)
 	}
 	if len(*slug) > maxSlug || !slugRE.MatchString(*slug) {
-		return a.fail("task new", "--slug must be 1 to %d characters of a-z, 0-9 and -", maxSlug)
+		return a.failUsage("task new", "--slug must be 1 to %d characters of a-z, 0-9 and -", maxSlug)
 	}
 	if strings.TrimSpace(*title) == "" {
-		return a.fail("task new", "--title is required")
+		return a.failUsage("task new", "--title is required")
 	}
 	if *body != "" && *bodyFile != "" {
-		return a.fail("task new", "--body and --body-file are exclusive")
+		return a.failUsage("task new", "--body and --body-file are exclusive")
 	}
 	text := *body
 	if *bodyFile != "" {
@@ -182,7 +183,7 @@ func (a *app) taskNew(ctx context.Context, args []string) int {
 			return a.fail("task new", "read %s: %v", p, err)
 		}
 		if len(b) > maxBodyFile {
-			return a.fail("task new", "--body-file is larger than %d KiB", maxBodyFile>>10)
+			return a.failUsage("task new", "--body-file is larger than %d KiB", maxBodyFile>>10)
 		}
 		text = string(b)
 	}
@@ -192,7 +193,7 @@ func (a *app) taskNew(ctx context.Context, args []string) int {
 	}
 	fields, err := task.ParseFieldArgs(w.wf, rep["--field"], false)
 	if err != nil {
-		return a.fail("task new", "%v", err)
+		return a.fail("task new", "%v", errcode.New(errcode.Usage, err))
 	}
 	// The branch is not set here: it comes from the workflow's template and
 	// the short id, which the store assigns, so it is derived when read.
@@ -512,7 +513,7 @@ func (a *app) taskMove(ctx context.Context, args []string) int {
 	if *pr != "" {
 		n, err := strconv.Atoi(*pr)
 		if err != nil || n <= 0 {
-			return a.fail("task move", "--pr must be a positive number, got %q", *pr)
+			return a.failUsage("task move", "--pr must be a positive number, got %q", *pr)
 		}
 		wargs.PR = n
 	}
@@ -562,7 +563,7 @@ func (a *app) taskSet(ctx context.Context, args []string) int {
 	}
 	vals, err := task.ParseFieldArgs(w.wf, rep["--field"], true)
 	if err != nil {
-		return a.fail("task set", "%v", err)
+		return a.fail("task set", "%v", errcode.New(errcode.Usage, err))
 	}
 	after, err := w.updateFields(ctx, t, task.ChangedFields(t, vals))
 	if err != nil {
@@ -593,7 +594,7 @@ func (a *app) taskCount(ctx context.Context, args []string) int {
 	}
 	counter := pos[1]
 	if !slices.Contains(w.wf.Counters, counter) {
-		return a.fail("task count", "%q is not a counter of workflow %s", counter, w.wf.Name)
+		return a.failUsage("task count", "%q is not a counter of workflow %s", counter, w.wf.Name)
 	}
 	ev, err := store.NewEvent(store.KindCount, store.CountData{Counter: counter, By: 1})
 	if err != nil {

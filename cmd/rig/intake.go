@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
 	"github.com/AindriuB/rig/internal/workflow"
@@ -132,12 +133,12 @@ func intake(ctx context.Context, a *app, st store.Store, tr tracker.Tracker, wf 
 		return intakeItem{}, err
 	}
 	if o.Slug != "" && (len(o.Slug) > maxSlug || !slugRE.MatchString(o.Slug)) {
-		return intakeItem{}, fmt.Errorf("--slug must be 1 to %d characters of a-z, 0-9 and -", maxSlug)
+		return intakeItem{}, errcode.Usagef("--slug must be 1 to %d characters of a-z, 0-9 and -", maxSlug)
 	}
 	owned := wf.OwnedFields()
 	for name := range o.Fields {
 		if slices.Contains(owned, name) {
-			return intakeItem{}, fmt.Errorf("field %q is owned by the tracker", name)
+			return intakeItem{}, errcode.Usagef("field %q is owned by the tracker", name)
 		}
 	}
 	tasks, err := st.Tasks(ctx, store.TaskFilter{})

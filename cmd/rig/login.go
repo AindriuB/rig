@@ -15,6 +15,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/auth/jira"
 	"github.com/AindriuB/rig/internal/config"
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/forge"
 	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/proc"
@@ -178,7 +179,7 @@ func (a *app) login(ctx context.Context, args []string) int {
 func (a *app) logout(ctx context.Context, args []string) int {
 	f, o := newLoginFlags()
 	if err := refuseTokenValue(args); err != nil {
-		return a.fail("logout", "%v", err)
+		return a.fail("logout", "%v", errcode.New(errcode.Usage, err))
 	}
 	pos, err := f.parse(args)
 	if err != nil {
@@ -188,12 +189,12 @@ func (a *app) logout(ctx context.Context, args []string) int {
 		return a.fail("logout", "usage: rig logout jira|github|gitlab")
 	}
 	if *o.user != "" || *o.store != "" || *o.asJSON || *o.pat {
-		return a.fail("logout", "only --url and --repo are accepted")
+		return a.failUsage("logout", "only --url and --repo are accepted")
 	}
 	switch pos[0] {
 	case "github", "gitlab":
 		if *o.url != "" || *o.repo {
-			return a.fail("logout", "--url and --repo apply to jira only")
+			return a.failUsage("logout", "--url and --repo apply to jira only")
 		}
 		layers, _, remote, err := a.openConfig(ctx)
 		if err != nil {
@@ -203,7 +204,7 @@ func (a *app) logout(ctx context.Context, args []string) int {
 		return a.fail("logout", "that login belongs to %s and every other tool that uses it; run: %s auth logout --hostname %s", t.tool, t.tool, t.host)
 	case "jira":
 	default:
-		return a.fail("logout", "unknown service: use jira, github or gitlab")
+		return a.failUsage("logout", "unknown service: use jira, github or gitlab")
 	}
 
 	layers, root, _, err := a.openConfig(ctx)

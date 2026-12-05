@@ -40,7 +40,7 @@ func (a *app) events(ctx context.Context, args []string) int {
 		return a.fail("events", "%s", eventsUsage)
 	}
 	if *since != "" && *cursorFile != "" {
-		return a.fail("events", "--since and --cursor-file are exclusive; %s", eventsUsage)
+		return a.failUsage("events", "--since and --cursor-file are exclusive; %s", eventsUsage)
 	}
 	w, err := a.openWorkPlain(ctx, *repoFlag, true)
 	if err != nil {

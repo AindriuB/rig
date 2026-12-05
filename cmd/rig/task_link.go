@@ -36,10 +36,10 @@ func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, r
 	}
 	kind, key, prefixed := task.SplitRef(from)
 	if prefixed && kind != spec.Kind {
-		return a.fail(cmd, "--from %q: the tracker is %s", from, spec.Kind)
+		return a.failUsage(cmd, "--from %q: the tracker is %s", from, spec.Kind)
 	}
 	if err := tracker.ValidateKey(key); err != nil {
-		return a.fail(cmd, "--from %q: %v", from, err)
+		return a.failUsage(cmd, "--from %q: %v", from, err)
 	}
 	item, err := intake(ctx, a, w.st, tr, w.wf, key, intakeOpts{State: startState, Slug: slug, Fields: fields, Link: spec.Link})
 	if err != nil {
@@ -153,7 +153,7 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 	}
 	kind, key, prefixed := task.SplitRef(pos[1])
 	if err := tracker.ValidateKey(key); err != nil {
-		return a.fail(cmd, "%q: %v", pos[1], err)
+		return a.failUsage(cmd, "%q: %v", pos[1], err)
 	}
 	w, t, err := a.openTask(ctx, *repo, pos[0])
 	if err != nil {
@@ -164,7 +164,7 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 		return a.fail(cmd, "%v", err)
 	}
 	if prefixed && kind != spec.Kind {
-		return a.fail(cmd, "%q: the tracker is %s", pos[1], spec.Kind)
+		return a.failUsage(cmd, "%q: the tracker is %s", pos[1], spec.Kind)
 	}
 	issue, err := tr.Issue(ctx, key)
 	if errors.Is(err, tracker.ErrNotFound) {

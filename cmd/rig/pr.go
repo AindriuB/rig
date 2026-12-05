@@ -86,7 +86,7 @@ func (a *app) lookup(ctx context.Context, cmd string, args []string) (pr forge.P
 		return pr, false, a.fail(cmd, "%v", err)
 	}
 	if len(pos) > 1 || (len(pos) == 1 && *task != "") {
-		return pr, false, a.fail(cmd, "expected one pull request: a number, a URL, a branch, or --task <id>")
+		return pr, false, a.failUsage(cmd, "expected one pull request: a number, a URL, a branch, or --task <id>")
 	}
 	dir, err := a.repoDir(*repo)
 	if err != nil {
@@ -186,18 +186,18 @@ func (a *app) prList(ctx context.Context, args []string) int {
 		return a.fail("pr list", "%v", err)
 	}
 	if len(pos) > 0 {
-		return a.fail("pr list", "unexpected argument %q", pos[0])
+		return a.failUsage("pr list", "unexpected argument %q", pos[0])
 	}
 	opts := forge.ListOptions{Mine: *mine, Head: *head}
 	switch forge.PRState(*state) {
 	case "", forge.StateOpen, forge.StateClosed, forge.StateMerged:
 		opts.State = forge.PRState(*state)
 	default:
-		return a.fail("pr list", "--state must be open, closed or merged")
+		return a.failUsage("pr list", "--state must be open, closed or merged")
 	}
 	if *limit != "" {
 		if opts.Limit, err = strconv.Atoi(*limit); err != nil || opts.Limit < 1 {
-			return a.fail("pr list", "--limit must be a positive number")
+			return a.failUsage("pr list", "--limit must be a positive number")
 		}
 	}
 	dir, err := a.repoDir(*repo)
@@ -241,13 +241,13 @@ func (a *app) prOpen(ctx context.Context, args []string) int {
 		return a.fail("pr open", "%v", err)
 	}
 	if len(pos) > 0 {
-		return a.fail("pr open", "unexpected argument %q", pos[0])
+		return a.failUsage("pr open", "unexpected argument %q", pos[0])
 	}
 	if *head == "" {
-		return a.fail("pr open", "--head <branch> is required; rig pr open never guesses the branch and never pushes")
+		return a.failUsage("pr open", "--head <branch> is required; rig pr open never guesses the branch and never pushes")
 	}
 	if *title == "" {
-		return a.fail("pr open", "--title is required")
+		return a.failUsage("pr open", "--title is required")
 	}
 	dir, err := a.repoDir(*repo)
 	if err != nil {

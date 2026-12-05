@@ -2,7 +2,10 @@
 // error type that brings one up from any package.
 package errcode
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // Code is a stable, machine-readable failure code.
 type Code string
@@ -11,6 +14,8 @@ type Code string
 const (
 	Usage            Code = "usage"
 	UnknownTask      Code = "unknown-task"
+	UnknownFinding   Code = "unknown-finding"
+	UnknownNote      Code = "unknown-note"
 	AmbiguousTask    Code = "ambiguous-task"
 	WorkflowInvalid  Code = "workflow-invalid"
 	NoTransition     Code = "no-transition"
@@ -44,7 +49,7 @@ const (
 
 // TopLevel lists the top-level codes.
 func TopLevel() []Code {
-	return []Code{Usage, UnknownTask, AmbiguousTask, WorkflowInvalid, NoTransition,
+	return []Code{Usage, UnknownTask, UnknownFinding, UnknownNote, AmbiguousTask, WorkflowInvalid, NoTransition,
 		GateRefused, Conflict, ForgeUnavailable, CapReached, ClaimHeld, ClaimSuperseded,
 		HolderInvalid, EvalRefused, ShaUnknown, Other}
 }
@@ -67,6 +72,11 @@ func New(code Code, err error) *Error { return &Error{Code: code, Err: err} }
 
 func (e *Error) Error() string { return e.Err.Error() }
 func (e *Error) Unwrap() error { return e.Err }
+
+// Usagef is the usage error: a bad argument or argument value.
+func Usagef(format string, args ...any) *Error {
+	return New(Usage, fmt.Errorf(format, args...))
+}
 
 // Of returns the code of the first *Error in err's chain.
 func Of(err error) (Code, bool) {

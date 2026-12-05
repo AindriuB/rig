@@ -73,10 +73,10 @@ func (a *app) workflowShow(ctx context.Context, args []string) int {
 		return a.fail("workflow show", "%v", err)
 	}
 	if len(pos) > 0 {
-		return a.fail("workflow show", "unexpected argument %q", pos[0])
+		return a.failUsage("workflow show", "unexpected argument %q", pos[0])
 	}
 	if n := countTrue(*tree, *graph, *asJSON); n > 1 {
-		return a.fail("workflow show", "--tree, --graph and --json are mutually exclusive")
+		return a.failUsage("workflow show", "--tree, --graph and --json are mutually exclusive")
 	}
 	w, err := a.openWork(ctx, *repo, true)
 	if err != nil {
@@ -177,7 +177,7 @@ func (a *app) workflowValidate(ctx context.Context, args []string) int {
 		return a.fail("workflow validate", "%v", err)
 	}
 	if len(pos) > 1 {
-		return a.fail("workflow validate", "at most one file, got %d arguments", len(pos))
+		return a.failUsage("workflow validate", "at most one file, got %d arguments", len(pos))
 	}
 
 	var (

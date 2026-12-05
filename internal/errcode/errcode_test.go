@@ -9,7 +9,7 @@ import (
 
 // AC1: the lists are pinned; adding, removing or renaming a code fails here.
 func TestCodeListsPinned(t *testing.T) {
-	top := "usage unknown-task ambiguous-task workflow-invalid no-transition gate-refused conflict " +
+	top := "usage unknown-task unknown-finding unknown-note ambiguous-task workflow-invalid no-transition gate-refused conflict " +
 		"forge-unavailable cap-reached claim-held claim-superseded holder-invalid eval-refused sha-unknown error"
 	gate := "history-unreadable findings-open head-moved sha-mismatch depends-waiting field-unset cap-reached " +
 		"command-refused gate-invalid evidence-missing evidence-stale evidence-failed claim-held claim-superseded"
@@ -28,7 +28,7 @@ func TestCodeListsPinned(t *testing.T) {
 			t.Errorf("%s codes = %q, want %q", name, got, c.want)
 		}
 	}
-	if len(slices.Compact(slices.Sorted(slices.Values(TopLevel())))) != 15 {
+	if len(slices.Compact(slices.Sorted(slices.Values(TopLevel())))) != 17 {
 		t.Errorf("top-level codes are not unique")
 	}
 }

@@ -25,7 +25,7 @@ type errBody struct {
 // document on failure; those commands keep their output and get no second one.
 func ownsErrorDoc(args []string) bool {
 	switch args[0] {
-	case "clean", "update", "tracker", "status", "login":
+	case "clean", "update", "tracker":
 		return true
 	case "hooks":
 		return len(args) > 1 && args[1] == "deliver"
@@ -56,6 +56,12 @@ func (a *app) failCode(code errcode.Code, cmd, format string, args ...any) int {
 	_, _ = fmt.Fprintf(a.stderr, "rig %s: %s\n", cmd, msg)
 	a.printErrorDoc(errBody{Code: code, Message: msg})
 	return 2
+}
+
+// failUsage is fail for a bad argument or argument value: the error it
+// prints carries the usage code.
+func (a *app) failUsage(cmd, format string, args ...any) int {
+	return a.fail(cmd, "%v", errcode.Usagef(format, args...))
 }
 
 // classify finds the code for a failure from the errors among its arguments,

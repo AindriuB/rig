@@ -59,6 +59,9 @@ func TestJSONErrorDocument(t *testing.T) {
 		{"usage", []string{"task", "show"}, "", "usage", 2},
 		{"unknown option", []string{"task", "show", "r", "--bogus"}, "", "usage", 2},
 		{"bad pr state", []string{"pr", "list", "--state", "bogus"}, "", "usage", 2},
+		{"actor value", []string{"task", "show", "r", "--actor", ""}, "", "usage", 2},
+		{"format value", []string{"task", "show", "r", "--format", "bogus"}, "", "usage", 2},
+		{"field value", []string{"task", "set", "r", "--field", "nope"}, "", "usage", 2},
 		{"unknown-finding", []string{"finding", "set", "r", "f-nope", "--status", "fixed"}, "", "unknown-finding", 2},
 		{"unknown-task finding set", []string{"finding", "set", "nope", "f-nope", "--status", "fixed"}, "", "unknown-task", 2},
 		{"no-transition", []string{"task", "move", "r", "nowhere"}, "", "no-transition", 1},
@@ -109,18 +112,40 @@ func TestJSONErrorForgeUnavailable(t *testing.T) {
 	}
 }
 
-// AC5: a command with its own JSON documents gets no second one.
+// AC5: a command with its own JSON documents gets no second one. Stdout is at
+// most one document, never the coded error document; clean and task landed
+// print their own, so they must print exactly one.
 func TestJSONErrorOptOut(t *testing.T) {
-	for _, args := range [][]string{{"clean", "--bogus"}, {"update", "--bogus"}, {"hooks", "deliver", "--bogus"}, {"tracker", "status", "--bogus"}} {
+	for _, c := range []struct {
+		args   []string
+		wantOK bool
+	}{{[]string{"clean", "--bogus"}, true}, {[]string{"task", "landed", "--bogus"}, true}, {[]string{"update", "--bogus"}, false},
+		{[]string{"hooks", "deliver", "--bogus"}, false}, {[]string{"tracker", "status", "--bogus"}, false}} {
+		r := rig(t, t.TempDir(), nil, nil, append(c.args, "--json")...)
+		dec := json.NewDecoder(strings.NewReader(r.out))
+		var doc map[string]json.RawMessage
+		err := dec.Decode(&doc)
+		if r.out == "" && !c.wantOK {
+			err = nil
+		}
+		var coded struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(doc["error"], &coded)
+		if err != nil || coded.Code != "" || dec.More() || r.code == 0 {
+			t.Errorf("rig %v: exit %d, stdout %q is not one uncoded document (%v)", c.args, r.code, r.out, err)
+		}
+	}
+}
+
+// A command that prints no failure document of its own gets the coded one.
+func TestJSONErrorStatusLogin(t *testing.T) {
+	for _, args := range [][]string{{"status", "--bogus"}, {"login", "github"}} {
 		r := rig(t, t.TempDir(), nil, nil, append(args, "--json")...)
-		var doc struct {
-			Error struct {
-				Code string `json:"code"`
-			} `json:"error"`
+		if r.code == 0 {
+			t.Fatalf("rig %v: exit 0", args)
 		}
-		if r.code == 0 || (json.Unmarshal([]byte(r.out), &doc) == nil && doc.Error.Code != "") {
-			t.Errorf("rig %v: exit %d, stdout %q has a coded error document", args, r.code, r.out)
-		}
+		errDoc(t, r)
 	}
 }
 

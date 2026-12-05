@@ -78,7 +78,7 @@ func (a *app) context(ctx context.Context, args []string) int {
 	if *budgetFlag != "" {
 		n, err := strconv.Atoi(*budgetFlag)
 		if err != nil || n < minBudget || n > maxBudget {
-			return a.fail("context", "--budget must be a whole number from %d to %d", minBudget, maxBudget)
+			return a.failUsage("context", "--budget must be a whole number from %d to %d", minBudget, maxBudget)
 		}
 		budget = n
 	}

@@ -75,7 +75,7 @@ func (a *app) noteList(ctx context.Context, args []string) int {
 	n := 0
 	if *limit != "" {
 		if n, err = strconv.Atoi(*limit); err != nil || n < 0 {
-			return a.fail("note list", "--limit wants a non-negative integer, got %q", *limit)
+			return a.failUsage("note list", "--limit wants a non-negative integer, got %q", *limit)
 		}
 	}
 	w, err := a.openWork(ctx, *repoFlag, true)
