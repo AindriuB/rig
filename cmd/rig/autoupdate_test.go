@@ -95,6 +95,8 @@ func TestAutoUpdateGatingRows(t *testing.T) {
 			r := newAutoRig(t, c.mode, c.env)
 			r.a.stderrTTY = func() bool { return c.tty }
 			ref := newAutoRig(t, "off", c.env)
+			// same cwd, so an error document that names it compares equal
+			ref.a.cwd = r.a.cwd
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if c.cancelled {
@@ -105,11 +107,8 @@ func TestAutoUpdateGatingRows(t *testing.T) {
 			if (len(r.calls) == 1) != c.want {
 				t.Fatalf("pass ran %d times, want run=%v", len(r.calls), c.want)
 			}
-			// each rig has its own temp cwd, which an error document names
-			gotOut := strings.ReplaceAll(r.out.String(), r.a.cwd, "<cwd>")
-			refOut := strings.ReplaceAll(ref.out.String(), ref.a.cwd, "<cwd>")
-			if code != refCode || gotOut != refOut {
-				t.Fatalf("exit/stdout differ from an off run: %d %q vs %d %q", code, gotOut, refCode, refOut)
+			if code != refCode || r.out.String() != ref.out.String() {
+				t.Fatalf("exit/stdout differ from an off run: %d %q vs %d %q", code, r.out.String(), refCode, ref.out.String())
 			}
 			if c.want && r.calls[0].Mode != c.mode {
 				t.Fatalf("mode %q", r.calls[0].Mode)
