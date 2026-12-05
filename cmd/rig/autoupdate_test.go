@@ -105,8 +105,11 @@ func TestAutoUpdateGatingRows(t *testing.T) {
 			if (len(r.calls) == 1) != c.want {
 				t.Fatalf("pass ran %d times, want run=%v", len(r.calls), c.want)
 			}
-			if code != refCode || r.out.String() != ref.out.String() {
-				t.Fatalf("exit/stdout differ from an off run: %d %q vs %d %q", code, r.out, refCode, ref.out)
+			// each rig has its own temp cwd, which an error document names
+			gotOut := strings.ReplaceAll(r.out.String(), r.a.cwd, "<cwd>")
+			refOut := strings.ReplaceAll(ref.out.String(), ref.a.cwd, "<cwd>")
+			if code != refCode || gotOut != refOut {
+				t.Fatalf("exit/stdout differ from an off run: %d %q vs %d %q", code, gotOut, refCode, refOut)
 			}
 			if c.want && r.calls[0].Mode != c.mode {
 				t.Fatalf("mode %q", r.calls[0].Mode)
