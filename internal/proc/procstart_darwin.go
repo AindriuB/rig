@@ -1,12 +1,12 @@
-package hookstate
+package proc
 
 import (
 	"golang.org/x/sys/unix"
 )
 
-// processStart returns pid's start time (microseconds since the epoch) and
+// StartTime returns pid's start time (microseconds since the epoch) and
 // whether the process exists.
-func processStart(pid int) (uint64, bool, error) {
+func StartTime(pid int) (uint64, bool, error) {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {
 		// An unknown pid comes back as a short read, which Go reports as EIO.

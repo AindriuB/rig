@@ -1,12 +1,12 @@
-package hookstate
+package proc
 
 import (
 	"golang.org/x/sys/windows"
 )
 
-// processStart returns pid's creation time (FILETIME ticks) and whether the
+// StartTime returns pid's creation time (FILETIME ticks) and whether the
 // process exists.
-func processStart(pid int) (uint64, bool, error) {
+func StartTime(pid int) (uint64, bool, error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		if err == windows.ERROR_INVALID_PARAMETER {

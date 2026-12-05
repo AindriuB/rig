@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/AindriuB/rig/internal/proc"
 )
 
 // Holder is who a lease names.
@@ -42,7 +44,7 @@ func leasePath(dir, hook string) string { return filepath.Join(dir, hook+".lease
 // took it. A lease is never stale by age, only when that process is gone or
 // its pid now belongs to a process started at another time.
 func holderLive(h Holder) bool {
-	start, alive, err := processStart(h.PID)
+	start, alive, err := proc.StartTime(h.PID)
 	if err != nil {
 		return true // cannot tell: keep the lease rather than steal it
 	}
@@ -83,7 +85,7 @@ func Acquire(dir, hook string) (*Lease, error) {
 		return nil, &HeldError{Holder: *h}
 	}
 	pid := os.Getpid()
-	start, _, err := processStart(pid)
+	start, _, err := proc.StartTime(pid)
 	if err != nil {
 		return nil, fmt.Errorf("acquire lease: %w", err)
 	}
