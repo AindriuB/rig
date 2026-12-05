@@ -121,7 +121,7 @@ func TestWorkflowUnknownFlagsAndSubcommands(t *testing.T) {
 		}
 		if wantJSON {
 			// with --json the usage error is the error document
-			want := `{"error":{"code":"error","message":"--tree, --graph and --json are mutually exclusive"}}` + "\n"
+			want := `{"error":{"code":"usage","message":"--tree, --graph and --json are mutually exclusive"}}` + "\n"
 			if out.String() != want {
 				t.Errorf("%v: stdout %q, want %q", args, out, want)
 			}

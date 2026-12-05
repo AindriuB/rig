@@ -58,6 +58,9 @@ func TestJSONErrorDocument(t *testing.T) {
 		{"ambiguous-task", []string{"task", "show", "same"}, "", "ambiguous-task", 2},
 		{"usage", []string{"task", "show"}, "", "usage", 2},
 		{"unknown option", []string{"task", "show", "r", "--bogus"}, "", "usage", 2},
+		{"bad pr state", []string{"pr", "list", "--state", "bogus"}, "", "usage", 2},
+		{"unknown-finding", []string{"finding", "set", "r", "f-nope", "--status", "fixed"}, "", "unknown-finding", 2},
+		{"unknown-task finding set", []string{"finding", "set", "nope", "f-nope", "--status", "fixed"}, "", "unknown-task", 2},
 		{"no-transition", []string{"task", "move", "r", "nowhere"}, "", "no-transition", 1},
 		{"gate-refused", []string{"task", "move", "r", "done"}, "", "gate-refused", 1},
 		{"workflow-invalid", []string{"task", "move", "r", "done"}, bad, "workflow-invalid", 2},
@@ -118,5 +121,16 @@ func TestJSONErrorOptOut(t *testing.T) {
 		if r.code == 0 || (json.Unmarshal([]byte(r.out), &doc) == nil && doc.Error.Code != "") {
 			t.Errorf("rig %v: exit %d, stdout %q has a coded error document", args, r.code, r.out)
 		}
+	}
+}
+
+// AC9/AC10: --tree with --json is a usage error, not "error".
+func TestJSONErrorWorkflowShowTreeJSON(t *testing.T) {
+	r := newTaskEnv(t).rig("workflow", "show", "--tree", "--json")
+	if r.code != 2 {
+		t.Fatalf("exit %d", r.code)
+	}
+	if doc := errDoc(t, r); doc.Code != "usage" {
+		t.Fatalf("document = %+v", doc)
 	}
 }
