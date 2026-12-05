@@ -238,7 +238,7 @@ func (a *app) run(ctx context.Context, args []string) int {
 	// stamp one run's events with another run's flag.
 	a.actorFlag = ""
 	a.onceKey, a.onceJSON = "", false
-	a.jsonErr = len(args) > 0 && machineOutput(args) && !ownsErrorDoc(args)
+	a.jsonErr = len(args) > 0 && machineOutput(rigArgs(args)) && !ownsErrorDoc(args)
 	// Only the Windows swap leaves <rig>.old; elsewhere it is the user's file.
 	if a.goos == "windows" || (a.goos == "" && runtime.GOOS == "windows") {
 		cleanupOld(a.executable)

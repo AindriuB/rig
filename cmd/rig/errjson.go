@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/AindriuB/rig/internal/errcode"
@@ -33,6 +34,22 @@ func ownsErrorDoc(args []string) bool {
 		return len(args) > 1 && args[1] == "landed"
 	}
 	return false
+}
+
+// rigArgs is args up to what belongs to someone else: everything after "--",
+// and for "hooks start" the child program's name and what follows it.
+func rigArgs(args []string) []string {
+	if len(args) >= 2 && args[0] == "hooks" && args[1] == "start" {
+		i := 2
+		for i < len(args) && args[i] == "--json" {
+			i++
+		}
+		return args[:i]
+	}
+	if i := slices.Index(args, "--"); i >= 0 {
+		return args[:i]
+	}
+	return args
 }
 
 // printErrorDoc writes the one failure document, when this run asked for JSON.
