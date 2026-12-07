@@ -24,8 +24,16 @@ Tasks:
   rig task unlink <task>                    Remove a task's tracker link
       [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig task move <task> <state>              Move a task to another workflow state
-      [--sha <sha>] [--pr <n>] [--reason <text>]
+      [--sha <sha>] [--pr <n>] [--reason <text>] [--claim <id> [--release-on-refusal]]
       [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+  rig task claim <task>                     Claim a task for a session
+      [--pid <n>] [--session <id>] [--expect <claim id>]
+      [--actor <name>] [--json] [--repo <dir>]
+  rig task claim release <task>             Release a claim you hold
+      --claim <id> [--reason <text>] [--actor <name>] [--json] [--repo <dir>]
+  rig task claim take-over <task>           Take a task over from a holder that is not provably dead
+      --expect <claim id> [--pid <n>] [--session <id>] [--reason <text>]
+      [--actor <name>] [--json] [--repo <dir>]
   rig task set <task>                       Set fields on a task
       --field <name>=<value>... [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig task count <task> <counter>           Increment a task counter

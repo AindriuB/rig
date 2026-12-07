@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/AindriuB/rig/internal/config"
@@ -13,6 +14,7 @@ import (
 	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/gitref"
+	"github.com/AindriuB/rig/internal/task"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
@@ -268,6 +270,23 @@ func (w *work) moveOnce(ctx context.Context, ref, to string, args workflow.Args)
 		hookErrs = w.hooks.take()
 	}
 	return moveResult{view: w.wf.View(after, head), gates: gates, hookErrors: hookErrs}, nil
+}
+
+// releaseOnRefusal releases claim id after move refused ref's move to `to`.
+// Only a refusal releases; any other error leaves the claim. A claim that is
+// no longer current is left alone.
+func (w *work) releaseOnRefusal(ctx context.Context, stderr io.Writer, ref, to, id string, moveErr error) {
+	var r *refusal
+	if !errors.As(moveErr, &r) {
+		return
+	}
+	_, _, err := task.ClaimTask(ctx, w.st, ref, task.ClaimRequest{
+		Op: task.OpRelease, ID: id, Reason: fmt.Sprintf("move to %s refused: %s", to, r.reason),
+	})
+	var cr *task.ClaimRefused
+	if err != nil && !errors.As(err, &cr) {
+		_, _ = fmt.Fprintf(stderr, "rig task move: releasing claim %s: %v\n", id, err)
+	}
 }
 
 // depReads is what the gates of one move read of other tasks: each task's

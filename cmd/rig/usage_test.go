@@ -139,9 +139,9 @@ func TestUsageLayout(t *testing.T) {
 func TestUsageDescriptions(t *testing.T) {
 	golden := readGolden(t)
 	entries := parseScreen(t, golden)
-	// 46 synopsis lines before this task's change, plus `rig tracker push`, `rig hooks start`, `rig events` and `rig hooks deliver`, then `rig hooks status`, `retry` and `skip`, then `rig task drop`, then `rig init`, then `rig workflow explain`, `try` and `diff`, then `rig hooks init`, then `rig task graph`, then `rig clean` and `rig task landed`.
-	if len(entries) != 63 {
-		t.Errorf("%d command lines, want 63", len(entries))
+	// 46 synopsis lines before this task's change, plus `rig tracker push`, `rig hooks start`, `rig events` and `rig hooks deliver`, then `rig hooks status`, `retry` and `skip`, then `rig task drop`, then `rig init`, then `rig workflow explain`, `try` and `diff`, then `rig hooks init`, then `rig task graph`, then `rig clean` and `rig task landed`, then `rig task claim`, `release` and `take-over`.
+	if len(entries) != 66 {
+		t.Errorf("%d command lines, want 66", len(entries))
 	}
 	for _, e := range entries {
 		if strings.TrimSpace(e.desc) == "" {
