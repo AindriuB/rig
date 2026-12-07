@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -64,12 +63,7 @@ func (a *app) noteAdd(ctx context.Context, args []string) int {
 	if len(pos) == 1 {
 		n.Task = pos[0]
 	}
-	var got store.Note
-	if n.Sha != "" {
-		got, err = addShaNote(ctx, w.st, n)
-	} else {
-		got, err = w.st.AddNote(ctx, n)
-	}
+	got, err := w.st.AddNote(ctx, n)
 	if err != nil {
 		return a.storeFail("note add", err)
 	}
@@ -78,34 +72,6 @@ func (a *app) noteAdd(ctx context.Context, args []string) int {
 	}
 	_, _ = fmt.Fprintf(a.stdout, "%s %s\n", got.Short, got.Kind)
 	return 0
-}
-
-// addShaNote appends a note that carries a sha to its task's log. AddNote does
-// not pass the sha on, so the note goes in as an event.
-func addShaNote(ctx context.Context, st store.Store, n store.Note) (store.Note, error) {
-	ev, err := store.NewEvent(store.KindNote, store.NoteData{Kind: n.Kind, Text: n.Text, Sha: n.Sha})
-	if err != nil {
-		return store.Note{}, err
-	}
-	task, evs, err := st.UpdateEvents(ctx, n.Task, func(store.Task, []store.Finding) ([]store.Event, error) {
-		return []store.Event{ev}, nil
-	})
-	if err != nil {
-		return store.Note{}, err
-	}
-	if len(evs) != 1 {
-		return store.Note{}, errors.New("the new note is missing from the store")
-	}
-	notes, err := st.Notes(ctx, store.NoteFilter{Task: task.ID})
-	if err != nil {
-		return store.Note{}, err
-	}
-	for _, x := range notes {
-		if x.ID == evs[0].ID {
-			return x, nil
-		}
-	}
-	return store.Note{}, errors.New("the new note is missing from the store")
 }
 
 func (a *app) noteList(ctx context.Context, args []string) int {

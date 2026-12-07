@@ -1,6 +1,7 @@
 package memstore
 
 import (
+	"context"
 	"testing"
 
 	"github.com/AindriuB/rig/internal/store"
@@ -27,4 +28,22 @@ func TestOnce(t *testing.T) {
 			return s
 		}
 	})
+}
+
+func TestAddNoteKeepsSha(t *testing.T) {
+	ctx := context.Background()
+	s := New(store.Options{Actor: "tester"})
+	task, err := s.CreateTask(ctx, store.NewTask{Slug: "a", Title: "A", Workflow: store.WorkflowRef{Name: "basic", Version: 1}, Initial: "todo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	n, err := s.AddNote(ctx, store.Note{Task: task.ID, Kind: "k", Text: "x", Sha: sha})
+	if err != nil || n.Sha != sha {
+		t.Fatalf("AddNote = %+v, %v", n, err)
+	}
+	got, err := s.Notes(ctx, store.NoteFilter{Task: task.ID})
+	if err != nil || len(got) != 1 || got[0].Sha != sha {
+		t.Fatalf("Notes = %+v, %v", got, err)
+	}
 }

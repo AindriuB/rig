@@ -740,3 +740,17 @@ func TestUpdateLogRetryGivesNewLog(t *testing.T) {
 		t.Fatalf("err %v, log lengths %v; want 2 calls, the second one event longer", err, lens)
 	}
 }
+
+func TestAddNoteKeepsSha(t *testing.T) {
+	s := open(t, newRepo(t))
+	task := newTask(t, s, "sha-note")
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	n, err := s.AddNote(ctx, store.Note{Task: task.ID, Kind: "k", Text: "x", Sha: sha})
+	if err != nil || n.Sha != sha {
+		t.Fatalf("AddNote = %+v, %v", n, err)
+	}
+	got, err := s.Notes(ctx, store.NoteFilter{Task: task.ID})
+	if err != nil || len(got) != 1 || got[0].Sha != sha {
+		t.Fatalf("Notes = %+v, %v", got, err)
+	}
+}
