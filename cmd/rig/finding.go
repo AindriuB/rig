@@ -10,6 +10,7 @@ import (
 	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/head"
 	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/task"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
@@ -50,8 +51,8 @@ func (a *app) checkShaFormat(cmd, sha string) int {
 	if sha == "" {
 		return 0
 	}
-	if n := len(sha); n != 40 && n != 64 || strings.Trim(sha, "0123456789abcdef") != "" {
-		return a.failUsage(cmd, "--sha wants a full 40 or 64 digit lowercase hex commit id, got %q", sha)
+	if !task.FullCommitID(sha) {
+		return a.failUsage(cmd, "--sha must be the full commit id (40 or 64 lowercase hex characters), not %s", sha)
 	}
 	return 0
 }
