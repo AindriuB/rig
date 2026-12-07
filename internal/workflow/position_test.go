@@ -27,6 +27,8 @@ func TestParseErrorsNamePlace(t *testing.T) {
 		"{\"name\": \"é\", \"naem\": 1}":        {"column 15", `did you mean "name"?`},
 		"{\"name\": \u201cw\u201d}":             {"line 1, column 10"},
 		"{\"zzzzzzzz\": 1}":                     {"unknown key"},
+		`{"evals": {"build": {"actors": ["ci"]}}, "transitions": [{"takes": 5}]}`: {"transitions[0].takes is a number; want a string"},
+		`{"evals": {"build": {"actors": [{"name": "ci", "bogus": 1}]}}}`:          {`unknown key "bogus" at evals.build.actors[0].bogus`},
 	}
 	for src, want := range cases {
 		_, err := Parse([]byte(src))
