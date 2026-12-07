@@ -32,6 +32,10 @@ func gateLabel(g Gate) string {
 		return "sha = " + g.State
 	case GateCommand:
 		return "command"
+	case GateEvals:
+		return "evals " + strings.Join(g.Stages, "|")
+	case GateClaim:
+		return "claim held"
 	}
 	return g.Kind
 }
