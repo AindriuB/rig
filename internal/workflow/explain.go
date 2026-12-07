@@ -134,6 +134,10 @@ func gateSentence(g Gate) string {
 		return fmt.Sprintf("needs counter %s to be below %d", g.Counter, g.Max)
 	case GateCommand:
 		return "needs the command " + strings.Join(g.Argv, " ") + " to succeed"
+	case GateEvals:
+		return "needs a passing record at the branch head for " + strings.Join(g.Stages, ", ")
+	case GateClaim:
+		return "needs the task's current claim, when it has one"
 	}
 	return "needs gate " + g.Kind
 }

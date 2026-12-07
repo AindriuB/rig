@@ -61,7 +61,7 @@ func (r TryReport) OK() bool {
 // as passable.
 func assumedGate(kind string) bool {
 	switch kind {
-	case GateShaIsHead, GateShaIs, GateDependsIn, GateCommand:
+	case GateShaIsHead, GateShaIs, GateDependsIn, GateCommand, GateEvals, GateClaim:
 		return true
 	}
 	return false
@@ -83,10 +83,11 @@ type walker struct {
 
 // Try walks w breadth-first from its initial state in sc, taking every
 // transition. Gates on the outside world (shaIsHead, shaIs, dependsIn,
-// command) are assumed passable; fieldSet, counterBelow and noOpenFindings
-// are met by the scratch task. Hooks never run. A workflow whose only
-// problems are states no move reaches is walked all the same, and those
-// states are reported; any other problem is returned as an *InvalidError.
+// command, evals, claim) are assumed passable; fieldSet, counterBelow
+// and noOpenFindings are met by the scratch task. Hooks never run. A
+// workflow whose only problems are states no move reaches is walked all
+// the same, and those states are reported; any other problem is returned
+// as an *InvalidError.
 func (w *Workflow) Try(ctx context.Context, sc Scratch) (TryReport, error) {
 	var bad []Problem
 	for _, p := range w.Validate() {

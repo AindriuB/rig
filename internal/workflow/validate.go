@@ -192,6 +192,7 @@ func (w *Workflow) validate() ([]Problem, []hint) {
 	validateFields(add, suggest, "findings.fields", w.Findings.Fields, false)
 
 	w.validateTracker(add)
+	w.validateEvals(add)
 
 	// Transitions.
 	for i, tr := range w.AllTransitions {
@@ -281,6 +282,13 @@ func (w *Workflow) validate() ([]Problem, []hint) {
 				}
 			case GateCommand:
 				validateArgv(add, gp, g.Argv)
+			case GateEvals:
+				for k, n := range g.Stages {
+					if _, ok := w.Evals[n]; !ok {
+						add(fmt.Sprintf("%s[%d]", gp, k), "stage %q is not declared in evals", n)
+						suggest(n, sortedKeys(w.Evals))
+					}
+				}
 			}
 		}
 	}

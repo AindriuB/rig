@@ -3,7 +3,7 @@ package workflow
 // gateKinds are the kinds of gate a transition may carry.
 var gateKinds = []string{
 	GateNoOpenFindings, GateShaIsHead, GateShaIs, GateDependsIn,
-	GateFieldSet, GateCounterBelow, GateCommand,
+	GateFieldSet, GateCounterBelow, GateCommand, GateEvals, GateClaim,
 }
 
 // closest returns the candidate nearest to input, or "" when none is close:

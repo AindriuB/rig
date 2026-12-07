@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -55,6 +56,8 @@ type Workflow struct {
 	Findings       Findings         `json:"findings"`
 	Counters       []string         `json:"counters,omitempty"`
 	Hooks          []Hook           `json:"hooks,omitempty"`
+	// Evals declares the evaluation stages gates and records refer to.
+	Evals map[string]Stage `json:"evals,omitempty"`
 	// Tracker says how issues map to tasks; nil when the file has none.
 	Tracker *Tracker `json:"tracker,omitempty"`
 }
@@ -194,6 +197,8 @@ const (
 	GateFieldSet       = "fieldSet"
 	GateCounterBelow   = "counterBelow"
 	GateCommand        = "command"
+	GateEvals          = "evals"
+	GateClaim          = "claim"
 )
 
 // DependsField is the tasks field a dependsIn gate reads.
@@ -216,6 +221,8 @@ type Gate struct {
 	Max     int
 	// Argv: command.
 	Argv []string
+	// Stages: evals.
+	Stages []string
 
 	raw     json.RawMessage
 	problem string // why the gate is malformed; reported by Validate
@@ -282,6 +289,17 @@ func (g *Gate) UnmarshalJSON(data []byte) error {
 	case GateCommand:
 		if strict(arg, &g.Argv) != nil || len(g.Argv) == 0 || g.Argv[0] == "" {
 			return bad("a non-empty argument vector")
+		}
+	case GateEvals:
+		var v StateList
+		if strict(arg, &v) != nil || len(v) == 0 || slices.Contains(v, "") {
+			return bad("a stage name or a list of them")
+		}
+		g.Stages = v
+	case GateClaim:
+		var v bool
+		if strict(arg, &v) != nil || !v {
+			return bad("true")
 		}
 	default:
 		g.problem = fmt.Sprintf("unknown gate %q", g.Kind)
