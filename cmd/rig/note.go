@@ -6,10 +6,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/AindriuB/rig/internal/head"
 	"github.com/AindriuB/rig/internal/store"
 )
 
-const noteUsage = `usage: rig note add [<task>] --kind <k> --text <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+const noteUsage = `usage: rig note add [<task>] --kind <k> --text <text> [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
        rig note list [<task>] [--kind <k>] [--limit <n>] [--json] [--repo <dir>]`
 
 // note implements `rig note add|list`.
@@ -34,7 +35,7 @@ func (a *app) noteAdd(ctx context.Context, args []string) int {
 	actorOK := a.actorFlags(fs)
 	onceOK := a.onceFlag(fs, "note add", args)
 	repoFlag, jsonOut := fs.str("--repo"), fs.boolean("--json")
-	kind, text := fs.str("--kind"), fs.str("--text")
+	kind, text, sha := fs.str("--kind"), fs.str("--text"), fs.str("--sha")
 	pos, err := fs.parse(args)
 	if err != nil || len(pos) > 1 || *kind == "" || strings.TrimSpace(*text) == "" {
 		return a.fail("note add", "%s", noteUsage)
@@ -45,11 +46,20 @@ func (a *app) noteAdd(ctx context.Context, args []string) int {
 	if err := onceOK(); err != nil {
 		return a.fail("note add", "%v", err)
 	}
+	if len(pos) == 0 && *sha != "" {
+		return a.failUsage("note add", "--sha needs a task: a repository note has no branch head")
+	}
+	if code := a.checkShaFormat("note add", *sha); code != 0 {
+		return code
+	}
 	w, err := a.openWork(ctx, *repoFlag, true)
 	if err != nil {
 		return a.storeFail("note add", err)
 	}
-	n := store.Note{Kind: *kind, Text: *text}
+	if code, ok := a.checkShaCommit(ctx, "note add", w, *sha); !ok {
+		return code
+	}
+	n := store.Note{Kind: *kind, Text: *text, Sha: *sha}
 	if len(pos) == 1 {
 		n.Task = pos[0]
 	}
@@ -93,11 +103,31 @@ func (a *app) noteList(ctx context.Context, args []string) int {
 	if notes == nil {
 		notes = []store.Note{}
 	}
-	if *jsonOut {
-		return a.printJSON(notes)
+	type listed struct {
+		store.Note
+		Stale       *bool  `json:"stale,omitempty"`
+		StaleReason string `json:"staleReason,omitempty"`
 	}
-	for _, x := range notes {
-		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s\n", x.Short, x.Kind, x.Text)
+	sl := staleness{w: w}
+	rows := make([]listed, 0, len(notes))
+	sts := make([]*head.Status, len(notes))
+	for i, x := range notes {
+		st, err := sl.of(ctx, x.Task, x.Sha)
+		if err != nil {
+			return a.storeFail("note list", err)
+		}
+		sts[i] = st
+		row := listed{Note: x}
+		if st != nil {
+			row.Stale, row.StaleReason = &st.Stale, st.Reason
+		}
+		rows = append(rows, row)
+	}
+	if *jsonOut {
+		return a.printJSON(rows)
+	}
+	for i, x := range notes {
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s%s\n", x.Short, x.Kind, x.Text, staleSuffix(sts[i]))
 	}
 	return 0
 }

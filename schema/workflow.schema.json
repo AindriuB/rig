@@ -33,6 +33,11 @@
       "description": "Counter names transitions and gates use.",
       "items": { "type": "string" }
     },
+    "budgets": {
+      "type": "object",
+      "description": "Caps by counter name: a move counting a counter is refused once its count reaches the cap.",
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
     "hooks": {
       "type": "array",
       "items": { "$ref": "#/$defs/hook" }

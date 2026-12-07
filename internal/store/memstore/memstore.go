@@ -221,7 +221,7 @@ func (s *Store) AddNoteEvent(ctx context.Context, n store.Note) (store.Note, sto
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, err := store.NewEvent(store.KindNote, store.NoteData{Kind: n.Kind, Text: n.Text})
+	e, err := store.NewEvent(store.KindNote, store.NoteData{Kind: n.Kind, Text: n.Text, Sha: n.Sha})
 	if err != nil {
 		return store.Note{}, store.Event{}, fmt.Errorf("add note: %w", err)
 	}

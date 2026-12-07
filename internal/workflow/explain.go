@@ -15,6 +15,15 @@ type Explanation struct {
 	States  []ExplainState `json:"states"`
 	Moves   []ExplainMove  `json:"moves"`
 	Hooks   []ExplainHook  `json:"hooks,omitempty"`
+	// Budgets says each counter's cap.
+	Budgets []ExplainBudget `json:"budgets,omitempty"`
+}
+
+// ExplainBudget is one budget.
+type ExplainBudget struct {
+	Counter  string `json:"counter"`
+	Cap      int    `json:"cap"`
+	Sentence string `json:"sentence"`
 }
 
 // ExplainState is one state.
@@ -88,6 +97,9 @@ func (w *Workflow) Explain() Explanation {
 		}
 		if tr.Count != "" {
 			clauses = append(clauses, "adds one to counter "+tr.Count)
+			if c, ok := w.Budget(tr.Count); ok {
+				clauses = append(clauses, fmt.Sprintf("is refused once %s reaches its budget of %d", tr.Count, c))
+			}
 		}
 		if len(clauses) == 0 {
 			clauses = []string{"no conditions"}
@@ -113,6 +125,10 @@ func (w *Workflow) Explain() Explanation {
 		}
 		ex.Hooks = append(ex.Hooks, ExplainHook{Name: w.HookName(i), On: append([]string(nil), h.On...),
 			Mode: mode, From: h.From, When: h.When})
+	}
+	for _, c := range sortedKeys(w.BudgetCaps) {
+		ex.Budgets = append(ex.Budgets, ExplainBudget{Counter: c, Cap: w.BudgetCaps[c],
+			Sentence: fmt.Sprintf("counter %s may be spent %d times; a move that counts it is refused after that", c, w.BudgetCaps[c])})
 	}
 	return ex
 }
