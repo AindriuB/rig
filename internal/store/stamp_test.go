@@ -104,6 +104,7 @@ func TestStampClaimsAndEvals(t *testing.T) {
 	claimed := append(append([]Event{}, base...), ev(t, 13, KindClaim, ClaimData{Action: ClaimActionClaim, ID: "C1", Holder: "h"}))
 	claim := func(d ClaimData) Event { return ev(t, 0, KindClaim, d) }
 	eval := func(d EvalData) Event { return ev(t, 0, KindEval, d) }
+	withEval := append(append([]Event{}, base...), ev(t, 13, KindEval, EvalData{ID: "E1", Short: "e-0001", Stage: "verify", Verdict: "pass", Sha: testSha}))
 	good := EvalData{Stage: "verify", Verdict: "pass", Sha: testSha}
 	with := func(f func(*EvalData)) EvalData { d := good; f(&d); return d }
 	cases := []struct {
@@ -144,6 +145,7 @@ func TestStampClaimsAndEvals(t *testing.T) {
 			eval(with(func(d *EvalData) { d.ID = "E1" })),
 			eval(with(func(d *EvalData) { d.ID = "E1" })),
 		}, errPlain},
+		{"eval repeats logged id", withEval, []Event{eval(with(func(d *EvalData) { d.ID = "E1" }))}, errPlain},
 		{"release ok", claimed, []Event{claim(ClaimData{Action: ClaimActionRelease, ID: "C1"})}, nil},
 		{"release wrong id", claimed, []Event{claim(ClaimData{Action: ClaimActionRelease, ID: "C0"})}, ErrClaimSuperseded},
 		{"claim unknown action", base, []Event{claim(ClaimData{Action: "steal", Holder: "h"})}, errPlain},
