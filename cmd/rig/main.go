@@ -115,13 +115,13 @@ Tasks:
 Findings and notes:
   rig finding add <task>                    Record a review finding on a task
       --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]...
-      [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+      [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig finding list <task>                   List a task's findings
       [--status <s>]... [--blocking] [--json] [--repo <dir>]
   rig finding set <task> <finding>          Change a finding's status
       --status <s> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig note add [<task>]                     Add a note to a task
-      --kind <k> --text <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+      --kind <k> --text <text> [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig note list [<task>]                    List notes
       [--kind <k>] [--limit <n>] [--json] [--repo <dir>]
 
