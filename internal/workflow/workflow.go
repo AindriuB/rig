@@ -55,7 +55,10 @@ type Workflow struct {
 	Fields         map[string]Field `json:"fields,omitempty"`
 	Findings       Findings         `json:"findings"`
 	Counters       []string         `json:"counters,omitempty"`
-	Hooks          []Hook           `json:"hooks,omitempty"`
+	// Budgets caps a counter: a move counting it is refused once spent
+	// reaches the cap.
+	BudgetCaps map[string]int `json:"budgets,omitempty"`
+	Hooks      []Hook         `json:"hooks,omitempty"`
 	// Evals declares the evaluation stages gates and records refer to.
 	Evals map[string]Stage `json:"evals,omitempty"`
 	// Tracker says how issues map to tasks; nil when the file has none.

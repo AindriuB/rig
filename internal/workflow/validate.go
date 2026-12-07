@@ -175,6 +175,21 @@ func (w *Workflow) validate() ([]Problem, []hint) {
 		}
 		counters[c] = true
 	}
+	counted := map[string]bool{}
+	for _, tr := range w.AllTransitions {
+		if tr.Count != "" {
+			counted[tr.Count] = true
+		}
+	}
+	for _, c := range sortedKeys(w.BudgetCaps) {
+		path := "budgets." + c
+		switch {
+		case !counters[c] && !counted[c]:
+			add(path, "counter %q is neither declared nor counted by a transition", c)
+		case w.BudgetCaps[c] < 1:
+			add(path, "cap is %d, want at least 1", w.BudgetCaps[c])
+		}
+	}
 	severities := map[string]bool{}
 	for i, s := range w.Findings.Severities {
 		path := fmt.Sprintf("findings.severities[%d]", i)
