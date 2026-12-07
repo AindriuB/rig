@@ -61,22 +61,14 @@ func (e *cleanEnv) claim(t *testing.T, args ...string) result {
 	return rig(t, e.repo, nil, e.env, append([]string{"task", "claim"}, args...)...)
 }
 
-// show returns the task's current claim as JSON, nil if none. It reads the
-// store, as `task show --json` does not show the claim yet.
+// show returns the task's current claim from `task show --json`, nil if none.
 func (e *cleanEnv) show(t *testing.T) map[string]any {
 	t.Helper()
-	a := &app{getenv: func(k string) string { return e.env[k] }, cwd: e.repo}
-	st, err := a.openStore(ctx, e.repo)
-	if err != nil {
-		t.Fatal(err)
+	r := rig(t, e.repo, nil, e.env, "task", "show", "x", "--format", "json")
+	if r.code != 0 {
+		t.Fatalf("task show: %+v", r)
 	}
-	tk, err := st.Task(ctx, "x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(tk.Claim)
-	var c map[string]any
-	_ = json.Unmarshal(b, &c)
+	c, _ := oneDoc(t, r.out)["claim"].(map[string]any)
 	return c
 }
 
