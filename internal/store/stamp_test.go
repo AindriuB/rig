@@ -186,6 +186,11 @@ func TestStampClaimsAndEvals(t *testing.T) {
 				if err != nil || len(out) != len(tc.in) {
 					t.Fatalf("err = %v, out = %d, want written", err, len(out))
 				}
+				_, _, _, before := Fold(tc.log)
+				_, _, _, after := Fold(append(append([]Event{}, tc.log...), out...))
+				if after != before {
+					t.Fatalf("fold skipped %d events, was %d: Stamp wrote an event the fold drops", after, before)
+				}
 			case errors.Is(tc.want, errPlain):
 				if err == nil || errors.Is(err, ErrClaimHeld) || errors.Is(err, ErrClaimSuperseded) {
 					t.Fatalf("err = %v, want a plain refusal", err)
