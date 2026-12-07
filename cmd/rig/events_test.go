@@ -155,13 +155,40 @@ func TestEventsPlainPrintsRecent(t *testing.T) {
 	if len(want) != 25 {
 		t.Fatalf("%d events", len(want))
 	}
+	before := e.fileSnapshot()
 	r := e.events("--json")
 	if r.code != 0 || r.out != strings.Join(want[5:], "\n")+"\n" {
 		t.Fatalf("%+v", r)
 	}
-	if _, err := os.Stat(filepath.Join(e.repo, ".git", "rig", "cursors")); err == nil {
-		t.Errorf("plain events wrote a cursor")
+	if after := e.fileSnapshot(); after != before {
+		t.Errorf("plain events changed files:\nbefore %s\nafter  %s", before, after)
 	}
+}
+
+// fileSnapshot lists every file under <common>/rig with its size and mtime,
+// plus the worktree status.
+func (e *evEnv) fileSnapshot() string {
+	e.t.Helper()
+	var b strings.Builder
+	root := filepath.Join(e.repo, ".git", "rig")
+	err := filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		b.WriteString(p + " " + strconv.FormatInt(fi.Size(), 10) + " " + fi.ModTime().String() + "\n")
+		return nil
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	out, err := exec.Command("git", "-C", e.repo, "status", "--porcelain", "--ignored").Output()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return b.String() + string(out)
 }
 
 func TestEventsPlainFewer(t *testing.T) {
