@@ -530,7 +530,7 @@ func (a *app) taskMove(ctx context.Context, args []string) int {
 	res, err := w.move(ctx, pos[0], pos[1], wargs)
 	if err != nil {
 		if *releaseOnRefusal {
-			w.releaseOnRefusal(ctx, a.stderr, pos[0], pos[1], *claimID, err)
+			a.releaseOnRefusal(ctx, *repo, pos[0], pos[1], *claimID, err)
 		}
 		return a.storeFail("task move", err)
 	}

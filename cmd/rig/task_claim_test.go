@@ -280,6 +280,17 @@ func TestMoveReleaseOnRefusal(t *testing.T) {
 		t.Fatalf("needs --claim: %+v", r)
 	}
 
+	// The release is not stamped with the move's --once key: a retry is
+	// refused again, not reported as already done.
+	e = newCleanEnv(t, cleanFlow(t, `["git","rev-parse","--verify","no-such-ref"]`), false, false)
+	e.claim(t, "x", "--pid", me(), "--session", "a")
+	id, _ = e.show(t)["id"].(string)
+	for i := 0; i < 2; i++ {
+		if r := e.move(t, "merged", "--sha", e.tip, "--claim", id, "--release-on-refusal", "--once", "k"); r.code != 1 {
+			t.Fatalf("once run %d: %+v", i, r)
+		}
+	}
+
 	// A move that succeeds keeps the claim.
 	e = newCleanEnv(t, cleanFlow(t, ""), false, false)
 	e.claim(t, "x", "--pid", me(), "--session", "a")

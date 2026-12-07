@@ -84,7 +84,7 @@ func (a *app) taskClaim(ctx context.Context, args []string) int {
 	req.Head = func(t store.Task) (string, error) { return w.head(ctx, t) }
 	after, judgement, err := task.ClaimTask(ctx, w.st, pos[0], req)
 	if err != nil {
-		var r *task.ClaimRefused
+		var r *task.ClaimRefusedError
 		switch {
 		case errors.As(err, &r):
 			d := map[string]any{}

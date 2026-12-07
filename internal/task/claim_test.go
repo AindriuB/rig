@@ -33,9 +33,9 @@ func newTask(t *testing.T) store.Store {
 	return s
 }
 
-func refusedWith(t *testing.T, err error, code errcode.Code) *ClaimRefused {
+func refusedWith(t *testing.T, err error, code errcode.Code) *ClaimRefusedError {
 	t.Helper()
-	var r *ClaimRefused
+	var r *ClaimRefusedError
 	if !errors.As(err, &r) || r.Code != code {
 		t.Fatalf("err = %v, want %s", err, code)
 	}
@@ -103,9 +103,9 @@ func TestTakeOverUnknownHolder(t *testing.T) {
 		t.Fatalf("judgement = %s", r.Judgement)
 	}
 	_, _, err = ClaimTask(bg, s, "x", ClaimRequest{Op: OpTakeOver, Holder: me, Start: alive, Expect: "stale"})
-	refusedWith(t, err, errcode.ClaimSuperseded)
+	_ = refusedWith(t, err, errcode.ClaimSuperseded)
 	_, _, err = ClaimTask(bg, s, "x", ClaimRequest{Op: OpTakeOver, Holder: me, Start: alive})
-	refusedWith(t, err, errcode.ClaimSuperseded)
+	_ = refusedWith(t, err, errcode.ClaimSuperseded)
 	after, _, err := ClaimTask(bg, s, "x", ClaimRequest{Op: OpTakeOver, Holder: me, Start: alive, Expect: first.Claim.ID})
 	if err != nil || after.Claim.Holder != me.Token() {
 		t.Fatalf("take-over: %v %+v", err, after.Claim)
@@ -116,7 +116,7 @@ func TestReleaseNeedsCurrentID(t *testing.T) {
 	s := newTask(t)
 	first, _, _ := ClaimTask(bg, s, "x", ClaimRequest{Op: OpClaim, Holder: holder("m", 10, "a"), Start: alive})
 	_, _, err := ClaimTask(bg, s, "x", ClaimRequest{Op: OpRelease, ID: "old"})
-	refusedWith(t, err, errcode.ClaimSuperseded)
+	_ = refusedWith(t, err, errcode.ClaimSuperseded)
 	after, _, err := ClaimTask(bg, s, "x", ClaimRequest{Op: OpRelease, ID: first.Claim.ID})
 	if err != nil || after.Claim != nil {
 		t.Fatalf("release: %v %+v", err, after.Claim)

@@ -33,19 +33,19 @@ type ClaimRequest struct {
 	Start func(int) (uint64, bool, error)
 }
 
-// ClaimRefused is a claim operation the claim table or a stale id refused.
+// ClaimRefusedError is a claim operation the claim table or a stale id refused.
 // Nothing was written.
-type ClaimRefused struct {
+type ClaimRefusedError struct {
 	Code errcode.Code
 	// Holder and Judgement describe the claim in the way; empty when none.
 	Holder, Judgement string
 	Msg               string
 }
 
-func (e *ClaimRefused) Error() string { return e.Msg }
+func (e *ClaimRefusedError) Error() string { return e.Msg }
 
 // Unwrap gives the store's sentinel for the code.
-func (e *ClaimRefused) Unwrap() error {
+func (e *ClaimRefusedError) Unwrap() error {
 	if e.Code == errcode.ClaimHeld {
 		return store.ErrClaimHeld
 	}
@@ -92,7 +92,7 @@ func ClaimTask(ctx context.Context, st store.Store, ref string, req ClaimRequest
 				if code == string(errcode.ClaimSuperseded) {
 					return nil, notCurrent(cur, req.Expect)
 				}
-				return nil, &ClaimRefused{Code: errcode.ClaimHeld, Holder: cur.Claim.Holder, Judgement: judgement,
+				return nil, &ClaimRefusedError{Code: errcode.ClaimHeld, Holder: cur.Claim.Holder, Judgement: judgement,
 					Msg: fmt.Sprintf("the task is claimed by %s (%s)", cur.Claim.Holder, judgement)}
 			}
 			sha := ""
@@ -122,8 +122,8 @@ func ClaimTask(ctx context.Context, st store.Store, ref string, req ClaimRequest
 	return after, judgement, err
 }
 
-func notCurrent(cur store.Task, id string) *ClaimRefused {
-	r := &ClaimRefused{Code: errcode.ClaimSuperseded}
+func notCurrent(cur store.Task, id string) *ClaimRefusedError {
+	r := &ClaimRefusedError{Code: errcode.ClaimSuperseded}
 	if cur.Claim == nil {
 		r.Msg = fmt.Sprintf("claim %q is not current: the task has no claim", id)
 		return r
