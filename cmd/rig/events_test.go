@@ -184,7 +184,7 @@ func (e *evEnv) fileSnapshot() string {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	out, err := exec.Command("git", "-C", e.repo, "status", "--porcelain", "--ignored").Output()
+	out, err := exec.CommandContext(context.Background(), "git", "-C", e.repo, "status", "--porcelain", "--ignored").Output()
 	if err != nil {
 		e.t.Fatal(err)
 	}
