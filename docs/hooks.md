@@ -489,24 +489,40 @@ rig hooks init <hook> [--json] [--repo <dir>]
 ## rig events
 
 ```
-rig events [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
+rig events [--cursor <name> | --cursor-file <file> | --since <file>] [--from-start] [--follow] [--json] [--repo <dir>]
 ```
 
-Prints every event across all tasks, plus notes that belong to no task, from a
-cursor.
+Prints events across all tasks, plus notes that belong to no task. A "cursor
+flag" is `--cursor`, `--cursor-file` or `--since`.
 
 - **Output.** One line per event: time, task slug (`-` for a repository note),
   kind and actor. With `--json`, one object per line, in the payload shape
   above: `{"format": 1, "event": ..., "task": ...}`, with no `effective`. The
   `task` is the task as recorded right after that event.
-- **Where it starts.** With no cursor, `rig events` starts at the current end of
-  every log and prints nothing old. `--from-start` replays everything.
+- **Where it starts.**
+
+  | invocation | starts at | prints | writes |
+  |---|---|---|---|
+  | no cursor flag, no `--follow`, no `--from-start` | n/a | the last 20 events in global time order (all if fewer) | nothing |
+  | no cursor flag, `--from-start` | the beginning | every event | nothing |
+  | no cursor flag, `--follow` | the current end of every log | new events per scan | nothing |
+  | `--cursor <name>`, cursor saved | the saved cursor | events after it | the cursor after every scan |
+  | `--cursor <name>`, none saved | the current end, or the beginning with `--from-start` | as `--cursor-file` with a missing file | the cursor after every scan |
+  | `--cursor-file`, `--since` | as below | as below | as below |
+- **Named cursors.** `--cursor <name>` keeps the cursor in
+  `<git common dir>/rig/cursors/<name>`, in the same opaque format as
+  `--cursor-file`; the folder is created when missing. All worktrees of a
+  repository share it, and `--repo` selects the repository. A name matches
+  `^[a-z0-9][a-z0-9-]{0,39}$`. There is no default name: a shared default
+  would let one consumer consume another's events. Any two cursor flags
+  together, or a name that does not match, exit 2 with code `usage` and write
+  nothing.
 - **The cursor file.** `--cursor-file <file>` reads the cursor if the file
   exists, and rewrites it after every scan. A missing file starts at the
   current end (or at the beginning with `--from-start`). `--since <file>`
-  reads a cursor but never writes it. The two are exclusive. The cursor is a
-  file because one for thousands of tasks is too long for a command line. Its
-  format is opaque: do not edit it.
+  reads a cursor but never writes it. The cursor is a file because one for
+  thousands of tasks is too long for a command line. Its format is opaque: do
+  not edit it.
 - **`--follow`.** Scans every second until interrupted, so an event written
   while you were busy is seen on the next scan.
 - **Held logs.** If a task's log has lines this rig cannot read (written by a
@@ -516,7 +532,9 @@ cursor.
   after you upgrade, the events are delivered and
   `rig events: <task> no longer held` is printed once. They are never skipped
   silently. `rig hooks deliver` warns the same way, once for each hook.
-- **Order.** Each task's events come in order. There is no order across tasks.
+- **Order.** Every scan prints in global time order, compared as instants. Each
+  task's events keep their write order. Equal times go to the log whose ref
+  sorts first in byte order.
 - **Delivery.** At least once across a crash between printing and saving. Use
   the event `id` to deduplicate.
 

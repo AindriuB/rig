@@ -8,6 +8,8 @@ import (
 	"time"
 
 	eventlog "github.com/AindriuB/rig-eventlog"
+
+	"github.com/AindriuB/rig/internal/errcode"
 )
 
 // Finding statuses.
@@ -26,6 +28,7 @@ const (
 	TaskPrefix    = "t-"
 	FindingPrefix = "f-"
 	NotePrefix    = "n-"
+	EvalPrefix    = "e-"
 )
 
 // WorkflowRef names the workflow, and its version, a task was created under.
@@ -114,6 +117,15 @@ type Store interface {
 
 // ErrNotFound reports a reference that matches nothing.
 var ErrNotFound = errors.New("not found")
+
+// ErrClaimHeld reports a claim written over a claim that is current. Nothing
+// was written.
+var ErrClaimHeld error = errcode.New(errcode.ClaimHeld, errors.New("claim held"))
+
+// ErrClaimSuperseded reports an event that carries a claim id other than the
+// task's current claim, or a take-over or release of a claim that is not
+// current. Nothing was written.
+var ErrClaimSuperseded error = errcode.New(errcode.ClaimSuperseded, errors.New("claim superseded"))
 
 // ErrRepeat reports a write whose Options.Once key is already in the log it
 // would append to. Nothing was written.
