@@ -470,3 +470,106 @@ func TestFindingTextNamesTitleFirst(t *testing.T) {
 		t.Errorf("set text: %q", out)
 	}
 }
+
+// staleApp is an app on a task whose branch exists, with its first commit.
+func staleApp(t *testing.T) (a *app, st store.Store, task store.Task, branch, first string) {
+	t.Helper()
+	st = memstore.New(store.Options{Now: tick()})
+	a, _ = workApp(t, st)
+	task = newTask(t, st)
+	branch = "task/" + task.Short + "-s"
+	gitc(t, a.cwd, "branch", branch)
+	return a, st, task, branch, gitc(t, a.cwd, "rev-parse", branch)
+}
+
+func advance(t *testing.T, a *app, branch string) string {
+	t.Helper()
+	gitc(t, a.cwd, "checkout", "-q", branch)
+	gitc(t, a.cwd, "commit", "-q", "--allow-empty", "-m", "more")
+	sha := gitc(t, a.cwd, "rev-parse", "HEAD")
+	gitc(t, a.cwd, "checkout", "-q", "main")
+	return sha
+}
+
+func TestFindingAddSha(t *testing.T) {
+	a, st, task, _, head := staleApp(t)
+	add := func(sha string) (int, string, string) {
+		return runIn(a, "finding", "add", task.Short, "--severity", "P1", "--summary", "s "+sha, "--sha", sha, "--json")
+	}
+	code, out, e := add(head)
+	var got addJSON
+	if code != 0 || json.Unmarshal([]byte(out), &got) != nil || got.Finding.Sha != head {
+		t.Fatalf("add: %d %s %s", code, out, e)
+	}
+	for name, tc := range map[string]struct {
+		sha  string
+		code int
+		want string
+	}{
+		"short":   {"abc123", 2, "usage"},
+		"non-hex": {strings.Repeat("g", 40), 2, "usage"},
+		"upper":   {strings.ToUpper(head), 2, "usage"},
+		"unknown": {strings.Repeat("a", 40), 1, "sha-unknown"},
+	} {
+		code, out, _ := add(tc.sha)
+		if code != tc.code || !strings.Contains(out, `"code":"`+tc.want+`"`) {
+			t.Errorf("%s: exit %d, %s", name, code, out)
+		}
+	}
+	if n := len(mustFindings(t, st, task.ID)); n != 1 {
+		t.Errorf("%d findings after refusals, want 1", n)
+	}
+}
+
+func TestFindingListStale(t *testing.T) {
+	a, st, task, branch, first := staleApp(t)
+	runIn(a, "finding", "add", task.Short, "--severity", "P1", "--summary", "old", "--sha", first)
+	runIn(a, "finding", "add", task.Short, "--severity", "P1", "--summary", "plain")
+	second := advance(t, a, branch)
+	runIn(a, "finding", "add", task.Short, "--severity", "P2", "--summary", "new", "--sha", second)
+	// A sha written through the store that is not in the object store (test 5).
+	ev, err := store.NewEvent(store.KindFinding, store.FindingData{Severity: "P2", Key: "k", Summary: "gone", Sha: strings.Repeat("b", 40)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Update(ctx, task.ID, func(store.Task, []store.Finding) ([]store.Event, error) { return []store.Event{ev}, nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, e := runIn(a, "finding", "list", task.Short, "--json")
+	var rows []struct {
+		Summary     string `json:"summary"`
+		Stale       *bool  `json:"stale"`
+		StaleReason string `json:"staleReason"`
+	}
+	if code != 0 || e != "" || json.Unmarshal([]byte(out), &rows) != nil {
+		t.Fatalf("list: %d %q %s", code, e, out)
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		switch {
+		case r.Stale == nil:
+			got[r.Summary] = "none"
+		case *r.Stale:
+			got[r.Summary] = r.StaleReason
+		default:
+			got[r.Summary] = "current"
+		}
+	}
+	want := map[string]string{"old": "older", "plain": "none", "new": "current", "gone": "missing"}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %q, want %q (all %v)", k, got[k], v, got)
+		}
+	}
+	_, text, _ := runIn(a, "finding", "list", task.Short)
+	if !strings.Contains(text, "  stale: older\n") || strings.Count(text, "stale:") != 2 {
+		t.Errorf("text list:\n%s", text)
+	}
+	// Stale open findings still block.
+	_, blk, _ := runIn(a, "finding", "list", task.Short, "--blocking", "--json")
+	var b []store.Finding
+	if json.Unmarshal([]byte(blk), &b) != nil || len(b) < 2 {
+		t.Errorf("blocking list: %s", blk)
+	}
+}

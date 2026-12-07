@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AindriuB/rig/internal/errcode"
+	"github.com/AindriuB/rig/internal/head"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/workflow"
 )
@@ -44,13 +45,80 @@ func takeRepeated(args, repeated, others []string) (rest []string, vals map[stri
 	return rest, vals, nil
 }
 
+// checkShaFormat refuses a --sha that is not a full lowercase hex object id.
+func (a *app) checkShaFormat(cmd, sha string) int {
+	if sha == "" {
+		return 0
+	}
+	if n := len(sha); n != 40 && n != 64 || strings.Trim(sha, "0123456789abcdef") != "" {
+		return a.failUsage(cmd, "--sha wants a full 40 or 64 digit lowercase hex commit id, got %q", sha)
+	}
+	return 0
+}
+
+// checkShaCommit refuses a well-formed sha that is not a commit here.
+func (a *app) checkShaCommit(ctx context.Context, cmd string, w *work, sha string) (int, bool) {
+	if sha == "" {
+		return 0, true
+	}
+	ok, err := w.repo.HasCommit(ctx, sha)
+	if err == nil && !ok {
+		err = &refusal{reason: fmt.Sprintf("--sha %s is not a commit in this repository", sha), code: errcode.ShaUnknown}
+	}
+	if err != nil {
+		return a.storeFail(cmd, err), false
+	}
+	return 0, true
+}
+
+// staleness judges recorded shas against branch heads, reading each task's
+// head once.
+type staleness struct {
+	w     *work
+	heads map[string]string
+}
+
+// of returns the status of sha recorded on the task, or nil for no sha.
+func (s *staleness) of(ctx context.Context, taskRef, sha string) (*head.Status, error) {
+	if sha == "" {
+		return nil, nil
+	}
+	h, seen := s.heads[taskRef]
+	if !seen && taskRef != "" {
+		t, err := s.w.st.Task(ctx, taskRef)
+		if err != nil {
+			return nil, err
+		}
+		if h, err = s.w.head(ctx, t); err != nil {
+			return nil, err
+		}
+	}
+	if s.heads == nil {
+		s.heads = map[string]string{}
+	}
+	s.heads[taskRef] = h
+	st, err := head.Resolve(ctx, s.w.repo, sha, h)
+	if err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+// staleSuffix is the end of a text line for a stale item.
+func staleSuffix(st *head.Status) string {
+	if st == nil || !st.Stale {
+		return ""
+	}
+	return "  stale: " + st.Reason
+}
+
 // findingAdded is the --json shape of `rig finding add`.
 type findingAdded struct {
 	Finding   store.Finding `json:"finding"`
 	Duplicate bool          `json:"duplicate"`
 }
 
-const findingUsage = `usage: rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]... [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+const findingUsage = `usage: rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]... [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
        rig finding list <task> [--status <s>]... [--blocking] [--json] [--repo <dir>]
        rig finding set <task> <finding> --status <s> [--actor <name>] [--once <k>] [--json] [--repo <dir>]`
 
@@ -75,7 +143,7 @@ func (a *app) finding(ctx context.Context, args []string) int {
 
 func (a *app) findingAdd(ctx context.Context, args []string) int {
 	orig := args
-	args, rep, err := takeRepeated(args, []string{"--field"}, []string{"--severity", "--summary", "--path", "--key", "--repo"})
+	args, rep, err := takeRepeated(args, []string{"--field"}, []string{"--severity", "--summary", "--path", "--key", "--sha", "--repo"})
 	if err != nil {
 		return a.fail("finding add", "%v", err)
 	}
@@ -85,6 +153,7 @@ func (a *app) findingAdd(ctx context.Context, args []string) int {
 	onceOK := a.onceFlag(fs, "finding add", orig)
 	repoFlag, jsonOut := fs.str("--repo"), fs.boolean("--json")
 	sev, summary, path, key := fs.str("--severity"), fs.str("--summary"), fs.str("--path"), fs.str("--key")
+	sha := fs.str("--sha")
 	pos, err := fs.parse(args)
 	if err != nil || len(pos) != 1 || *sev == "" || strings.TrimSpace(*summary) == "" {
 		return a.fail("finding add", "%s", findingUsage)
@@ -95,9 +164,15 @@ func (a *app) findingAdd(ctx context.Context, args []string) int {
 	if err := onceOK(); err != nil {
 		return a.fail("finding add", "%v", err)
 	}
+	if code := a.checkShaFormat("finding add", *sha); code != 0 {
+		return code
+	}
 	w, err := a.openWork(ctx, *repoFlag, true)
 	if err != nil {
 		return a.storeFail("finding add", err)
+	}
+	if code, ok := a.checkShaCommit(ctx, "finding add", w, *sha); !ok {
+		return code
 	}
 	if err := w.checkOnce(ctx, pos[0]); err != nil {
 		return a.storeFail("finding add", err)
@@ -124,7 +199,7 @@ func (a *app) findingAdd(ctx context.Context, args []string) int {
 	if *key == "" {
 		*key = store.DefaultKey(*sev, *path, *summary)
 	}
-	data := store.FindingData{Severity: *sev, Key: *key, Summary: *summary, Path: *path, Fields: fields}
+	data := store.FindingData{Severity: *sev, Key: *key, Summary: *summary, Path: *path, Fields: fields, Sha: *sha}
 
 	var dup *store.Finding
 	var newID string
@@ -232,15 +307,35 @@ func (a *app) findingList(ctx context.Context, args []string) int {
 		}
 		return strings.Compare(x.ID, y.ID)
 	})
-	if *jsonOut {
-		return a.printJSON(out)
+	type listed struct {
+		store.Finding
+		Stale       *bool  `json:"stale,omitempty"`
+		StaleReason string `json:"staleReason,omitempty"`
 	}
-	for _, f := range out {
+	sl := staleness{w: w}
+	rows := make([]listed, 0, len(out))
+	sts := make([]*head.Status, len(out))
+	for i, f := range out {
+		st, err := sl.of(ctx, f.Task, f.Sha)
+		if err != nil {
+			return a.storeFail("finding list", err)
+		}
+		sts[i] = st
+		row := listed{Finding: f}
+		if st != nil {
+			row.Stale, row.StaleReason = &st.Stale, st.Reason
+		}
+		rows = append(rows, row)
+	}
+	if *jsonOut {
+		return a.printJSON(rows)
+	}
+	for i, f := range out {
 		p := ""
 		if f.Path != "" {
 			p = "  " + f.Path
 		}
-		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s%s\n%s", findingName(f.Summary, f.Short), f.Severity, f.Status, p, findingFull(f.Summary))
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s%s%s\n%s", findingName(f.Summary, f.Short), f.Severity, f.Status, p, staleSuffix(sts[i]), findingFull(f.Summary))
 	}
 	return 0
 }

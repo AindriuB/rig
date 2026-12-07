@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/AindriuB/rig/internal/store"
@@ -75,6 +76,35 @@ func TestNoteErrors(t *testing.T) {
 	} {
 		if code, _, _ := runIn(a, args...); code != 2 {
 			t.Errorf("%s: exit %d, want 2", name, code)
+		}
+	}
+}
+
+func TestNoteSha(t *testing.T) {
+	a, _, task, branch, first := staleApp(t)
+	if code, out, e := runIn(a, "note", "add", task.Short, "--kind", "k", "--text", "t1", "--sha", first, "--json"); code != 0 || !strings.Contains(out, first) {
+		t.Fatalf("add: %d %s %s", code, out, e)
+	}
+	advance(t, a, branch)
+	runIn(a, "note", "add", task.Short, "--kind", "k", "--text", "plain")
+	code, out, _ := runIn(a, "note", "list", task.Short)
+	if code != 0 || !strings.Contains(out, "t1  stale: older\n") || strings.Contains(out, "plain  stale") {
+		t.Errorf("list: %d\n%s", code, out)
+	}
+	code, out, _ = runIn(a, "note", "list", task.Short, "--json")
+	if code != 0 || !strings.Contains(out, `"staleReason": "older"`) || !strings.Contains(out, `"stale": true`) {
+		t.Errorf("json: %d %s", code, out)
+	}
+	for name, args := range map[string]struct {
+		args []string
+		code int
+	}{
+		"short":     {[]string{"note", "add", task.Short, "--kind", "k", "--text", "x", "--sha", "abc"}, 2},
+		"unknown":   {[]string{"note", "add", task.Short, "--kind", "k", "--text", "x", "--sha", strings.Repeat("a", 40)}, 1},
+		"repo note": {[]string{"note", "add", "--kind", "k", "--text", "x", "--sha", first}, 2},
+	} {
+		if code, _, _ := runIn(a, args.args...); code != args.code {
+			t.Errorf("%s: exit %d, want %d", name, code, args.code)
 		}
 	}
 }
