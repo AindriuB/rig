@@ -133,20 +133,30 @@ const budgetWF = `{"name":"bud","version":1,"initial":"a",
  "counters":["restarts"],"budgets":{"restarts":3},
  "findings":{"severities":["p1"]}}`
 
-// TestWorkflowBudgetsPlainOutput: plain show and explain state a budget on an
-// uncounted counter.
-func TestWorkflowBudgetsPlainOutput(t *testing.T) {
+// TestWorkflowBudgetsOutput: show and explain state a budget on an uncounted
+// counter, in plain and JSON form; --tree and --graph still render.
+func TestWorkflowBudgetsOutput(t *testing.T) {
 	file := writeWF(t, t.TempDir(), "bud.json", budgetWF)
-	for _, c := range []struct{ cmd, want string }{
-		{"show", "budget restarts: 3"},
-		{"explain", "budget: counter restarts may be spent 3 times"},
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"show", []string{"show"}, "budget restarts: 3"},
+		{"explain", []string{"explain"}, "budgets:\n  counter restarts may be spent 3 times"},
+		{"show-json", []string{"show", "--json"}, `"restarts": 3`},
+		{"explain-json", []string{"explain", "--json"}, `"budgets"`},
+		{"tree", []string{"show", "--tree"}, "a"},
+		{"graph", []string{"show", "--graph"}, "a"},
 	} {
-		a, out, errOut := wfApp(t, memstore.New(store.Options{}), file, "")
-		if code := a.run(ctx, []string{"workflow", c.cmd}); code != 0 {
-			t.Fatalf("%s exit %d: %s", c.cmd, code, errOut)
-		}
-		if !strings.Contains(out.String(), c.want) {
-			t.Errorf("%s lacks %q:\n%s", c.cmd, c.want, out)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			a, out, errOut := wfApp(t, memstore.New(store.Options{}), file, "")
+			if code := a.run(ctx, append([]string{"workflow"}, c.args...)); code != 0 {
+				t.Fatalf("exit %d: %s", code, errOut)
+			}
+			if !strings.Contains(out.String(), c.want) {
+				t.Errorf("lacks %q:\n%s", c.want, out)
+			}
+		})
 	}
 }
