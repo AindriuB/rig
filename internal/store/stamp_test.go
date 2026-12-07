@@ -141,6 +141,11 @@ func TestStampClaimsAndEvals(t *testing.T) {
 			claim(ClaimData{Action: ClaimActionRelease, ID: "C1"}),
 			claim(ClaimData{Action: ClaimActionClaim, ID: "C1", Holder: "h"}),
 		}, ErrClaimSuperseded},
+		{"claim reuses id from earlier in batch", base, []Event{
+			claim(ClaimData{Action: ClaimActionClaim, ID: "B1", Holder: "h"}),
+			claim(ClaimData{Action: ClaimActionRelease, ID: "B1"}),
+			claim(ClaimData{Action: ClaimActionClaim, ID: "B1", Holder: "h"}),
+		}, ErrClaimSuperseded},
 		{"eval repeats id", base, []Event{
 			eval(with(func(d *EvalData) { d.ID = "E1" })),
 			eval(with(func(d *EvalData) { d.ID = "E1" })),
