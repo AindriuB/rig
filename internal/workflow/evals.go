@@ -268,9 +268,9 @@ func checkClaim(gate string, t store.Task, args Args) GateResult {
 		}
 		return r
 	}
-	switch {
-	case args.Claim == t.Claim.ID:
-	case args.Claim == "":
+	switch args.Claim {
+	case t.Claim.ID:
+	case "":
 		r.OK, r.Code = false, errcode.ClaimHeld
 		r.Message = fmt.Sprintf("the task is claimed by %s (claim %s); no claim given", t.Claim.Holder, t.Claim.ID)
 	default:
