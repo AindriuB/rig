@@ -37,6 +37,7 @@ func TestBudgetCapReached(t *testing.T) {
 		return store.Task{State: "a", Counters: map[string]int{"rounds": n, "other": 99}}
 	}
 	allowed := func(t *testing.T, rs []GateResult) {
+		t.Helper()
 		for _, r := range rs {
 			if !r.OK {
 				t.Fatalf("allowed move refused: %+v", r)

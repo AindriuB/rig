@@ -95,6 +95,9 @@ func (a *app) workflowExplain(ctx context.Context, args []string) int {
 	for _, m := range ex.Moves {
 		_, _ = fmt.Fprintf(out, "  %s\n", m.Sentence)
 	}
+	for _, b := range ex.Budgets {
+		_, _ = fmt.Fprintf(out, "budget: %s\n", b.Sentence)
+	}
 	if len(ex.Hooks) > 0 {
 		_, _ = fmt.Fprintln(out, "hooks:")
 		for _, h := range ex.Hooks {

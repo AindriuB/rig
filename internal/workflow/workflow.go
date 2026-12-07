@@ -55,7 +55,7 @@ type Workflow struct {
 	Fields         map[string]Field `json:"fields,omitempty"`
 	Findings       Findings         `json:"findings"`
 	Counters       []string         `json:"counters,omitempty"`
-	// Budgets caps a counter: a move counting it is refused once spent
+	// BudgetCaps (the budgets key) caps a counter: a move counting it is refused once spent
 	// reaches the cap.
 	BudgetCaps map[string]int `json:"budgets,omitempty"`
 	Hooks      []Hook         `json:"hooks,omitempty"`

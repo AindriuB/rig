@@ -126,3 +126,27 @@ func TestWorkflowDiff(t *testing.T) {
 		t.Errorf("exit %d: %s%s", code, out, errOut)
 	}
 }
+
+const budgetWF = `{"name":"bud","version":1,"initial":"a",
+ "states":{"a":{},"z":{"final":true}},
+ "transitions":[{"from":"a","to":"z"}],
+ "counters":["restarts"],"budgets":{"restarts":3},
+ "findings":{"severities":["p1"]}}`
+
+// TestWorkflowBudgetsPlainOutput: plain show and explain state a budget on an
+// uncounted counter.
+func TestWorkflowBudgetsPlainOutput(t *testing.T) {
+	file := writeWF(t, t.TempDir(), "bud.json", budgetWF)
+	for _, c := range []struct{ cmd, want string }{
+		{"show", "budget restarts: 3"},
+		{"explain", "budget: counter restarts may be spent 3 times"},
+	} {
+		a, out, errOut := wfApp(t, memstore.New(store.Options{}), file, "")
+		if code := a.run(ctx, []string{"workflow", c.cmd}); code != 0 {
+			t.Fatalf("%s exit %d: %s", c.cmd, code, errOut)
+		}
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("%s lacks %q:\n%s", c.cmd, c.want, out)
+		}
+	}
+}

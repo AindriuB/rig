@@ -16,9 +16,9 @@ type BudgetStatus struct {
 }
 
 // Budget returns the cap on counter, and whether it has one.
-func (w *Workflow) Budget(counter string) (cap int, ok bool) {
-	cap, ok = w.BudgetCaps[counter]
-	return cap, ok
+func (w *Workflow) Budget(counter string) (limit int, ok bool) {
+	limit, ok = w.BudgetCaps[counter]
+	return limit, ok
 }
 
 // Budgets returns the standing of every budget for t, in counter-name order.
@@ -34,9 +34,9 @@ func (w *Workflow) Budgets(t store.Task) []BudgetStatus {
 // SpendAllowed returns nil while t has spent less than counter's cap, or when
 // counter has no budget, and a cap-reached error at the cap.
 func (w *Workflow) SpendAllowed(t store.Task, counter string) error {
-	cap, ok := w.Budget(counter)
-	if !ok || t.Counters[counter] < cap {
+	limit, ok := w.Budget(counter)
+	if !ok || t.Counters[counter] < limit {
 		return nil
 	}
-	return errcode.New(errcode.CapReached, fmt.Errorf("budget %s is spent: %d of %d", counter, t.Counters[counter], cap))
+	return errcode.New(errcode.CapReached, fmt.Errorf("budget %s is spent: %d of %d", counter, t.Counters[counter], limit))
 }
