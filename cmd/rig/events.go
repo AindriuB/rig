@@ -4,20 +4,26 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/AindriuB/rig/internal/eventcursor"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
-const eventsUsage = "usage: rig events [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]"
+const eventsUsage = "usage: rig events [--cursor <name> | --cursor-file <file> | --since <file>] [--from-start] [--follow] [--json] [--repo <dir>]"
 
 // followEvery is how often --follow scans for new events.
 const followEvery = time.Second
 
+// recentEvents is how many events a plain rig events prints.
+const recentEvents = 20
+
 func init() {
 	// Registered here so this command's flags stay with it.
-	for _, n := range []string{"--cursor-file", "--follow", "--from-start", "--since"} {
+	for _, n := range []string{"--cursor", "--cursor-file", "--follow", "--from-start", "--since"} {
 		knownOptions[n] = true
 	}
 }
@@ -30,17 +36,28 @@ type eventLine struct {
 }
 
 // events prints every event across all tasks and the repository's notes,
-// resuming from a cursor file and optionally following new ones.
+// resuming from a cursor and optionally following new ones. With no cursor
+// flag it prints the last recentEvents events and writes nothing.
 func (a *app) events(ctx context.Context, args []string) int {
 	fs := newFlags()
-	repoFlag, since, cursorFile := fs.str("--repo"), fs.str("--since"), fs.str("--cursor-file")
+	repoFlag, since, cursorFile, cursorName := fs.str("--repo"), fs.str("--since"), fs.str("--cursor-file"), fs.str("--cursor")
 	fromStart, follow, jsonOut := fs.boolean("--from-start"), fs.boolean("--follow"), fs.boolean("--json")
 	pos, err := fs.parse(args)
 	if err != nil || len(pos) > 0 {
 		return a.fail("events", "%s", eventsUsage)
 	}
-	if *since != "" && *cursorFile != "" {
-		return a.failUsage("events", "--since and --cursor-file are exclusive; %s", eventsUsage)
+	nflags := 0
+	for _, v := range []string{*since, *cursorFile, *cursorName} {
+		if v != "" {
+			nflags++
+		}
+	}
+	if nflags > 1 {
+		return a.failUsage("events", "--cursor, --cursor-file and --since are exclusive; %s", eventsUsage)
+	}
+	if *cursorName != "" && !eventcursor.ValidName(*cursorName) {
+		_, err := eventcursor.Path("", *cursorName)
+		return a.failUsage("events", "%v", err)
 	}
 	w, err := a.openWorkPlain(ctx, *repoFlag, true)
 	if err != nil {
@@ -54,13 +71,25 @@ func (a *app) events(ctx context.Context, args []string) int {
 	if path == "" {
 		path = *cursorFile
 	}
+	if *cursorName != "" {
+		common, err := w.repo.CommonDir(ctx)
+		if err != nil {
+			return a.fail("events", "%v", err)
+		}
+		if path, err = eventcursor.Path(common, *cursorName); err != nil {
+			return a.failUsage("events", "%v", err)
+		}
+	}
+	save := *cursorFile != "" || *cursorName != ""
+	// No cursor flag, no --follow: print the tail of everything.
+	recent := path == "" && !*follow && !*fromStart
 	var cur *store.Cursor
 	if path != "" {
 		if cur, err = store.LoadCursor(path); err != nil {
 			return a.fail("events", "%v", err)
 		}
 	}
-	if cur == nil && *fromStart {
+	if cur == nil && (*fromStart || recent) {
 		cur = store.NewCursor()
 	}
 	held := map[string]bool{}
@@ -85,14 +114,23 @@ func (a *app) events(ctx context.Context, args []string) int {
 			}
 		}
 		held = now
-		for _, it := range res.Items {
+		items := res.Items
+		if recent && len(items) > recentEvents {
+			items = items[len(items)-recentEvents:]
+		}
+		for _, it := range items {
 			if err := a.printEvent(w.wf, it, *jsonOut); err != nil {
 				return a.fail("events", "%v", err)
 			}
 		}
 		cur = res.Next
-		if *cursorFile != "" {
-			if err := cur.Save(*cursorFile); err != nil {
+		if save {
+			if *cursorName != "" {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					return a.fail("events", "%v", err)
+				}
+			}
+			if err := cur.Save(path); err != nil {
 				return a.fail("events", "%v", err)
 			}
 		}

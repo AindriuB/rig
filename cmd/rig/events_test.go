@@ -138,11 +138,161 @@ func TestEventsFromStart(t *testing.T) {
 	}
 }
 
-func TestEventsNoCursorPrintsNothing(t *testing.T) {
+// AC1, AC2: plain rig events prints the last 20 in global time order and writes nothing.
+func TestEventsPlainPrintsRecent(t *testing.T) {
 	e := newEventsEnv(t)
 	e.newTask("a")
-	if r := e.events("--json"); r.code != 0 || r.out != "" || r.errOut != "" {
+	e.newTask("b")
+	for i := 0; i < 11; i++ {
+		e.transition("a", "x", "y")
+		e.transition("b", "x", "y")
+	}
+	if _, err := e.st.AddNote(ctx, store.Note{Kind: "n", Text: "repo note"}); err != nil {
+		t.Fatal(err)
+	}
+	all := e.events("--from-start", "--json")
+	want := strings.Split(strings.TrimSpace(all.out), "\n")
+	if len(want) != 25 {
+		t.Fatalf("%d events", len(want))
+	}
+	before := e.fileSnapshot()
+	r := e.events("--json")
+	if r.code != 0 || r.out != strings.Join(want[5:], "\n")+"\n" {
 		t.Fatalf("%+v", r)
+	}
+	if after := e.fileSnapshot(); after != before {
+		t.Errorf("plain events changed files:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+// fileSnapshot lists every file under <common>/rig with its size and mtime,
+// plus the worktree status.
+func (e *evEnv) fileSnapshot() string {
+	e.t.Helper()
+	var b strings.Builder
+	root := filepath.Join(e.repo, ".git", "rig")
+	err := filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		b.WriteString(p + " " + strconv.FormatInt(fi.Size(), 10) + " " + fi.ModTime().String() + "\n")
+		return nil
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	out, err := exec.CommandContext(context.Background(), "git", "-C", e.repo, "status", "--porcelain", "--ignored").Output()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return b.String() + string(out)
+}
+
+func TestEventsPlainFewer(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	e.transition("a", "open", "active")
+	e.transition("a", "active", "done")
+	if r := e.events("--json"); r.code != 0 || len(evLines(t, r.out)) != 3 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// AC3: --from-start without a cursor interleaves tasks in time order.
+func TestEventsFromStartTimeOrder(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	e.newTask("b")
+	e.transition("a", "open", "active")
+	e.transition("b", "open", "active")
+	ls := evLines(t, e.events("--from-start", "--json").out)
+	if len(ls) != 4 {
+		t.Fatalf("%d lines", len(ls))
+	}
+	for i := 1; i < len(ls); i++ {
+		if ls[i].Event.Time.Before(ls[i-1].Event.Time) {
+			t.Errorf("line %d is earlier than line %d", i, i-1)
+		}
+	}
+	if ls[0].Task["slug"] == ls[1].Task["slug"] {
+		t.Errorf("tasks not interleaved: %v %v", ls[0].Task["slug"], ls[1].Task["slug"])
+	}
+}
+
+// AC4: a named cursor is saved under the common dir and resumed.
+func TestEventsNamedCursorResumes(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	if r := e.events("--cursor", "w", "--from-start"); r.code != 0 || strings.Count(r.out, "\n") != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(e.repo, ".git", "rig", "cursors", "w")); err != nil {
+		t.Fatalf("cursor not saved: %v", err)
+	}
+	e.transition("a", "open", "active")
+	e.transition("a", "active", "done")
+	if r := e.events("--cursor", "w", "--json"); r.code != 0 || len(evLines(t, r.out)) != 2 {
+		t.Fatalf("second: %+v", r)
+	}
+	if r := e.events("--cursor", "w", "--json"); r.code != 0 || r.out != "" {
+		t.Fatalf("third: %+v", r)
+	}
+}
+
+// AC5: two names advance independently.
+func TestEventsNamedCursorsIndependent(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	e.events("--cursor", "w1", "--from-start")
+	e.events("--cursor", "w2", "--from-start")
+	e.transition("a", "open", "active")
+	if r := e.events("--cursor", "w1", "--json"); len(evLines(t, r.out)) != 1 {
+		t.Fatalf("w1: %+v", r)
+	}
+	if r := e.events("--cursor", "w2", "--json"); len(evLines(t, r.out)) != 1 {
+		t.Fatalf("w2 lost its events: %+v", r)
+	}
+}
+
+// AC6: all worktrees of a repository share a named cursor.
+func TestEventsNamedCursorSharedByWorktrees(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	wt := filepath.Join(filepath.Dir(e.repo), "wt")
+	gitc(t, e.repo, "worktree", "add", "-q", "-b", "other", wt)
+	e.events("--cursor", "w", "--from-start")
+	e.transition("a", "open", "active")
+	var out, errOut bytes.Buffer
+	a := e.app(&out, &errOut)
+	a.cwd = wt
+	if code := a.run(ctx, []string{"events", "--cursor", "w", "--json"}); code != 0 || len(evLines(t, out.String())) != 1 {
+		t.Fatalf("%d %s %s", code, out.String(), errOut.String())
+	}
+}
+
+// AC9: --follow with no cursor flag starts at the current tips.
+func TestEventsFollowStartsAtTips(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	f := &countFeeder{Store: e.st}
+	var out, errOut bytes.Buffer
+	a := e.app(&out, &errOut)
+	a.store = func(context.Context, string) (store.Store, error) { return f, nil }
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- a.run(cctx, []string{"events", "--follow"}) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for f.calls.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if out.Len() != 0 {
+		t.Errorf("printed old events: %q", out.String())
 	}
 }
 
@@ -171,6 +321,19 @@ func TestEventsCursorFileResumes(t *testing.T) {
 	}
 	if r := e.events("--cursor-file", c, "--json"); r.code != 0 || r.out != "" {
 		t.Fatalf("third run: %+v", r)
+	}
+}
+
+func TestEventsCursorFileMissingDirFails(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	dir := filepath.Join(t.TempDir(), "missing")
+	c := filepath.Join(dir, "deeper", "c")
+	if r := e.events("--cursor-file", c, "--from-start"); r.code != 2 {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatalf("--cursor-file created %s", dir)
 	}
 }
 
@@ -513,5 +676,69 @@ func TestEventsFollowBaselineHeldStaysHeld(t *testing.T) {
 	}
 	if strings.Contains(s, "no longer held") {
 		t.Errorf("released while still unreadable: %q", s)
+	}
+}
+
+// errCode decodes the one --json error document in out.
+func errCode(t *testing.T, out string) string {
+	t.Helper()
+	var doc struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout %q is not one document: %v", out, err)
+	}
+	return doc.Error.Code
+}
+
+// noCursors fails if the named-cursor folder exists.
+func (e *evEnv) noCursors() {
+	e.t.Helper()
+	if _, err := os.Stat(filepath.Join(e.repo, ".git", "rig", "cursors")); err == nil {
+		e.t.Errorf("cursors folder exists")
+	}
+}
+
+// AC7: any two cursor flags are a usage error that writes nothing.
+func TestEventsCursorFlagsExclusive(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	c := filepath.Join(t.TempDir(), "c")
+	for _, args := range [][]string{
+		{"--cursor", "w", "--cursor-file", c},
+		{"--cursor", "w", "--since", c},
+		{"--cursor-file", c, "--since", c},
+		{"--cursor", "w", "--cursor-file", c, "--since", c},
+	} {
+		r := e.events(append(args, "--json", "--from-start")...)
+		if r.code != 2 || errCode(t, r.out) != "usage" {
+			t.Errorf("%v: %+v", args, r)
+		}
+		if _, err := os.Stat(c); err == nil {
+			t.Errorf("%v: wrote the cursor file", args)
+		}
+	}
+	e.noCursors()
+}
+
+// AC8: a bad cursor name is a usage error and creates nothing.
+func TestEventsCursorBadName(t *testing.T) {
+	e := newEventsEnv(t)
+	e.newTask("a")
+	for _, name := range []string{"../x", "A", "a/b", strings.Repeat("a", 41)} {
+		r := e.events("--cursor", name, "--json", "--from-start")
+		if r.code != 2 || errCode(t, r.out) != "usage" {
+			t.Errorf("%q: %+v", name, r)
+		}
+	}
+	if r := e.events("--cursor=-x", "--json", "--from-start"); r.code != 2 || errCode(t, r.out) != "usage" {
+		t.Errorf("-x: %+v", r)
+	}
+	e.noCursors()
+	// A well-formed name is accepted.
+	if r := e.events("--cursor", "ok-1", "--json"); r.code != 0 {
+		t.Errorf("valid name: %+v", r)
 	}
 }
