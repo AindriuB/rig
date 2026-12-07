@@ -283,7 +283,7 @@ func (a *app) releaseOnRefusal(ctx context.Context, repoFlag, ref, to, id string
 	key := a.onceKey
 	a.onceKey = ""
 	defer func() { a.onceKey = key }()
-	w, err := a.openWorkPlain(ctx, repoFlag, false)
+	w, err := a.openWork(ctx, repoFlag, false)
 	if err != nil {
 		_, _ = fmt.Fprintf(a.stderr, "rig task move: releasing claim %s: %v\n", id, err)
 		return

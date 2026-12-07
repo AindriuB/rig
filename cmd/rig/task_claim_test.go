@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -300,6 +301,32 @@ func TestMoveReleaseOnRefusal(t *testing.T) {
 	}
 	if e.show(t) == nil || releases(e) != 0 {
 		t.Fatalf("claim %v, releases %d", e.show(t), releases(e))
+	}
+}
+
+// The release a refused move makes runs inline hooks, as a plain release does.
+func TestMoveReleaseOnRefusalRunsHooks(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "hook.log")
+	flow := cleanFlow(t, `["git","rev-parse","--verify","no-such-ref"]`)
+	b, err := os.ReadFile(flow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook := `"hooks": [{ "on": "kind:*", "run": ["sh", "-c", "echo $0 >> ` + log + `", "{short}"] }],
+  "transitions"`
+	if err := os.WriteFile(flow, []byte(strings.Replace(string(b), `"transitions"`, hook, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := newCleanEnv(t, flow, false, false)
+	e.claim(t, "x", "--pid", me(), "--session", "a")
+	id, _ := e.show(t)["id"].(string)
+	before, _ := os.ReadFile(log)
+	if r := e.move(t, "merged", "--sha", e.tip, "--claim", id, "--release-on-refusal"); r.code != 1 {
+		t.Fatalf("refused: %+v", r)
+	}
+	after, _ := os.ReadFile(log)
+	if strings.Count(string(after), "\n") <= strings.Count(string(before), "\n") || e.show(t) != nil {
+		t.Fatalf("hook log %q -> %q, claim %v", before, after, e.show(t))
 	}
 }
 
