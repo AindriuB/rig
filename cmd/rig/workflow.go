@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -140,6 +142,9 @@ func (a *app) workflowShow(ctx context.Context, args []string) int {
 	}
 	if wf.Tracker != nil && len(wf.Tracker.Push.Types) > 0 {
 		_, _ = fmt.Fprintf(a.stdout, "push types: %s\n", strings.Join(wf.Tracker.Push.Types, ", "))
+	}
+	for _, c := range slices.Sorted(maps.Keys(wf.BudgetCaps)) {
+		_, _ = fmt.Fprintf(a.stdout, "budget %s: %d\n", c, wf.BudgetCaps[c])
 	}
 	return 0
 }

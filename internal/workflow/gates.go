@@ -27,6 +27,10 @@ type Env struct {
 // history. It is not a configurable gate.
 const GateHistory = "history"
 
+// GateBudget names the result Check adds for a transition whose counter is
+// spent to its cap. It is not a configurable gate.
+const GateBudget = "budget"
+
 // GateResult is one gate's verdict.
 type GateResult struct {
 	Gate string `json:"gate"`
@@ -74,6 +78,9 @@ func (w *Workflow) Check(ctx context.Context, env Env, t store.Task, findings []
 		if r := checkClaim(GateClaim, t, args); !r.OK {
 			out = append(out, r)
 		}
+	}
+	if err := w.SpendAllowed(t, tr.Count); err != nil {
+		out = append(out, GateResult{Gate: GateBudget, Code: errcode.CapReached, Message: err.Error()})
 	}
 	for _, g := range tr.Gates {
 		r := GateResult{Gate: g.Kind}
