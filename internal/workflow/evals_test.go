@@ -343,3 +343,18 @@ func TestSchemaCoversEvalsAndClaimGates(t *testing.T) {
 		t.Error("schema accepts an unknown stage key")
 	}
 }
+
+func TestEvalActorMarshalKeepsForm(t *testing.T) {
+	in := `[ "builder", {"name":"ci","evidence":"https://ci/"} ]`
+	var actors []EvalActor
+	if err := json.Unmarshal([]byte(in), &actors); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(actors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `["builder",{"name":"ci","evidence":"https://ci/"}]`; string(out) != want {
+		t.Fatalf("got %s want %s", out, want)
+	}
+}
