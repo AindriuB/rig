@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -306,13 +307,17 @@ func TestMoveReleaseOnRefusal(t *testing.T) {
 
 // The release a refused move makes runs inline hooks, as a plain release does.
 func TestMoveReleaseOnRefusalRunsHooks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
 	log := filepath.Join(t.TempDir(), "hook.log")
 	flow := cleanFlow(t, `["git","rev-parse","--verify","no-such-ref"]`)
 	b, err := os.ReadFile(flow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook := `"hooks": [{ "on": "kind:*", "run": ["sh", "-c", "echo $0 >> ` + log + `", "{short}"] }],
+	argv, _ := json.Marshal([]string{"sh", "-c", `echo $0 >> "$1"`, "{short}", log})
+	hook := `"hooks": [{ "on": "kind:*", "run": ` + string(argv) + ` }],
   "transitions"`
 	if err := os.WriteFile(flow, []byte(strings.Replace(string(b), `"transitions"`, hook, 1)), 0o644); err != nil {
 		t.Fatal(err)
