@@ -287,6 +287,9 @@ func parseError(data []byte, err error) (string, bool) {
 	return out, true
 }
 
+// evalActorObject is EvalActor without its UnmarshalJSON, for shape checks.
+type evalActorObject EvalActor
+
 // shapeFault is the first place a document does not fit the Go type.
 type shapeFault struct {
 	head       string
@@ -298,6 +301,7 @@ var (
 	stateListType = reflect.TypeOf(StateList(nil))
 	gateType      = reflect.TypeOf(Gate{})
 	rawType       = reflect.TypeOf(json.RawMessage(nil))
+	evalActorType = reflect.TypeOf(EvalActor{})
 )
 
 func kindName(n *node) string {
@@ -334,6 +338,12 @@ func checkShape(n *node, t reflect.Type, path string) *shapeFault {
 		return path + "." + k
 	}
 	switch t {
+	case evalActorType:
+		// A name, or an object with the fields of EvalActor.
+		if n.kind == 's' {
+			return nil
+		}
+		return checkShape(n, reflect.TypeOf(evalActorObject{}), path)
 	case gateType:
 		if n.kind != 'o' {
 			return wrongType(n, path, "an object")

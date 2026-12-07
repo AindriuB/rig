@@ -96,8 +96,8 @@ func walkType(t *testing.T, root map[string]any, where string, typ reflect.Type,
 		typ = typ.Elem()
 	}
 	switch {
-	case typ == reflect.TypeOf(StateList{}), typ == reflect.TypeOf(Gate{}):
-		return // string-or-list and gates are checked on their own
+	case typ == reflect.TypeOf(StateList{}), typ == reflect.TypeOf(Gate{}), typ == reflect.TypeOf(EvalActor{}):
+		return // string-or-list, gates and actors are checked on their own
 	case typ.Kind() == reflect.Struct:
 		props, _ := node["properties"].(map[string]any)
 		compareKeys(t, where, jsonKeys(typ), props)

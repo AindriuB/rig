@@ -34,6 +34,8 @@ type GateResult struct {
 	// Code says why a failing gate failed; a passing result has none.
 	Code    errcode.Code `json:"code,omitempty"`
 	Message string       `json:"message,omitempty"`
+	// Evidence lists the stages an evals gate found missing, stale or failed.
+	Evidence []Gap `json:"evidence,omitempty"`
 }
 
 // gateCodes is the code each gate kind fails with.
@@ -68,11 +70,21 @@ func (w *Workflow) Check(ctx context.Context, env Env, t store.Task, findings []
 	if t.Skipped > 0 {
 		out = append(out, GateResult{Gate: GateHistory, Code: errcode.HistoryUnreadable, Message: fmt.Sprintf("%d log entries could not be read; upgrade rig", t.Skipped)})
 	}
+	if args.Claim != "" && !slices.ContainsFunc(tr.Gates, func(g Gate) bool { return g.Kind == GateClaim }) {
+		if r := checkClaim(GateClaim, t, args); !r.OK {
+			out = append(out, r)
+		}
+	}
 	for _, g := range tr.Gates {
 		r := GateResult{Gate: g.Kind}
-		if g.problem != "" {
+		switch {
+		case g.problem != "":
 			r.Code, r.Message = errcode.GateInvalid, "invalid gate: "+g.problem
-		} else {
+		case g.Kind == GateEvals:
+			r = w.checkEvals(ctx, env, t, tr, args, g)
+		case g.Kind == GateClaim:
+			r = checkClaim(g.Kind, t, args)
+		default:
 			r.OK, r.Message = w.check(ctx, env, t, findings, tr, args, g)
 			if !r.OK {
 				r.Code = gateCodes[g.Kind]

@@ -37,6 +37,11 @@
       "type": "array",
       "items": { "$ref": "#/$defs/hook" }
     },
+    "evals": {
+      "type": "object",
+      "description": "Evaluation stages, by name: who records them, with which verdicts, and which pass.",
+      "additionalProperties": { "$ref": "#/$defs/evalStage" }
+    },
     "tracker": { "$ref": "#/$defs/tracker" }
   },
   "$defs": {
@@ -116,8 +121,39 @@
         {
           "type": "object", "additionalProperties": false, "required": ["command"],
           "properties": { "command": { "type": "array", "items": { "type": "string" } } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["evals"],
+          "properties": { "evals": { "$ref": "#/$defs/stringOrList" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["claim"],
+          "properties": { "claim": { "type": "boolean", "enum": [true] } }
         }
       ]
+    },
+    "evalActor": {
+      "description": "An actor name, or a name bound to evidence refs starting with a prefix.",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object", "additionalProperties": false, "required": ["name", "evidence"],
+          "properties": { "name": { "type": "string" }, "evidence": { "type": "string" } }
+        }
+      ]
+    },
+    "evalStage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actors", "verdicts", "pass"],
+      "properties": {
+        "actors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/evalActor" } },
+        "verdicts": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "pass": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The verdicts that pass; a subset of verdicts." },
+        "fenced": { "type": "boolean", "description": "Recording needs the task's current claim, when it has one." },
+        "criteria": { "type": "boolean", "description": "A record passes only with criteria, each with a verdict in pass." },
+        "failSkips": { "type": "array", "items": { "type": "string" }, "description": "Skip reasons that stop a record passing." }
+      }
     },
     "field": {
       "type": "object",

@@ -13,6 +13,8 @@ type Args struct {
 	Sha    string
 	PR     int
 	Reason string
+	// Claim is the claim id the caller holds; Events records it.
+	Claim string
 }
 
 // BranchFor returns the task's branch name from the workflow's template, or
@@ -72,7 +74,7 @@ func (w *Workflow) Events(t store.Task, headSha string, tr Transition, to string
 	case to != want:
 		return nil, fmt.Errorf("transition: target %q is not the transition's target %q", to, want)
 	}
-	d := store.TransitionData{From: from, To: to}
+	d := store.TransitionData{From: from, To: to, Claim: args.Claim}
 	switch tr.Takes {
 	case TakesSha:
 		if args.Sha == "" {
