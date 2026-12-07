@@ -108,3 +108,43 @@ func TestNoteSha(t *testing.T) {
 		}
 	}
 }
+
+func TestNoteShaRefusals(t *testing.T) {
+	a, st, task, _, first := staleApp(t)
+	for name, tc := range map[string]struct {
+		args []string
+		code int
+		want string
+	}{
+		"short":     {[]string{"--sha", "abc"}, 2, "usage"},
+		"non-hex":   {[]string{"--sha", strings.Repeat("g", 40)}, 2, "usage"},
+		"unknown":   {[]string{"--sha", strings.Repeat("a", 40)}, 1, "sha-unknown"},
+		"repo note": {[]string{"--sha", first, "--repo", a.cwd}, 2, "usage"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := append([]string{"note", "add", "--kind", "k", "--text", "x", "--json"}, tc.args...)
+			if name != "repo note" {
+				args = append(args, task.Short)
+			}
+			code, out, _ := runIn(a, args...)
+			if code != tc.code || !strings.Contains(out, `"code":"`+tc.want+`"`) {
+				t.Errorf("exit %d, %s", code, out)
+			}
+		})
+	}
+	ns, err := st.Notes(ctx, store.NoteFilter{Task: task.ID})
+	if err != nil || len(ns) != 0 {
+		t.Errorf("notes after refusals: %v %v", ns, err)
+	}
+}
+
+func TestNoteListMissingObject(t *testing.T) {
+	a, st, task, _, _ := staleApp(t)
+	if _, err := st.AddNote(ctx, store.Note{Task: task.ID, Kind: "k", Text: "gone", Sha: strings.Repeat("b", 40)}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, e := runIn(a, "note", "list", task.Short)
+	if code != 0 || e != "" || !strings.Contains(out, "gone  stale: missing\n") {
+		t.Errorf("list: %d %q\n%s", code, e, out)
+	}
+}

@@ -511,10 +511,12 @@ func TestFindingAddSha(t *testing.T) {
 		"upper":   {strings.ToUpper(head), 2, "usage"},
 		"unknown": {strings.Repeat("a", 40), 1, "sha-unknown"},
 	} {
-		code, out, _ := add(tc.sha)
-		if code != tc.code || !strings.Contains(out, `"code":"`+tc.want+`"`) {
-			t.Errorf("%s: exit %d, %s", name, code, out)
-		}
+		t.Run(name, func(t *testing.T) {
+			code, out, _ := add(tc.sha)
+			if code != tc.code || !strings.Contains(out, `"code":"`+tc.want+`"`) {
+				t.Errorf("exit %d, %s", code, out)
+			}
+		})
 	}
 	if n := len(mustFindings(t, st, task.ID)); n != 1 {
 		t.Errorf("%d findings after refusals, want 1", n)
