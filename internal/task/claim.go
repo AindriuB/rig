@@ -95,6 +95,9 @@ func ClaimTask(ctx context.Context, st store.Store, ref string, req ClaimRequest
 				return nil, &ClaimRefusedError{Code: errcode.ClaimHeld, Holder: cur.Claim.Holder, Judgement: judgement,
 					Msg: fmt.Sprintf("the task is claimed by %s (%s)", cur.Claim.Holder, judgement)}
 			}
+			if cur.Claim != nil && j == claim.Own {
+				return nil, nil // own claim: allow, no write
+			}
 			sha := ""
 			if req.Head != nil {
 				var herr error
