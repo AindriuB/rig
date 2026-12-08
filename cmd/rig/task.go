@@ -58,6 +58,8 @@ func (a *app) task(ctx context.Context, args []string) int {
 		return a.taskMove(ctx, rest)
 	case "drop":
 		return a.taskDrop(ctx, rest)
+	case "claim":
+		return a.taskClaim(ctx, rest)
 	case "set":
 		return a.taskSet(ctx, rest)
 	case "count":
@@ -497,10 +499,14 @@ func (a *app) taskMove(ctx context.Context, args []string) int {
 	actorOK := a.actorFlags(fs)
 	onceOK := a.onceFlag(fs, "task move", args)
 	repo, sha, pr, reason := fs.str("--repo"), fs.str("--sha"), fs.str("--pr"), fs.str("--reason")
+	claimID, releaseOnRefusal := fs.str("--claim"), fs.boolean("--release-on-refusal")
 	asJSON := fs.boolean("--json")
 	pos, err := fs.parse(args)
 	if err != nil || len(pos) != 2 {
-		return a.fail("task move", "usage: rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]")
+		return a.fail("task move", "usage: rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--claim <id> [--release-on-refusal]] [--actor <name>] [--once <k>] [--json] [--repo <dir>]")
+	}
+	if *releaseOnRefusal && *claimID == "" {
+		return a.failUsage("task move", "--release-on-refusal needs --claim")
 	}
 	if err := actorOK(); err != nil {
 		return a.fail("task move", "%v", err)
@@ -509,7 +515,7 @@ func (a *app) taskMove(ctx context.Context, args []string) int {
 		return a.fail("task move", "%v", err)
 	}
 	var wargs workflow.Args
-	wargs.Sha, wargs.Reason = *sha, *reason
+	wargs.Sha, wargs.Reason, wargs.Claim = *sha, *reason, *claimID
 	if *pr != "" {
 		n, err := strconv.Atoi(*pr)
 		if err != nil || n <= 0 {
@@ -523,6 +529,9 @@ func (a *app) taskMove(ctx context.Context, args []string) int {
 	}
 	res, err := w.move(ctx, pos[0], pos[1], wargs)
 	if err != nil {
+		if *releaseOnRefusal {
+			a.releaseOnRefusal(ctx, *repo, pos[0], pos[1], *claimID, err)
+		}
 		return a.storeFail("task move", err)
 	}
 	hookErrs := []string{}
