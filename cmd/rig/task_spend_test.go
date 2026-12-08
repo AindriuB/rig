@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -71,5 +72,116 @@ func TestSpendUnbudgetedCounter(t *testing.T) {
 		if r := e.rig(t, "task", "spend", "x", "free", "--reason", "r", "--json"); r.code != 0 {
 			t.Fatalf("spend %d: %+v", i+1, r)
 		}
+	}
+}
+
+// TestSpendRecordsAndReports: one spend adds one count with reason and
+// actor, and --json says spent, cap and left.
+func TestSpendRecordsAndReports(t *testing.T) {
+	e := budgetEnv(t)
+	r := e.spend(t, "--reason", "head moved", "--actor", "orchestrator")
+	if r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	d := decodeObj(t, r.out)
+	if d["spent"] != float64(1) || d["cap"] != float64(3) || d["left"] != float64(2) {
+		t.Fatalf("spend json: %v", d)
+	}
+	if got := e.counters(t)["restarts"]; got != float64(1) {
+		t.Fatalf("restarts = %v", got)
+	}
+	r = e.rig(t, "task", "spend", "x", "free", "--reason", "r", "--json")
+	d = decodeObj(t, r.out)
+	if r.code != 0 || d["cap"] != nil || d["left"] != nil || d["spent"] != float64(1) {
+		t.Fatalf("unbudgeted: %+v", r)
+	}
+	// AC7: the log shows the reason on the spend's line, and only there.
+	log := e.rig(t, "task", "log", "x")
+	var withReason int
+	for _, l := range strings.Split(log.out, "\n") {
+		if strings.Contains(l, "reason: head moved") {
+			withReason++
+			if !strings.Contains(l, "orchestrator") {
+				t.Fatalf("spend line lacks the actor: %q", l)
+			}
+		}
+	}
+	if withReason != 1 {
+		t.Fatalf("log:\n%s", log.out)
+	}
+}
+
+func TestSpendNeedsReason(t *testing.T) {
+	e := budgetEnv(t)
+	r := e.rig(t, "task", "spend", "x", "restarts")
+	if r.code != 2 || !strings.Contains(r.errOut, "usage: rig task spend") {
+		t.Fatalf("%+v", r)
+	}
+	if got := e.counters(t)["restarts"]; got != nil && got != float64(0) {
+		t.Fatalf("restarts = %v", got)
+	}
+}
+
+// TestSpendFencing: a claimed task needs the current claim id.
+func TestSpendFencing(t *testing.T) {
+	e := budgetEnv(t)
+	if r := e.spend(t, "--reason", "r"); r.code != 0 {
+		t.Fatalf("unclaimed: %+v", r)
+	}
+	e.claim(t, "x", "--pid", me(), "--session", "a")
+	oldID, _ := e.show(t)["id"].(string)
+	if r := e.spend(t, "--reason", "r"); r.code != 1 || claimErrCode(t, r) != "claim-held" {
+		t.Fatalf("no claim: %+v", r)
+	}
+	if r := e.spend(t, "--reason", "r", "--claim", oldID); r.code != 0 {
+		t.Fatalf("current claim: %+v", r)
+	}
+	// A new HOME gives a new machine id, so the old holder is not judged live.
+	e.env["HOME"] = t.TempDir()
+	e.env["USERPROFILE"] = e.env["HOME"]
+	if r := e.claim(t, "take-over", "x", "--expect", oldID, "--pid", me(), "--session", "b"); r.code != 0 {
+		t.Fatalf("take-over: %+v", r)
+	}
+	if r := e.spend(t, "--reason", "r", "--claim", oldID); r.code != 1 || claimErrCode(t, r) != "claim-superseded" {
+		t.Fatalf("old claim: %+v", r)
+	}
+	if got := e.counters(t)["restarts"]; got != float64(2) {
+		t.Fatalf("restarts = %v", got)
+	}
+}
+
+// TestSpendConcurrentAtLastUnit: two spends racing for the last unit give one
+// success and one cap-reached.
+func TestSpendConcurrentAtLastUnit(t *testing.T) {
+	e := budgetEnv(t)
+	for i := 0; i < 2; i++ {
+		if r := e.spend(t, "--reason", "r"); r.code != 0 {
+			t.Fatalf("spend %d: %+v", i+1, r)
+		}
+	}
+	res := make([]result, 2)
+	var wg sync.WaitGroup
+	for i := range res {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res[i] = e.spend(t, "--reason", "race")
+		}()
+	}
+	wg.Wait()
+	ok, capped := 0, 0
+	for _, r := range res {
+		switch {
+		case r.code == 0:
+			ok++
+		case r.code == 1 && claimErrCode(t, r) == "cap-reached":
+			capped++
+		}
+	}
+	if ok != 1 || capped != 1 {
+		t.Fatalf("results: %+v", res)
+	}
+	if got := e.counters(t)["restarts"]; got != float64(3) {
+		t.Fatalf("restarts = %v", got)
 	}
 }

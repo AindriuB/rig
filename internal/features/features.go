@@ -6,6 +6,7 @@ import "slices"
 
 // names is every feature this build has. A task that adds one inserts its name.
 var names = []string{
+	"budgets",
 	"claims",
 	"error-codes",
 	"evals",
