@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
 ### Added
 
 - `rig features [--json]` lists what this rig can do by name: `budgets`, `claims`, `error-codes`, `evals`, `head-awareness`, `situation`.
@@ -245,7 +247,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/AindriuB/rig/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/AindriuB/rig/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/AindriuB/rig/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/AindriuB/rig/compare/v0.10.0...v1.0.0
