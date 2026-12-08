@@ -1,6 +1,6 @@
 # `--json` failures
 
-With `--json`, a failed rig command prints one JSON document on standard
+With `--json` (or `--format json`), a failed rig command prints one JSON document on standard
 output. The exit code and the prose on standard error are as without `--json`.
 A caller reads `error.code` instead of parsing prose. Check
 `rig features` for `error-codes` before relying on it.
@@ -26,7 +26,7 @@ A caller reads `error.code` instead of parsing prose. Check
 | `usage` | 2 | bad arguments, including bad argument values (a `--sha` that is not 40 or 64 hex characters) |
 | `unknown-task` | 2 | a reference matches no task |
 | `unknown-finding` | 2 | the task exists but the finding id matches none of its findings |
-| `unknown-note` | 2 | the task exists but the note id matches none of its notes |
+| `unknown-note` | 2 | the task exists but the note id matches none of its notes (reserved: no command takes a note id yet) |
 | `ambiguous-task` | 2 | a reference matches several tasks |
 | `workflow-invalid` | 2 | the workflow in effect breaks the format |
 | `no-transition` | 1 | no transition from the task's state to the target |
@@ -36,12 +36,12 @@ A caller reads `error.code` instead of parsing prose. Check
 | `cap-reached` | 1 | a spend or count past the counter's budget |
 | `claim-held` | 1 | another holder's claim is current, or the task is claimed and no `--claim` was given |
 | `claim-superseded` | 1 | the given claim id is not the current claim |
-| `holder-invalid` | 1 | no pid, or no running process for it |
+| `holder-invalid` | 1 | no pid, a pid that is not a number or is below 1, no running process for it, or a session containing `/` |
 | `eval-refused` | 1 | the stage is not in `evals`, or the actor or verdict is not allowed for it |
 | `sha-unknown` | 1 | a well-formed `--sha` that is not a commit in this repository |
-| `error` | 2 | anything else |
+| `error` | 1 or 2 | a refusal with no code of its own (for example `rig task unlink` of an unlinked task) is exit 1; anything else is exit 2 |
 
-Exit 1 is a refusal, with nothing written. Exit 2 is an error.
+Exit 1 is a refusal, with nothing written, and includes `error` when a refusal has no code of its own. Exit 2 is an error.
 
 ## Gate codes
 
@@ -53,7 +53,7 @@ meaning.
 |---|---|---|
 | `history-unreadable` | implicit | the task's history could not be read |
 | `findings-open` | `noOpenFindings` | a finding of a named severity is open |
-| `head-moved` | `shaIsHead`, `evals` | the `--sha` given is not the branch head |
+| `head-moved` | `shaIsHead`, `evals` | the `--sha` given is not the branch head: also no `--sha`, a missing branch or an unreadable head |
 | `sha-mismatch` | `shaIs` | the `--sha` given is not the one recorded for that state |
 | `depends-waiting` | `dependsIn` | a task in `depends` is not yet in a named state |
 | `field-unset` | `fieldSet` | the field has no value |

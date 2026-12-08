@@ -161,7 +161,7 @@ anything in the tables below raises the major version.
 | `rig task finish <task> --sha <sha> [--json] [--repo <dir>]` | 0 merged (the worktree is kept, with the reason, when it could not be removed); 1 refused, or a merge conflict that was aborted, nothing changed; 2 usage (`<sha>` must be the full commit id, 40 or 64 lowercase hex; a branch name, `HEAD` or an abbreviated id is refused) or any other error |
 | `rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--claim <id> [--release-on-refusal]] [--json] [--repo <dir>]` | 0 moved; 1 refused by a gate or the workflow, nothing written (with `--release-on-refusal` the claim is released); 2 on any error |
 | `rig task set <task> --field <name>=<value>… [--json] [--repo <dir>]` | 0; 1 a field changed underneath, or the field is owned by the tracker the task is linked to, nothing written; 2 on any error |
-| `rig task count <task> <counter> [--json] [--repo <dir>]` | 0; 2 on any error |
+| `rig task count <task> <counter> [--json] [--repo <dir>]` | 0; 1 `cap-reached` at a budgeted cap, nothing written; 2 on any error |
 | `rig task drop <task> --reason <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]` | as `rig task move` to the workflow's drop state: 0 moved; 1 refused (no drop state, no transition into it, or a gate), nothing written; 2 on any error, including no `--reason` |
 | `rig task claim <task> [--pid <n>] [--session <id>] [--expect <claim id>] [--json] [--repo <dir>]` | 0 claimed, or already the asker's; 1 `claim-held`, `claim-superseded` or `holder-invalid`, nothing written; 2 on any error |
 | `rig task claim release <task> --claim <id> [--reason <text>] [--json] [--repo <dir>]` | 0 released; 1 `claim-superseded`, nothing written; 2 on any error |
