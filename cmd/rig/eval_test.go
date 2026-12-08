@@ -131,6 +131,17 @@ func TestEvalAddRecordsEveryFlag(t *testing.T) {
 	}
 }
 
+func TestEvalAddRecordsRepoKey(t *testing.T) {
+	e := newEvalEnv(t)
+	gitc(t, e.repo, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	if r := e.add(t, "tester", "tester", "pass", e.tip); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if rows := e.list(t); len(rows) != 1 || rows[0]["repo"] != "github.com/o/r" {
+		t.Fatalf("rows = %v", rows)
+	}
+}
+
 func TestEvalAddText(t *testing.T) {
 	e := newEvalEnv(t)
 	r := e.as(t, "tester", "eval", "add", "x", "--stage", "tester", "--verdict", "pass", "--sha", e.tip)
@@ -158,7 +169,7 @@ func TestEvalAddRefusals(t *testing.T) {
 		{"unknown stage", "tester", []string{"--stage", "deploy", "--verdict", "pass", "--sha", e.tip}, 1, "eval-refused"},
 		{"actor not allowed", "tester", []string{"--stage", "code-review", "--verdict", "clean", "--sha", e.tip}, 1, "eval-refused"},
 		{"verdict not allowed", "tester", []string{"--stage", "tester", "--verdict", "great", "--sha", e.tip}, 1, "eval-refused"},
-		{"short sha", "tester", []string{"--stage", "tester", "--verdict", "pass", "--sha", e.tip[:12]}, 1, "sha-unknown"},
+		{"short sha", "tester", []string{"--stage", "tester", "--verdict", "pass", "--sha", e.tip[:12]}, 2, "usage"},
 		{"absent sha", "tester", []string{"--stage", "tester", "--verdict", "pass", "--sha", absent}, 1, "sha-unknown"},
 		{"fenced without claim", "implementer", []string{"--stage", "build", "--verdict", "done", "--sha", e.tip}, 1, "claim-held"},
 		{"old claim", "implementer", []string{"--stage", "build", "--verdict", "done", "--sha", e.tip, "--claim", "nope"}, 1, "claim-superseded"},

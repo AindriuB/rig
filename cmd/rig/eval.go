@@ -9,6 +9,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/eval"
 	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/task"
 )
 
 const evalUsage = `usage: rig eval add <task> --stage <s> --verdict <v> --sha <full sha> [--claim <id>] [--evidence <ref>]... [--base <sha>]
@@ -62,6 +63,9 @@ func (a *app) evalAdd(ctx context.Context, args []string) int {
 	}
 	d := store.EvalData{Stage: *stage, Verdict: *verdict, Sha: *sha, Claim: *claimID,
 		Base: *base, Mode: *mode, Range: *rng, Spec: *spec, Run: *run, Evidence: rep["--evidence"]}
+	if !task.FullCommitID(d.Sha) {
+		return a.failUsage(cmd, "--sha must be the full commit id (40 or 64 lowercase hex characters), not %s", d.Sha)
+	}
 	if d.Mode != "" && d.Mode != "full" && d.Mode != "incremental" {
 		return a.failUsage(cmd, "--mode must be full or incremental, not %q", d.Mode)
 	}
