@@ -141,7 +141,8 @@ Hooks:
   rig hooks init <hook>                     Start a new hook's cursor at the current tips
       [--json] [--repo <dir>]
   rig events                                List events across all tasks, from a cursor
-      [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
+      [--cursor <name> | --cursor-file <file> | --since <file>]
+      [--from-start] [--follow] [--json] [--repo <dir>]
 
 Setup:
   rig init --template <name>                Write a starter workflow file

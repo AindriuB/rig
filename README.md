@@ -133,7 +133,7 @@ rig login status [--json]
 rig logout <service> [--url <site>] [--repo]   (jira; github and gitlab print the gh/glab command)
 rig version
 rig features [--json]
-rig events [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
+rig events [--cursor <name> | --cursor-file <file> | --since <file>] [--from-start] [--follow] [--json] [--repo <dir>]
 rig hooks start [--json] [--] <cmd> [args...]
 rig hooks deliver [--follow | --json] [--repo <dir>]
 rig hooks status [--json] [--repo <dir>]
@@ -189,7 +189,7 @@ is trimmed; an empty one, one with a control character, or `--actor` and
 | `rig init --template <name>` | Writes a starter workflow file, `.rig/workflow.json` or `--out`, from `minimal`, `pr-gated` or `kit-loop`, and checks it. It changes no config and prints how to point rig at the file. See [docs/workflows.md](docs/workflows.md). | 0; 1 the file exists and no `--force`; 2 no or unknown template, or an error |
 | `rig next`, `rig context` | List what each open task needs, and print a size-limited brief for one task. They never call the forge. | 0; 2 on any error |
 | `rig config` | Reads and writes settings in `~/.rig/config.json` (`--global`, `--repo`) or `<repo>/.rig/config.json` (`--local`). `rig config set` needs a scope. | 0; `get` 1 not set; 2 on any error |
-| `rig events` | Prints every event across all tasks, and notes that belong to no task, from a cursor file, optionally following new ones. See [docs/hooks.md](docs/hooks.md). | 0; 2 on any error |
+| `rig events` | Prints events across all tasks, and notes that belong to no task: plain `rig events` prints the last 20, and `--cursor <name>` keeps a named cursor, from which it prints what is new. `--follow` keeps printing new ones. See [docs/hooks.md](docs/hooks.md). | 0; 2 on any error |
 | `rig hooks start` | Starts a program detached, without the `RIG_HOOK_*` variables, so long work outlives the hook that starts it. Prints its process id. | 0; 2 on any error |
 | `rig hooks deliver` | Delivers queued hooks' events at least once, one worker per hook. One-shot, it exits 1 when it parked or skipped an event; `--json` lists them. `--follow` runs until interrupted. See [docs/hooks.md](docs/hooks.md). | 0 none parked or skipped; 1 some parked or skipped; 2 on any error |
 | `rig hooks status`, `retry`, `skip` | `status` shows each hook's runner, parked events and pending events; `retry` releases a hook's parked events; `skip` drops one for good. | 0; 1 `retry` or `skip` refused (unknown or inline hook; for `skip`, no such parked event or a live runner holds the hook); 2 on any error |
