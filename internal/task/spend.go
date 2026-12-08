@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 
 	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/store"
@@ -22,11 +23,15 @@ type SpendRequest struct {
 // refusal is a *ClaimRefusedError. Nothing is written on an error.
 func SpendTask(ctx context.Context, st store.Store, wf *workflow.Workflow, ref string, req SpendRequest) (store.Task, error) {
 	return st.Update(ctx, ref, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
-		switch {
-		case cur.Claim != nil && req.Claim == "":
+		current := ""
+		if cur.Claim != nil {
+			current = cur.Claim.ID
+		}
+		switch err := store.CheckClaimID(current, req.Claim); {
+		case errors.Is(err, store.ErrClaimHeld):
 			return nil, &ClaimRefusedError{Code: errcode.ClaimHeld, Holder: cur.Claim.Holder,
 				Msg: "the task is claimed: spend with the --claim id you hold"}
-		case req.Claim != "" && (cur.Claim == nil || cur.Claim.ID != req.Claim):
+		case errors.Is(err, store.ErrClaimSuperseded):
 			return nil, notCurrent(cur, req.Claim)
 		}
 		if err := wf.SpendAllowed(cur, req.Counter); err != nil {

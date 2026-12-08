@@ -261,19 +261,18 @@ func (w *Workflow) checkEvals(ctx context.Context, env Env, t store.Task, tr Tra
 // checkClaim evaluates a claim gate; the implicit check shares it.
 func checkClaim(gate string, t store.Task, args Args) GateResult {
 	r := GateResult{Gate: gate, OK: true}
-	if t.Claim == nil {
-		if args.Claim != "" {
-			r.OK, r.Code = false, errcode.ClaimSuperseded
-			r.Message = fmt.Sprintf("claim %s is not current: the task has no claim", args.Claim)
-		}
-		return r
+	current := ""
+	if t.Claim != nil {
+		current = t.Claim.ID
 	}
-	switch args.Claim {
-	case t.Claim.ID:
-	case "":
+	switch err := store.CheckClaimID(current, args.Claim); {
+	case errors.Is(err, store.ErrClaimHeld):
 		r.OK, r.Code = false, errcode.ClaimHeld
 		r.Message = fmt.Sprintf("the task is claimed by %s (claim %s); no claim given", t.Claim.Holder, t.Claim.ID)
-	default:
+	case errors.Is(err, store.ErrClaimSuperseded) && t.Claim == nil:
+		r.OK, r.Code = false, errcode.ClaimSuperseded
+		r.Message = fmt.Sprintf("claim %s is not current: the task has no claim", args.Claim)
+	case errors.Is(err, store.ErrClaimSuperseded):
 		r.OK, r.Code = false, errcode.ClaimSuperseded
 		r.Message = fmt.Sprintf("claim %s is not current; the current claim is %s", args.Claim, t.Claim.ID)
 	}

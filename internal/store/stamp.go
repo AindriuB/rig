@@ -323,10 +323,10 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 // fenced refuses a write that carries a claim id other than the current one.
 // An empty id is unfenced.
 func fenced(id, current string) error {
-	if id != "" && id != current {
-		return ErrClaimSuperseded
+	if id == "" {
+		return nil
 	}
-	return nil
+	return CheckClaimID(current, id)
 }
 
 // checkSha accepts an empty sha or a full lowercase hex object id.
