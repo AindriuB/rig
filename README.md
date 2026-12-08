@@ -325,13 +325,13 @@ rig judges the current holder from the asking session:
 
 | holder | judgement | `claim` | `take-over --expect <id>` |
 |---|---|---|---|
-| the asker itself | `own` | succeeds, appends a new claim event (`prev` set) and returns a new claim id | the same |
+| the asker itself | `own` | succeeds, writes nothing and returns the current claim: same id, same sha | the same |
 | same machine, process still runs | `live` | refused `claim-held` | refused `claim-held` |
 | same machine, process gone or restarted | `dead` | replaces it at once | succeeds |
 | another machine, or unparseable | `unknown` | refused `claim-held` | succeeds |
 
-After an own `claim` or `take-over` use the new claim id from then on; the
-old id is refused `claim-superseded`. A failed liveness check counts as
+An own `claim` or `take-over` keeps the claim id, so a session can claim
+again and keep using the id it already holds. A failed liveness check counts as
 `live`. With no claim, `claim` succeeds and
 `take-over` is refused `claim-superseded`; so is a `--expect` that is not the
 current claim's id. **A claim never expires with time**: no age frees it, only
