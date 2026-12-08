@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Plain `rig events`, with no cursor flag, `--follow` or `--from-start`, now prints the last 20 events; it printed nothing.
-- `rig events` and `rig hooks deliver` see events in global time order, compared as instants; each task's events keep their write order, and equal times go to the log whose ref sorts first in byte order.
+- `rig events` prints events in global time order, compared as instants; each task's events keep their write order, and equal times go to the log whose ref sorts first in byte order.
 
 Apart from the two changes above, nothing existing changed meaning: every addition is a new command, flag, key or JSON field.
 
