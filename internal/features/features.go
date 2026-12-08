@@ -8,6 +8,8 @@ import "slices"
 var names = []string{
 	"claims",
 	"error-codes",
+	"evals",
+	"head-awareness",
 }
 
 // List returns the feature names, sorted.
