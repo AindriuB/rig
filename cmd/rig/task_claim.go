@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -84,23 +85,22 @@ func (a *app) taskClaim(ctx context.Context, args []string) int {
 	req.Head = func(t store.Task) (string, error) { return w.head(ctx, t) }
 	after, judgement, err := task.ClaimTask(ctx, w.st, pos[0], req)
 	if err != nil {
-		var r *task.ClaimRefusedError
-		switch {
-		case errors.As(err, &r):
-			d := map[string]any{}
-			if r.Holder != "" {
-				d["holder"] = r.Holder
-			}
-			if r.Judgement != "" {
-				d["judgement"] = r.Judgement
-			}
-			return a.claimRefused(cmd, pos[0], r.Code, r.Msg, d)
-		case errors.Is(err, store.ErrClaimHeld):
-			return a.claimRefused(cmd, pos[0], errcode.ClaimHeld, err.Error(), nil)
-		case errors.Is(err, store.ErrClaimSuperseded):
-			return a.claimRefused(cmd, pos[0], errcode.ClaimSuperseded, err.Error(), nil)
+		code, ok := refusedCode(err, errcode.ClaimHeld, errcode.ClaimSuperseded)
+		if !ok {
+			return a.storeFail(cmd, err)
 		}
-		return a.storeFail(cmd, err)
+		var r *task.ClaimRefusedError
+		if !errors.As(err, &r) {
+			return a.claimRefused(cmd, pos[0], code, err.Error(), nil)
+		}
+		d := map[string]any{}
+		if r.Holder != "" {
+			d["holder"] = r.Holder
+		}
+		if r.Judgement != "" {
+			d["judgement"] = r.Judgement
+		}
+		return a.claimRefused(cmd, pos[0], code, r.Msg, d)
 	}
 	out := claimOut{Task: after.Slug, Judgement: judgement}
 	if op == task.OpRelease {
@@ -121,6 +121,15 @@ func (a *app) taskClaim(ctx context.Context, args []string) int {
 		_, _ = fmt.Fprintf(a.stdout, "  replaced a %s holder\n", judgement)
 	}
 	return 0
+}
+
+// refusedCode returns the code of err when it is one of codes.
+func refusedCode(err error, codes ...errcode.Code) (errcode.Code, bool) {
+	code, ok := errcode.Of(err)
+	if !ok || !slices.Contains(codes, code) {
+		return "", false
+	}
+	return code, true
 }
 
 // claimRefused reports a refused claim operation and returns exit 1.

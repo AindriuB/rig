@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/AindriuB/rig/internal/errcode"
-	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/task"
 )
 
@@ -72,18 +71,14 @@ func (a *app) taskSpend(ctx context.Context, args []string) int {
 // spendFail reports a failed spend or budgeted count: a refusal is exit 1
 // with its code, anything else goes to storeFail.
 func (a *app) spendFail(cmd, slug string, err error) int {
+	code, ok := refusedCode(err, errcode.ClaimHeld, errcode.ClaimSuperseded, errcode.CapReached)
+	if !ok {
+		return a.storeFail(cmd, err)
+	}
+	msg := err.Error()
 	var r *task.ClaimRefusedError
 	if errors.As(err, &r) {
-		return a.claimRefused(cmd, slug, r.Code, r.Msg, nil)
+		msg = r.Msg
 	}
-	if code, ok := errcode.Of(err); ok && code == errcode.CapReached {
-		return a.claimRefused(cmd, slug, code, err.Error(), nil)
-	}
-	switch {
-	case errors.Is(err, store.ErrClaimSuperseded):
-		return a.claimRefused(cmd, slug, errcode.ClaimSuperseded, err.Error(), nil)
-	case errors.Is(err, store.ErrClaimHeld):
-		return a.claimRefused(cmd, slug, errcode.ClaimHeld, err.Error(), nil)
-	}
-	return a.storeFail(cmd, err)
+	return a.claimRefused(cmd, slug, code, msg, nil)
 }
