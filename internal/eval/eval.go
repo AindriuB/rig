@@ -14,7 +14,6 @@ import (
 	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/head"
 	"github.com/AindriuB/rig/internal/store"
-	"github.com/AindriuB/rig/internal/task"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
@@ -35,9 +34,6 @@ type Commits = head.Commits
 func Add(ctx context.Context, st store.Store, wf *workflow.Workflow, repo Commits, ref, actor string, d store.EvalData) (store.Eval, error) {
 	if err := wf.EvalAllowed(d.Stage, actor, d.Verdict, d.Evidence); err != nil {
 		return store.Eval{}, &RefusedError{Code: errcode.EvalRefused, Msg: err.Error()}
-	}
-	if !task.FullCommitID(d.Sha) {
-		return store.Eval{}, &RefusedError{Code: errcode.ShaUnknown, Msg: fmt.Sprintf("--sha must be the full commit id (40 or 64 lowercase hex characters), not %s", d.Sha)}
 	}
 	ok, err := repo.HasCommit(ctx, d.Sha)
 	if err != nil {
@@ -63,14 +59,6 @@ func Add(ctx context.Context, st store.Store, wf *workflow.Workflow, repo Commit
 		return []store.Event{ev}, err
 	})
 	if err != nil {
-		var r *RefusedError
-		switch {
-		case errors.As(err, &r):
-		case errors.Is(err, store.ErrClaimSuperseded):
-			err = &RefusedError{Code: errcode.ClaimSuperseded, Msg: err.Error()}
-		case errors.Is(err, store.ErrClaimHeld):
-			err = &RefusedError{Code: errcode.ClaimHeld, Msg: err.Error()}
-		}
 		return store.Eval{}, err
 	}
 	for _, e := range after.Evals {
