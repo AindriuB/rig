@@ -20,7 +20,7 @@ import (
 // stdin closes.
 func TestClaimChildHelper(t *testing.T) {
 	if os.Getenv("RIG_TEST_CLAIM_CHILD") == "" {
-		t.Skip("helper process")
+		return
 	}
 	_, _ = io.ReadAll(os.Stdin)
 }
