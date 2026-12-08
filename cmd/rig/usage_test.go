@@ -139,9 +139,9 @@ func TestUsageLayout(t *testing.T) {
 func TestUsageDescriptions(t *testing.T) {
 	golden := readGolden(t)
 	entries := parseScreen(t, golden)
-	// 46 synopsis lines before this task's change, plus `rig tracker push`, `rig hooks start`, `rig events` and `rig hooks deliver`, then `rig hooks status`, `retry` and `skip`, then `rig task drop`, then `rig init`, then `rig workflow explain`, `try` and `diff`, then `rig hooks init`, then `rig task graph`, then `rig clean` and `rig task landed`, then `rig task claim`, `release` and `take-over`.
-	if len(entries) != 66 {
-		t.Errorf("%d command lines, want 66", len(entries))
+	// 46 synopsis lines before this task's change, plus `rig tracker push`, `rig hooks start`, `rig events` and `rig hooks deliver`, then `rig hooks status`, `retry` and `skip`, then `rig task drop`, then `rig init`, then `rig workflow explain`, `try` and `diff`, then `rig hooks init`, then `rig task graph`, then `rig clean` and `rig task landed`, then `rig task claim`, `release` and `take-over`, then `rig eval add` and `list`.
+	if len(entries) != 68 {
+		t.Errorf("%d command lines, want 68", len(entries))
 	}
 	for _, e := range entries {
 		if strings.TrimSpace(e.desc) == "" {
@@ -177,7 +177,7 @@ func TestUsageNamesSubcommands(t *testing.T) {
 	type group struct{ fn, name string }
 	for _, g := range []group{
 		{"run", ""}, {"task", "task"}, {"trackerCmd", "tracker"},
-		{"finding", "finding"}, {"note", "note"},
+		{"finding", "finding"}, {"note", "note"}, {"evalCmd", "eval"},
 		{"workflow", "workflow"}, {"pr", "pr"}, {"config", "config"}, {"hooks", "hooks"},
 	} {
 		fn := funcs[g.fn]

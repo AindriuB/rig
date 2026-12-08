@@ -45,6 +45,7 @@ func TestHelpScreenLayout(t *testing.T) {
 		{head: "  rig task <subcommand>", desc: "Create, show, list and move tasks"},
 		{head: "  rig finding <subcommand>", desc: "Record and list review findings"},
 		{head: "  rig note <subcommand>", desc: "Add and list notes"},
+		{head: "  rig eval <subcommand>", desc: "Record and list evaluator verdicts"},
 		{head: "  rig workflow <subcommand>", desc: "Show or check the workflow"},
 		{head: "  rig next", desc: "List the tasks that are ready to work on"},
 		{head: "  rig context <task>", desc: "Print the context an agent needs for a task"},
@@ -64,8 +65,8 @@ func TestHelpScreenLayout(t *testing.T) {
 		{head: "  rig features", desc: "List what this rig can do, by name"},
 		{head: "  rig help [<command> | --all]", desc: "Show a command's forms, or every command"},
 	}
-	if len(entries) != 21 || len(want) != 21 {
-		t.Fatalf("%d entries, want 21", len(entries))
+	if len(entries) != 22 || len(want) != 22 {
+		t.Fatalf("%d entries, want 22", len(entries))
 	}
 	for i, w := range want {
 		if strings.TrimRight(entries[i].head, " ") != w.head || entries[i].desc != w.desc {
@@ -98,8 +99,8 @@ func firstWords(t *testing.T) []string {
 // TestHelpCommand: every first word has command help on all three forms (AC4).
 func TestHelpCommand(t *testing.T) {
 	ws := firstWords(t)
-	if len(ws) != 20 {
-		t.Fatalf("%d first words, want 20: %v", len(ws), ws)
+	if len(ws) != 21 {
+		t.Fatalf("%d first words, want 21: %v", len(ws), ws)
 	}
 	for _, w := range ws {
 		want, ok := commandHelp(w)

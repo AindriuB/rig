@@ -6,6 +6,7 @@ Tasks:
 Findings and notes:
   rig finding <subcommand>                  Record and list review findings
   rig note <subcommand>                     Add and list notes
+  rig eval <subcommand>                     Record and list evaluator verdicts
 
 Planning:
   rig workflow <subcommand>                 Show or check the workflow
