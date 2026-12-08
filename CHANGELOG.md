@@ -9,19 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `rig features [--json]` lists what this rig can do by name: `budgets`, `claims`, `error-codes`, `evals`, `head-awareness`, `situation`.
-- Every `--json` failure prints one document, `{"error": {"code", "message", "task", "gates", "details"}}`, with a stable `code`; the exit code and stderr are unchanged. The codes are in [docs/json-errors.md](docs/json-errors.md).
-- `rig eval add <task> --stage <s> --verdict <v> --sha <sha>` records an evaluator's verdict bound to a commit, and `rig eval list <task> [--stage <s>]` lists the records with their staleness.
-- `rig task claim <task> [--pid <n>] [--session <id>] [--expect <claim id>]`, `rig task claim release` and `rig task claim take-over` give a session a claim on a task. The holder comes from `--pid` or `RIG_CLAIM_PID` and `--session` or `RIG_CLAIM_SESSION`. A claim never expires with time.
-- `rig task move --claim <id>` carries a claim into a move, and `--release-on-refusal` releases it when the move is refused.
-- `rig task spend <task> <counter> --reason <text> [--claim <id>]` spends one unit of a counter's budget.
-- `rig task situation <task> [--pid <n>] [--session <id>] [--offline]` reports a task's state, head, evals, blocking findings, claim, budgets and pull request in one read.
-- `--sha <sha>` on `rig finding add` and `rig note add` records the commit; `rig finding list` and `rig note list` mark an item stale (`stale`, `staleReason` in `--json`) when it is not at the branch head.
-- Workflow key `evals` declares evaluation stages (`actors`, `verdicts`, `pass`, `fenced`, `criteria`, `failSkips`), and the `evals` gate asks for a passing record at the head.
+- `rig features [--json]` lists what this rig can do by name: `budgets`,
+  `claims`, `error-codes`, `evals`, `head-awareness`, `situation`.
+- Every `--json` failure prints one document, `{"error": {"code", "message",
+  "task", "gates", "details"}}`, with a stable `code`; the exit code and stderr
+  are unchanged. The codes are in [docs/json-errors.md](docs/json-errors.md).
+- `rig eval add <task> --stage <s> --verdict <v> --sha <sha>` records an
+  evaluator's verdict bound to a commit, and `rig eval list <task> [--stage
+  <s>]` lists the records with their staleness.
+- `rig task claim <task> [--pid <n>] [--session <id>] [--expect <claim id>]`,
+  `rig task claim release` and `rig task claim take-over` give a session a claim
+  on a task. The holder comes from `--pid` or `RIG_CLAIM_PID` and `--session` or
+  `RIG_CLAIM_SESSION`. A claim never expires with time.
+- `rig task move --claim <id>` carries a claim into a move, and
+  `--release-on-refusal` releases it when the move is refused.
+- `rig task spend <task> <counter> --reason <text> [--claim <id>]` spends one
+  unit of a counter's budget.
+- `rig task situation <task> [--pid <n>] [--session <id>] [--offline]` reports a
+  task's state, head, evals, blocking findings, claim, budgets and pull request
+  in one read.
+- `--sha <sha>` on `rig finding add` and `rig note add` records the commit; `rig
+  finding list` and `rig note list` mark an item stale (`stale`, `staleReason`
+  in `--json`) when it is not at the branch head.
+- Workflow key `evals` declares evaluation stages (`actors`, `verdicts`, `pass`,
+  `fenced`, `criteria`, `failSkips`), and the `evals` gate asks for a passing
+  record at the head.
 - Workflow gate `claim` passes only for the task's current claim.
-- Workflow key `budgets` caps a counter; a move or `rig task count` past the cap is refused `cap-reached`.
+- Workflow key `budgets` caps a counter; a move or `rig task count` past the cap
+  is refused `cap-reached`.
 
-Nothing existing changed meaning: every addition is a new command, flag, key or JSON field.
+Nothing existing changed meaning: every addition is a new command, flag, key or
+JSON field.
 
 ## [1.1.0] - 2026-12-03
 

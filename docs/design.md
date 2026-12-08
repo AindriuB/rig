@@ -210,8 +210,8 @@ anything in the tables below raises the major version.
 | `rig logout github\|gitlab` | 2: prints the `gh`/`glab` command that does it |
 
 **`--json` failures.** With `--json`, a failed command prints one document,
-`{"error": {"code", "message", "task", "gates", "details"}}`, on stdout; the exit
-code and stderr are unchanged. The codes, their exit codes and the commands
+`{"error": {"code", "message", "task", "gates", "details"}}`, on stdout; the
+exit code and stderr are unchanged. The codes, their exit codes and the commands
 that keep their own JSON are in [json-errors.md](json-errors.md).
 
 **Features.** `rig features` lists what this rig can do, by name, so a caller

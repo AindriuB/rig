@@ -1,8 +1,8 @@
 # `--json` failures
 
 With `--json` (or `--format json`), a failed rig command prints one JSON
-document on standard output. The exit code and the prose on standard error are as without `--json`.
-A caller reads `error.code` instead of parsing prose. Check
+document on standard output. The exit code and the prose on standard error are
+as without `--json`. A caller reads `error.code` instead of parsing prose. Check
 `rig features` for `error-codes` before relying on it.
 
 ```json
