@@ -66,6 +66,8 @@ func (a *app) task(ctx context.Context, args []string) int {
 		return a.taskCount(ctx, rest)
 	case "spend":
 		return a.taskSpend(ctx, rest)
+	case "situation":
+		return a.taskSituation(ctx, rest)
 	case "is":
 		return a.taskIs(ctx, rest)
 	case "log":

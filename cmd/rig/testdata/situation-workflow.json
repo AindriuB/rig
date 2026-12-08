@@ -1,0 +1,41 @@
+{
+  "name": "situation",
+  "version": 6,
+  "initial": "implementing",
+  "onNewCommit": "implementing",
+  "branch": "task/{slug}",
+  "states": {
+    "implementing": { "action": "review" },
+    "reviewed":     { "action": "verify" },
+    "verified":     { "action": "record", "shaBound": true },
+    "pr_open":      { "action": "wait-ci", "shaBound": true },
+    "ci_green":     { "action": "pr-review", "shaBound": true },
+    "ready":        { "action": "merge", "shaBound": true },
+    "merged":       { "final": true },
+    "dropped":      { "final": true, "drop": true },
+    "stopped":      { "action": "decide", "who": "human" }
+  },
+  "counters": ["restarts", "free"],
+  "budgets": { "restarts": 3 },
+  "evals": {
+    "build": { "actors": ["implementer"], "verdicts": ["done", "failed"], "pass": ["done"] },
+    "tester": { "actors": ["tester"], "verdicts": ["pass", "fail"], "pass": ["pass"] },
+    "code-review": { "actors": ["code-reviewer"], "verdicts": ["clean", "changes"], "pass": ["clean"] }
+  },
+  "transitions": [
+    { "from": "implementing", "to": "reviewed",
+      "gates": [{ "evals": ["build", "code-review"] }, { "noOpenFindings": { "severity": ["P1", "P2"] } }, { "claim": true }] },
+    { "from": "implementing", "to": "verified", "takes": "sha" },
+    { "from": "verified", "to": "pr_open", "takes": "pr" },
+    { "from": "implementing", "to": "ci_green", "takes": "sha" },
+    { "from": "implementing", "to": "ready" },
+    { "from": "implementing", "to": "merged", "takes": "sha" },
+    { "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing" },
+    { "from": "*", "to": "stopped", "takes": "reason" },
+    { "from": "*", "to": "dropped", "takes": "reason" }
+  ],
+  "findings": {
+    "severities": ["P1", "P2", "P3"],
+    "fields": { "route": { "type": "enum", "values": ["implementer", "orchestrator"] } }
+  }
+}

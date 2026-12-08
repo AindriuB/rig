@@ -48,7 +48,7 @@ var knownOptions = map[string]bool{
 	"--history": true, "--if-linked": true, "--include": true, "--include-ignored": true,
 	"--json": true, "--keep": true, "--key": true, "--kind": true, "--label": true,
 	"--limit": true, "--local": true, "--markdown": true, "--min-age": true, "--mine": true,
-	"--mode": true, "--no-open-files-check": true, "--no-sizes": true, "--notes": true,
+	"--mode": true, "--no-open-files-check": true, "--no-sizes": true, "--notes": true, "--offline": true,
 	"--once": true, "--online": true, "--out": true, "--parent": true, "--pat": true,
 	"--path": true, "--pid": true, "--pr": true, "--query": true, "--range": true,
 	"--reason": true, "--release-on-refusal": true, "--repo": true, "--role": true,
