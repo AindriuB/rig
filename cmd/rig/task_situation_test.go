@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -83,9 +82,6 @@ func evalByStage(t *testing.T, d map[string]any, stage string) map[string]any {
 
 // AC1: every field is present for a task in each state.
 func TestSituationEveryState(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses sh gates elsewhere in the suite")
-	}
 	for _, state := range []string{"implementing", "reviewed", "verified", "pr_open", "ci_green", "ready", "merged", "dropped", "stopped"} {
 		t.Run(state, func(t *testing.T) {
 			e := sitEnv(t)
@@ -212,14 +208,21 @@ func TestSituationClaimJudgement(t *testing.T) {
 	}
 }
 
-// AC4: a pid that is not running is a holder-invalid refusal, not a report.
-func TestSituationHolderInvalid(t *testing.T) {
+// AC4: a pid that is not running or not a number is no asker: exit 0, and an
+// unknown task still reports unknown-task.
+func TestSituationDeadPid(t *testing.T) {
 	e := sitEnv(t)
 	child, stop := claimChild(t)
 	stop()
-	r := rig(t, e.repo, nil, e.env, "task", "situation", "x", "--pid", strconv.Itoa(child), "--json")
-	if r.code != 1 || claimErrCode(t, r) != "holder-invalid" {
-		t.Fatalf("%+v", r)
+	for _, pid := range []string{strconv.Itoa(child), "abc"} {
+		r := rig(t, e.repo, nil, e.env, "task", "situation", "x", "--pid", pid, "--offline")
+		if r.code != 0 {
+			t.Fatalf("pid %s: %+v", pid, r)
+		}
+		r = rig(t, e.repo, nil, e.env, "task", "situation", "nope", "--pid", pid, "--json")
+		if r.code == 0 || !strings.Contains(r.out+r.errOut, "unknown-task") {
+			t.Fatalf("unknown task, pid %s: %+v", pid, r)
+		}
 	}
 }
 
