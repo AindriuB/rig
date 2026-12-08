@@ -159,17 +159,25 @@ anything in the tables below raises the major version.
 | `rig task unlink <task> [--json] [--repo <dir>]` | 0; 1 the task is not linked; 2 on any error |
 | `rig task start <task> [--task-file <path>] [--json] [--repo <dir>]` | 0 made; 1 refused (no task file and no `owns` field, or the path or branch is taken), nothing created; 2 usage or any other error, and what was half made is removed again |
 | `rig task finish <task> --sha <sha> [--json] [--repo <dir>]` | 0 merged (the worktree is kept, with the reason, when it could not be removed); 1 refused, or a merge conflict that was aborted, nothing changed; 2 usage (`<sha>` must be the full commit id, 40 or 64 lowercase hex; a branch name, `HEAD` or an abbreviated id is refused) or any other error |
-| `rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--json] [--repo <dir>]` | 0 moved; 1 refused by a gate or the workflow, nothing written; 2 on any error |
+| `rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--claim <id> [--release-on-refusal]] [--json] [--repo <dir>]` | 0 moved; 1 refused by a gate or the workflow, nothing written (with `--release-on-refusal` the claim is released); 2 on any error |
 | `rig task set <task> --field <name>=<value>… [--json] [--repo <dir>]` | 0; 1 a field changed underneath, or the field is owned by the tracker the task is linked to, nothing written; 2 on any error |
 | `rig task count <task> <counter> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig task drop <task> --reason <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]` | as `rig task move` to the workflow's drop state: 0 moved; 1 refused (no drop state, no transition into it, or a gate), nothing written; 2 on any error, including no `--reason` |
+| `rig task claim <task> [--pid <n>] [--session <id>] [--expect <claim id>] [--json] [--repo <dir>]` | 0 claimed, or already the asker's; 1 `claim-held`, `claim-superseded` or `holder-invalid`, nothing written; 2 on any error |
+| `rig task claim release <task> --claim <id> [--reason <text>] [--json] [--repo <dir>]` | 0 released; 1 `claim-superseded`, nothing written; 2 on any error |
+| `rig task claim take-over <task> --expect <claim id> [--pid <n>] [--session <id>] [--reason <text>] [--json] [--repo <dir>]` | 0 taken over; 1 `claim-held` (a live holder), `claim-superseded` or `holder-invalid`, nothing written; 2 on any error |
+| `rig task spend <task> <counter> --reason <text> [--claim <id>] [--once <k>] [--json] [--repo <dir>]` | 0 spent; 1 `cap-reached`, `claim-held` or `claim-superseded`, nothing written; 2 on any error, including no `--reason` |
+| `rig task situation <task> [--pid <n>] [--session <id>] [--offline] [--json] [--repo <dir>]` | 0 reported; 2 on any error, including an unknown or ambiguous task |
+| `rig eval add <task> --stage <s> --verdict <v> --sha <sha> [--claim <id>] [--evidence <ref>]… [--base <sha>] [--mode full\|incremental] [--range <a>..<b>] [--spec <rev>] [--run <id>] [--criterion <id>=<verdict>]… [--flake <test>[=<disposition>]]… [--skip <reason>=<n>]… [--once <k>] [--json] [--repo <dir>]` | 0 recorded; 1 `eval-refused`, `sha-unknown`, `claim-held` or `claim-superseded`, nothing written; 2 on any error, including a `--sha` that is not 40 or 64 hex characters |
+| `rig eval list <task> [--stage <s>] [--json] [--repo <dir>]` | 0, also for a record whose commit is missing (listed stale); 2 on any error |
+| `rig features [--json]` | 0; 2 on any error |
 | `rig task is <task> <state> [--repo <dir>]` | 0 the effective state is `<state>`; 1 it is not; 2 on any error |
 | `rig task landed <task> [--sha <sha>] [--online] [--json] [--repo <dir>]` | 0 landed; 1 not landed; 2 usage or any other error, including an unknown default branch, an unreachable forge under `--online`, and a `--sha` that is not a full commit id |
 | `rig task log <task> [--json] [--repo <dir>]` | 0; 2 on any error |
-| `rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]… [--json] [--repo <dir>]` | 0, also for a duplicate; 2 on any error |
+| `rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]… [--sha <sha>] [--json] [--repo <dir>]` | 0, also for a duplicate; 1 `sha-unknown`, nothing written; 2 on any other error, including a malformed `--sha` |
 | `rig finding list <task> [--status <s>]… [--blocking] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig finding set <task> <finding> --status <s> [--json] [--repo <dir>]` | 0; 2 on any error |
-| `rig note add [<task>] --kind <k> --text <text> [--json] [--repo <dir>]` | 0; 2 on any error |
+| `rig note add [<task>] --kind <k> --text <text> [--sha <sha>] [--json] [--repo <dir>]` | 0; 1 `sha-unknown`, nothing written; 2 on any other error, including a malformed `--sha` and `--sha` with no task |
 | `rig note list [<task>] [--kind <k>] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig workflow show [--tree \| --graph \| --json] [--repo <dir>]` | 0; 2 on any error, including more than one of `--tree`, `--graph` and `--json` |
 | `rig workflow validate [<file>] [--json] [--repo <dir>]` | 0 valid; 1 invalid; 2 on any error |
@@ -200,6 +208,24 @@ anything in the tables below raises the major version.
 | `rig login status [--json]` | 0; 2 on any error |
 | `rig logout jira [--url <site>] [--repo]` | 0, also when already logged out; 2 on any error, including a store that could not be checked when the entry was found nowhere |
 | `rig logout github\|gitlab` | 2: prints the `gh`/`glab` command that does it |
+
+**`--json` failures.** With `--json`, a failed command prints one document,
+`{"error": {"code", "message", "task", "gates", "details"}}`, on stdout; the exit
+code and stderr are unchanged. The codes, their exit codes and the commands
+that keep their own JSON are in [json-errors.md](json-errors.md).
+
+**Features.** `rig features` lists what this rig can do, by name, so a caller
+does not compare versions: `error-codes` (the failure document above),
+`evals` (the workflow `evals` key and gate, `rig eval`), `head-awareness`
+(`--sha` on findings, notes and evals, and stale marks), `claims` (`rig task
+claim`, the `claim` gate, `--claim` fencing), `budgets` (the `budgets` key,
+`rig task spend`) and `situation` (`rig task situation`).
+
+**Claims.** A claim names one holder, `<machine>/<pid>/<start>/<session>`, of
+a task's worker. Liveness is judged from that token, not from time: a claim
+never expires with age. The write and the judgement happen in one store
+update, so two sessions cannot both take a dead holder's task. Holder inputs
+and the judgement table are in the [README](../README.md#claims).
 
 `rig update --json` prints one object: `{current, target, action, path,
 check?}`. `action` is `updated`, `up-to-date`, `available`, `refused` or

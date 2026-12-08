@@ -188,6 +188,8 @@ A gate is an object with one key, the gate's name.
 | `{"fieldSet": "<field>"}` | the field has a value. `title` and `body` count as fields. |
 | `{"counterBelow": {"counter": "rounds", "max": 4}}` | the counter is below `max`. `max` is at least 1. |
 | `{"command": ["program", "arg", "{short}"]}` | the program exits 0. |
+| `{"evals": ["tester", "code-review"]}` | each named stage, declared in the top-level `evals`, has a passing record at the branch head. See [Evals](#evals). |
+| `{"claim": true}` | the task has no current claim, or the move was given `--claim <id>` with that claim's id. See [Claims](../README.md#claims). |
 
 A `command` gate gets the task as JSON on standard input and has 30 seconds.
 `rig next` never runs one: it reports the move's `ok` as `null` and the gate
@@ -225,6 +227,83 @@ is used:
 enum. They cannot carry `owns`. A finding's severity must be one of
 `findings.severities`; `NOTE` or any severity no `noOpenFindings` gate names
 never blocks anything.
+
+### Evals
+
+The top-level `evals` key declares the stages an evaluator can record with
+`rig eval add`, and who may record them. The `evals` gate then asks for a
+passing record at the head.
+
+```json
+"evals": {
+  "build":  { "actors": ["implementer", { "name": "orchestrator", "evidence": "import:" }],
+              "verdicts": ["done", "failed"], "pass": ["done"], "fenced": true },
+  "tester": { "actors": ["tester"], "verdicts": ["pass", "fail"], "pass": ["pass"],
+              "failSkips": ["no-runner"] },
+  "acceptance": { "actors": ["acceptance"], "verdicts": ["met", "unmet"], "pass": ["met"],
+              "criteria": true }
+}
+```
+
+| Stage key | Rule |
+|---|---|
+| `actors` | Required, not empty. Each is a name, or `{"name": n, "evidence": p}`, which allows `n` only when one `--evidence` ref starts with `p`. |
+| `verdicts` | Required, not empty: the verdicts `--verdict` may take. |
+| `pass` | Required: the verdicts that pass, a subset of `verdicts`. |
+| `fenced` | `true`: recording needs the current `--claim` when the task has a claim. |
+| `criteria` | `true`: a record passes only with one or more `--criterion <id>=<verdict>`, each verdict in `pass`. |
+| `failSkips` | Skip reasons (`--skip <reason>=<n>`) that stop a record passing. |
+
+A record passes when its verdict is in `pass`, the `criteria` rule holds, no
+`--flake` has an empty disposition, and no skip reason is in `failSkips`.
+
+The gate `{"evals": ["tester", "code-review"]}` takes the branch head. If the
+move takes `sha` and `--sha` is not the head, it fails with `head-moved`. For
+each stage, the newest record at the head decides; older ones at the head are
+superseded. A stage fails with:
+
+| Code | When |
+|---|---|
+| `evidence-missing` | there is no record at any commit |
+| `evidence-stale` | the records are only at other commits |
+| `evidence-failed` | the deciding record does not pass |
+
+The message names the stage and the commit. A record whose commit is not in
+this repository is stale, never an error.
+
+### Claim gate
+
+`{"claim": true}` passes when the task has no current claim, or the move was
+given `--claim <id>` with the current claim's id. Otherwise it fails with
+`claim-held` (no `--claim`) or `claim-superseded` (another id). Independently
+of the gate, a move given a `--claim` that is not the current one is always
+refused `claim-superseded`. Put the gate on every move a worker makes, so a
+session that lost its claim cannot move the task:
+
+```json
+{ "from": "implementing", "to": "reviewed", "gates": [ { "claim": true } ] }
+```
+
+Claims, the holder inputs and the judgement table are in
+[the README](../README.md#claims). A claim never expires with time.
+
+### Budgets
+
+The top-level `budgets` key caps a counter at a positive integer. The counter
+must be listed in `counters` or be a transition's `count`.
+
+```json
+"counters": ["rounds"],
+"budgets": { "rounds": 4 }
+```
+
+A move whose `count` is a budgeted counter is refused with `cap-reached` and
+`budget rounds is spent: 4 of 4` once the counter has reached its cap. This is
+an implicit check on every such move, not a gate. `rig task spend <task>
+<counter> --reason <text>` spends one unit with no move, and is refused the
+same way at the cap; so is `rig task count`. A `counterBelow` gate is unchanged
+and a workflow may use both. `rig workflow show`, `explain` and `try` report
+the budgets, and `rig task situation` shows what is spent and left.
 
 ### Hooks
 
