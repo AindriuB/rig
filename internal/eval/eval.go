@@ -49,10 +49,14 @@ func Add(ctx context.Context, st store.Store, wf *workflow.Workflow, repo Commit
 	stage, _ := wf.EvalStage(d.Stage)
 	d.ID = store.NewULID(time.Now())
 	after, err := st.Update(ctx, ref, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
-		switch {
-		case d.Claim != "" && (cur.Claim == nil || cur.Claim.ID != d.Claim):
+		current := ""
+		if cur.Claim != nil {
+			current = cur.Claim.ID
+		}
+		switch err := store.CheckClaimID(current, d.Claim); {
+		case errors.Is(err, store.ErrClaimSuperseded):
 			return nil, &RefusedError{Code: errcode.ClaimSuperseded, Msg: fmt.Sprintf("claim %s is not the task's current claim", d.Claim)}
-		case d.Claim == "" && stage.Fenced && cur.Claim != nil:
+		case errors.Is(err, store.ErrClaimHeld) && stage.Fenced:
 			return nil, &RefusedError{Code: errcode.ClaimHeld, Msg: fmt.Sprintf("stage %s is fenced and the task is claimed: pass --claim %s", d.Stage, cur.Claim.ID)}
 		}
 		ev, err := store.NewEvent(store.KindEval, d)

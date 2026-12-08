@@ -127,6 +127,20 @@ var ErrClaimHeld error = errcode.New(errcode.ClaimHeld, errors.New("claim held")
 // current. Nothing was written.
 var ErrClaimSuperseded error = errcode.New(errcode.ClaimSuperseded, errors.New("claim superseded"))
 
+// CheckClaimID reports whether id may act under the task's current claim
+// current ("" when the task has none). A non-empty id that is not current is
+// ErrClaimSuperseded; an empty id while a claim is current is ErrClaimHeld;
+// otherwise nil.
+func CheckClaimID(current, id string) error {
+	switch {
+	case id != "" && id != current:
+		return ErrClaimSuperseded
+	case id == "" && current != "":
+		return ErrClaimHeld
+	}
+	return nil
+}
+
 // ErrRepeat reports a write whose Options.Once key is already in the log it
 // would append to. Nothing was written.
 var ErrRepeat = errors.New("repeat")
