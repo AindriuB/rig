@@ -23,6 +23,7 @@ var shortSections = []shortSection{
 	{"Findings and notes:", []shortEntry{
 		{"rig finding <subcommand>", "Record and list review findings"},
 		{"rig note <subcommand>", "Add and list notes"},
+		{"rig eval <subcommand>", "Record and list evaluator verdicts"},
 	}},
 	{"Planning:", []shortEntry{
 		{"rig workflow <subcommand>", "Show or check the workflow"},
@@ -71,7 +72,7 @@ func shortUsage() string {
 
 // groupCommands are the commands that take a subcommand.
 var groupCommands = map[string]bool{
-	"task": true, "finding": true, "note": true, "workflow": true,
+	"task": true, "finding": true, "note": true, "eval": true, "workflow": true,
 	"pr": true, "tracker": true, "hooks": true, "config": true,
 }
 

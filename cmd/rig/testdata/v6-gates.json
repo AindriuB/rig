@@ -1,0 +1,52 @@
+{
+  "name": "v6-gates",
+  "version": 6,
+  "initial": "implementing",
+  "onNewCommit": "implementing",
+  "branch": "task/{slug}",
+  "states": {
+    "implementing": { "action": "review" },
+    "reviewed":     { "action": "verify" },
+    "verified":     { "action": "record", "shaBound": true },
+    "pr_open":      { "action": "wait-ci", "shaBound": true },
+    "ci_green":     { "action": "pr-review", "shaBound": true },
+    "ready":        { "action": "merge", "shaBound": true },
+    "merged":       { "final": true },
+    "dropped":      { "final": true, "drop": true },
+    "stopped":      { "action": "decide", "who": "human" }
+  },
+  "evals": {
+    "build": {
+      "actors": ["implementer", { "name": "orchestrator", "evidence": "import:" }],
+      "verdicts": ["done", "failed"],
+      "pass": ["done"],
+      "fenced": true
+    },
+    "tester": { "actors": ["tester"], "verdicts": ["pass", "fail"], "pass": ["pass"] },
+    "code-review": { "actors": ["code-reviewer"], "verdicts": ["clean", "changes"], "pass": ["clean"] },
+    "acceptance": {
+      "actors": ["acceptance"],
+      "verdicts": ["pass", "fail"],
+      "pass": ["pass"],
+      "criteria": true
+    },
+    "pr-review": { "actors": ["pr-reviewer"], "verdicts": ["clean", "changes"], "pass": ["clean"] }
+  },
+  "transitions": [
+    { "from": "implementing", "to": "reviewed",
+      "gates": [{ "evals": ["build", "code-review"] }, { "claim": true }] },
+    { "from": "reviewed", "to": "verified", "takes": "sha",
+      "gates": [{ "evals": ["tester", "acceptance", "code-review"] }, { "claim": true }] },
+    { "from": "verified", "to": "pr_open", "takes": "pr", "gates": [{ "claim": true }] },
+    { "from": "pr_open", "to": "ci_green", "takes": "sha", "gates": [{ "claim": true }] },
+    { "from": "ci_green", "to": "ready",
+      "gates": [{ "evals": ["pr-review"] }, { "claim": true }] },
+    { "from": ["verified", "ready"], "to": "merged", "takes": "sha",
+      "gates": [{ "claim": true }, { "command": ["sh", "-c", "test -f .merge-ok"] }] },
+    { "from": ["reviewed", "verified", "pr_open", "ci_green", "ready"], "to": "implementing",
+      "gates": [{ "claim": true }] },
+    { "from": "*", "to": "stopped", "takes": "reason" },
+    { "from": "*", "to": "dropped", "takes": "reason" }
+  ],
+  "findings": { "severities": ["P1", "P2", "P3"] }
+}

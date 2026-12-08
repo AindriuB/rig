@@ -128,6 +128,13 @@ Findings and notes:
       [--status <s>]... [--blocking] [--json] [--repo <dir>]
   rig finding set <task> <finding>          Change a finding's status
       --status <s> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+  rig eval add <task>                       Record an evaluator's verdict, bound to a commit
+      --stage <s> --verdict <v> --sha <sha> [--claim <id>] [--evidence <ref>]... [--base <sha>]
+      [--mode full|incremental] [--range <a>..<b>] [--spec <rev>] [--run <id>]
+      [--criterion <id>=<verdict>]... [--flake <test>[=<disposition>]]... [--skip <reason>=<n>]...
+      [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+  rig eval list <task>                      List a task's evaluator verdicts, flagging stale ones
+      [--stage <s>] [--json] [--repo <dir>]
   rig note add [<task>]                     Add a note to a task
       --kind <k> --text <text> [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig note list [<task>]                    List notes
@@ -276,6 +283,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.finding(ctx, args[1:])
 	case "note":
 		return a.note(ctx, args[1:])
+	case "eval":
+		return a.evalCmd(ctx, args[1:])
 	case "workflow":
 		return a.workflow(ctx, args[1:])
 	case "next":
