@@ -88,9 +88,14 @@ rig task list [--state <s>]... [--all] [--parent <task> | --roots | --tree] [--f
 rig task parent <task> <parent|none> [--actor <name>] [--json] [--repo <dir>]
 rig task link <task> [<kind>:]<key> [--actor <name>] [--json] [--repo <dir>]
 rig task unlink <task> [--actor <name>] [--json] [--repo <dir>]
-rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--actor <name>] [--json] [--repo <dir>]
+rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--claim <id> [--release-on-refusal]] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+rig task claim <task> [--pid <n>] [--session <id>] [--expect <claim id>] [--actor <name>] [--json] [--repo <dir>]
+rig task claim release <task> --claim <id> [--reason <text>] [--actor <name>] [--json] [--repo <dir>]
+rig task claim take-over <task> --expect <claim id> [--pid <n>] [--session <id>] [--reason <text>] [--actor <name>] [--json] [--repo <dir>]
 rig task set <task> --field <name>=<value>... [--actor <name>] [--json] [--repo <dir>]
-rig task count <task> <counter> [--actor <name>] [--json] [--repo <dir>]
+rig task count <task> <counter> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+rig task spend <task> <counter> --reason <text> [--claim <id>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+rig task situation <task> [--pid <n>] [--session <id>] [--offline] [--json] [--repo <dir>]
 rig task graph [--format <text|mermaid|dot>] [--all] [--repo <dir>]
 rig task start <task> [--task-file <path>] [--json] [--repo <dir>]
 rig task finish <task> --sha <sha> [--json] [--repo <dir>]
@@ -98,10 +103,12 @@ rig task is <task> <state> [--repo <dir>]
 rig task landed <task> [--sha <sha>] [--online] [--json] [--repo <dir>]
 rig task log <task> [--json] [--repo <dir>]
 rig task drop <task> --reason <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]... [--actor <name>] [--json] [--repo <dir>]
+rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]... [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
 rig finding list <task> [--status <s>]... [--blocking] [--json] [--repo <dir>]
 rig finding set <task> <finding> --status <s> [--actor <name>] [--json] [--repo <dir>]
-rig note add [<task>] --kind <k> --text <text> [--actor <name>] [--json] [--repo <dir>]
+rig eval add <task> --stage <s> --verdict <v> --sha <sha> [--claim <id>] [--evidence <ref>]... [--base <sha>] [--mode full|incremental] [--range <a>..<b>] [--spec <rev>] [--run <id>] [--criterion <id>=<verdict>]... [--flake <test>[=<disposition>]]... [--skip <reason>=<n>]... [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+rig eval list <task> [--stage <s>] [--json] [--repo <dir>]
+rig note add [<task>] --kind <k> --text <text> [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
 rig note list [<task>] [--kind <k>] [--limit <n>] [--json] [--repo <dir>]
 rig workflow show [--tree | --graph | --json] [--repo <dir>]
 rig workflow validate [<file>] [--json] [--repo <dir>]
@@ -125,6 +132,7 @@ rig login <service> [--url <site>] [--user <email>] [--token] [--repo] [--store 
 rig login status [--json]
 rig logout <service> [--url <site>] [--repo]   (jira; github and gitlab print the gh/glab command)
 rig version
+rig features [--json]
 rig events [--since <file> | --cursor-file <file>] [--from-start] [--follow] [--json] [--repo <dir>]
 rig hooks start [--json] [--] <cmd> [args...]
 rig hooks deliver [--follow | --json] [--repo <dir>]
@@ -159,6 +167,12 @@ is trimmed; an empty one, one with a control character, or `--actor` and
 | `rig pr wait` | Blocks until a pull request's checks, or one CI run, finish. | 0 green; 1 red; 2 error or timeout |
 | `rig status` | Prints the handoff note, task files, worktrees and open pull requests, then a view of the store: open tasks with their effective states, and open findings. The store view reads only local data and makes no network call. | 0; 2 on a usage error |
 | `rig task`, `rig finding`, `rig note` | Create and read tasks, findings and notes, and move a task between states. `rig task is` answers "is it in this state?" with its exit code. | 0; 1 refused by a workflow gate, nothing written; 2 on any error |
+| `rig task claim <task>`, `claim release`, `claim take-over` | A claim says one session owns a task's worker. See [Claims](#claims) below. `claim` records the holder (`--pid` else `RIG_CLAIM_PID`, `--session` else `RIG_CLAIM_SESSION`); `release --claim <id>` clears it; `take-over --expect <id>` replaces a holder that is not provably dead. `task move --claim <id>` carries the claim into a move, and `--release-on-refusal` releases it when the move is refused. | 0; 1 refused (`claim-held`, `claim-superseded`, `holder-invalid`), nothing written; 2 on any error |
+| `rig task spend <task> <counter> --reason <text>` | Spends one unit of a counter's budget (the workflow's `budgets` key) with a reason that stays in the log. A counter with no budget is counted like `rig task count`. `--json` prints `{"task","counter","spent","cap","left"}` (`cap` and `left` null with no budget). `rig task count` on a budgeted counter at its cap is refused the same way. | 0; 1 `cap-reached`, `claim-held` or `claim-superseded`, nothing written; 2 on any error, including no `--reason` |
+| `rig task situation <task>` | Prints, in one read and as one JSON document with or without `--json`, what a session judges a task from: state, head, evals, blocking findings, claim, budgets and pull request. It reports facts, never a next step, and writes nothing. `--offline` does not ask the forge. See [Situation](#situation) below. | 0; 2 on any error, including an unknown or ambiguous task |
+| `rig eval add <task>`, `rig eval list <task>` | `add` records an evaluator's verdict for a workflow stage (the `evals` key), bound to a full commit id with `--sha`, so a gate can tell a result at the head from a stale one. `list` shows every record with `superseded` and `stale` (`older`, `missing` or `no-head`). A fenced stage needs `--claim` when the task is claimed. See [docs/workflows.md](docs/workflows.md#evals). | 0; 1 refused (`eval-refused`, `sha-unknown`, `claim-held`, `claim-superseded`), nothing written; 2 on any error, including a `--sha` that is not 40 or 64 hex characters |
+| `rig features` | Lists what this rig can do, one name per line, sorted; `--json` prints `{"features": [...]}`. A caller asks for a feature by name instead of comparing versions. See [Features](#features) below. | 0; 2 on any error |
+| `rig finding add --sha`, `rig note add --sha` | Records the commit the finding or note was made at. A `sha` that is not a full commit id here is refused (`sha-unknown`, exit 1; malformed is a usage error, exit 2). `finding list` and `note list` then show `stale: <reason>` (`--json`: `stale`, `staleReason`) when that commit is not the task's branch head. Staleness changes no status: a stale open finding still blocks. | as `rig finding`, `rig note`, and 1 for `sha-unknown` |
 | `rig task show --children`, `rig task list --parent`, `--roots`, `--tree` | Show a task with its children; list the children of one task, the tasks with no parent, or all tasks as a forest. | as `rig task` |
 | `rig task drop <task> --reason <text>` | Ends a task that will not be merged, by moving it to the workflow's drop state (`"drop": true`, in `basic` it is `dropped`). It is `rig task move <task> <drop-state> --reason <text>`, with the same gates, hooks and output. With no drop state it is refused. | as `rig task move`: 0; 1 refused, nothing written; 2 on any error, and no `--reason` |
 | `rig task graph` | Prints the tasks' `depends` links as a graph: indented trees as `text` (the default), or `--format mermaid` or `dot`. It covers tasks not in a final state and what they depend on; `--all` covers every task. A dependency that matches no task, and a cycle, are listed, and the graph is still printed. | 0; 1 a missing dependency or a cycle; 2 on any error |
@@ -290,6 +304,80 @@ flowchart LR
     login_status["status"]
   end
 ```
+
+## Claims
+
+A claim says that one session owns a task's worker. rig takes the holder as
+plain input and reads no agent harness's variables.
+
+The holder is `--pid <n>` else `RIG_CLAIM_PID`, and `--session <id>` else
+`RIG_CLAIM_SESSION` (the session must not contain `/`). The pid must be a
+running process, or the command is refused with `holder-invalid`. A holder is
+recorded as `<machine>/<pid>/<start>/<session>`, where the machine id is a
+random id kept in rig's user directory and the start time is the process's.
+
+```sh
+# a harness-neutral worker: any program can be the holder
+RIG_CLAIM_PID=$$ RIG_CLAIM_SESSION=worker-1 rig task claim 115-docs --json
+```
+
+rig judges the current holder from the asking session:
+
+| holder | judgement | `claim` | `take-over --expect <id>` |
+|---|---|---|---|
+| the asker itself | `own` | succeeds, appends a new claim event (`prev` set) and returns a new claim id | the same |
+| same machine, process still runs | `live` | refused `claim-held` | refused `claim-held` |
+| same machine, process gone or restarted | `dead` | replaces it at once | succeeds |
+| another machine, or unparseable | `unknown` | refused `claim-held` | succeeds |
+
+After an own `claim` or `take-over` use the new claim id from then on; the
+old id is refused `claim-superseded`. A failed liveness check counts as
+`live`. With no claim, `claim` succeeds and
+`take-over` is refused `claim-superseded`; so is a `--expect` that is not the
+current claim's id. **A claim never expires with time**: no age frees it, only
+the holder's death, `release` or `take-over`. `release --claim <id>` of an
+older id is refused `claim-superseded`.
+
+Once a task is claimed, a `rig task spend`, an `eval add` of a fenced stage
+and a move through a `claim` gate must carry `--claim <id>`, else they are
+refused `claim-held`. Any `--claim` that is not the current claim is refused
+`claim-superseded`.
+`rig task move --claim <id> --release-on-refusal` writes a release of that
+claim, naming the refused move, when the move is refused. A move that
+succeeds keeps the claim. The workflow's `claim` gate is in
+[docs/workflows.md](docs/workflows.md#gates).
+
+## Situation
+
+`rig task situation <task> [--pid <n>] [--session <id>] [--offline]` prints one
+JSON document and writes nothing:
+
+| Field | Content |
+|---|---|
+| `task` | `id`, `short`, `slug` |
+| `state` | `recorded` and `effective` |
+| `head` | `branch` and `sha` (`""` with no branch) |
+| `shas` | per state with a recorded sha: `sha`, `atHead`, `staleReason` |
+| `evals` | per stage of the workflow's `evals`: `stage`, `status` (`pass`, `fail`, `stale`, `missing`), the deciding `record`, `superseded` |
+| `findings` | `open` count, and `blocking`: open findings of a blocking severity by their `route` field (`none` when unset), as short ids |
+| `claim` | null, or `id`, `holder`, `since`, `sha`, `judgement` (without a pid: `live`, `dead` or `unknown`, never `own`) |
+| `budgets` | per budgeted counter: `counter`, `spent`, `cap`, `left` |
+| `pr` | null with no pull request; else `number`, `available`, and with the forge `state`, `headSha` and `headAtShas`. With `--offline` or a forge failure: `available: false`, `error: "forge-unavailable"` |
+| `prComments` | always null for now |
+
+## Features
+
+`rig features` lists what this rig can do. Test for a name instead of
+comparing version strings.
+
+| Feature | The rig has |
+|---|---|
+| `error-codes` | `--json` failures with a stable `code`, see [docs/json-errors.md](docs/json-errors.md) |
+| `evals` | the workflow `evals` key and gate, `rig eval add` and `rig eval list` |
+| `head-awareness` | `--sha` on findings and notes, and stale marks against the branch head |
+| `claims` | `rig task claim`, `release`, `take-over`, the `claim` gate and `--claim` fencing |
+| `budgets` | the workflow `budgets` key, the implicit cap check and `rig task spend` |
+| `situation` | `rig task situation` |
 
 ## What `rig push` will push
 
