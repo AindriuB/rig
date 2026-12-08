@@ -680,7 +680,7 @@ func (a *app) taskLog(ctx context.Context, args []string) int {
 		if e.Kind == store.KindCount {
 			var d store.CountData
 			if json.Unmarshal(e.Data, &d) == nil && d.Reason != "" {
-				line += "  reason: " + d.Reason
+				line += "  reason: " + escapeControl(d.Reason)
 			}
 		}
 		_, _ = fmt.Fprintln(a.stdout, line)

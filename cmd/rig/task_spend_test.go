@@ -111,6 +111,19 @@ func TestSpendRecordsAndReports(t *testing.T) {
 	}
 }
 
+// TestSpendLogEscapesReason: a newline in a reason cannot forge a log line.
+func TestSpendLogEscapesReason(t *testing.T) {
+	e := budgetEnv(t)
+	if r := e.rig(t, "task", "spend", "x", "free", "--reason", "ok\n99  forged"); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	for _, l := range strings.Split(e.rig(t, "task", "log", "x").out, "\n") {
+		if strings.HasPrefix(l, "99 ") {
+			t.Fatalf("forged line: %q", l)
+		}
+	}
+}
+
 func TestSpendNeedsReason(t *testing.T) {
 	e := budgetEnv(t)
 	r := e.rig(t, "task", "spend", "x", "restarts")
@@ -135,6 +148,12 @@ func TestSpendFencing(t *testing.T) {
 	}
 	if r := e.spend(t, "--reason", "r", "--claim", oldID); r.code != 0 {
 		t.Fatalf("current claim: %+v", r)
+	}
+	// AC2: the spend event records the claim it was made under.
+	evs := decodeList(t, e.rig(t, "task", "log", "x", "--json").out)
+	last := evs[len(evs)-1]
+	if data, _ := last["data"].(map[string]any); data["claim"] != oldID {
+		t.Fatalf("spend claim = %v, want %v", data["claim"], oldID)
 	}
 	// A new HOME gives a new machine id, so the old holder is not judged live.
 	e.env["HOME"] = t.TempDir()
