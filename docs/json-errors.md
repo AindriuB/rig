@@ -1,7 +1,7 @@
 # `--json` failures
 
-With `--json` (or `--format json`), a failed rig command prints one JSON document on standard
-output. The exit code and the prose on standard error are as without `--json`.
+With `--json` (or `--format json`), a failed rig command prints one JSON
+document on standard output. The exit code and the prose on standard error are as without `--json`.
 A caller reads `error.code` instead of parsing prose. Check
 `rig features` for `error-codes` before relying on it.
 
@@ -41,7 +41,8 @@ A caller reads `error.code` instead of parsing prose. Check
 | `sha-unknown` | 1 | a well-formed `--sha` that is not a commit in this repository |
 | `error` | 1 or 2 | a refusal with no code of its own (for example `rig task unlink` of an unlinked task) is exit 1; anything else is exit 2 |
 
-Exit 1 is a refusal, with nothing written, and includes `error` when a refusal has no code of its own. Exit 2 is an error.
+Exit 1 is a refusal, with nothing written, and includes `error` when a
+refusal has no code of its own. Exit 2 is an error.
 
 ## Gate codes
 

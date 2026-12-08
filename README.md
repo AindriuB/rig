@@ -330,7 +330,9 @@ rig judges the current holder from the asking session:
 | same machine, process gone or restarted | `dead` | replaces it at once | succeeds |
 | another machine, or unparseable | `unknown` | refused `claim-held` | succeeds |
 
-After an own `claim` or `take-over` use the new claim id from then on; the old id is refused `claim-superseded`. A failed liveness check counts as `live`. With no claim, `claim` succeeds and
+After an own `claim` or `take-over` use the new claim id from then on; the
+old id is refused `claim-superseded`. A failed liveness check counts as
+`live`. With no claim, `claim` succeeds and
 `take-over` is refused `claim-superseded`; so is a `--expect` that is not the
 current claim's id. **A claim never expires with time**: no age frees it, only
 the holder's death, `release` or `take-over`. `release --claim <id>` of an
