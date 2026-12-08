@@ -18,7 +18,7 @@ import (
 
 // TestClaimChildHelper is the process a test claims for: it lives until its
 // stdin closes.
-func TestClaimChildHelper(t *testing.T) {
+func TestClaimChildHelper(_ *testing.T) {
 	if os.Getenv("RIG_TEST_CLAIM_CHILD") == "" {
 		return
 	}
