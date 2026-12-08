@@ -109,6 +109,8 @@ Tasks:
       [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig task spend <task> <counter>           Spend one unit of a counter's budget, with a reason
       --reason <text> [--claim <id>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+  rig task situation <task>                 Report a task's facts in one read
+      [--pid <n>] [--session <id>] [--offline] [--json] [--repo <dir>]
   rig task start <task>                     Create the task's branch and worktree
       [--task-file <path>] [--json] [--repo <dir>]
   rig task finish <task>                    Merge a task's verified commit, remove worktree
