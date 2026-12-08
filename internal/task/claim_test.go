@@ -125,30 +125,32 @@ func TestReleaseNeedsCurrentID(t *testing.T) {
 
 func TestOwnClaimKeepsIDAndWritesNothing(t *testing.T) {
 	for _, op := range []string{OpClaim, OpTakeOver} {
-		s := newTask(t)
-		h := holder("m", 10, "a")
-		first, _, err := ClaimTask(bg, s, "x", ClaimRequest{Op: OpClaim, Holder: h, Start: alive,
-			Head: func(store.Task) (string, error) { return "abc", nil }})
-		if err != nil {
-			t.Fatal(err)
-		}
-		again, _, err := ClaimTask(bg, s, "x", ClaimRequest{Op: op, Holder: h, Start: alive, Expect: first.Claim.ID,
-			Head: func(store.Task) (string, error) { return "def", nil }})
-		if err != nil || again.Claim == nil || *again.Claim != *first.Claim {
-			t.Fatalf("%s: err %v claim %+v, want %+v", op, err, again.Claim, first.Claim)
-		}
-		evs, err := s.Events(bg, "x")
-		if err != nil {
-			t.Fatal(err)
-		}
-		n := 0
-		for _, e := range evs {
-			if e.Kind == store.KindClaim {
-				n++
+		t.Run(op, func(t *testing.T) {
+			s := newTask(t)
+			h := holder("m", 10, "a")
+			first, _, err := ClaimTask(bg, s, "x", ClaimRequest{Op: OpClaim, Holder: h, Start: alive,
+				Head: func(store.Task) (string, error) { return "abc", nil }})
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if n != 1 {
-			t.Fatalf("%s: %d claim events, want 1", op, n)
-		}
+			again, _, err := ClaimTask(bg, s, "x", ClaimRequest{Op: op, Holder: h, Start: alive, Expect: first.Claim.ID,
+				Head: func(store.Task) (string, error) { return "def", nil }})
+			if err != nil || again.Claim == nil || *again.Claim != *first.Claim {
+				t.Fatalf("%s: err %v claim %+v, want %+v", op, err, again.Claim, first.Claim)
+			}
+			evs, err := s.Events(bg, "x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, e := range evs {
+				if e.Kind == store.KindClaim {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("%s: %d claim events, want 1", op, n)
+			}
+		})
 	}
 }
