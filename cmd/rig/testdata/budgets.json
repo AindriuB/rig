@@ -1,0 +1,11 @@
+{
+  "name": "budgets", "version": 1, "initial": "open", "branch": "task/{slug}",
+  "states": { "open": { "action": "start" }, "parked": { "action": "wait" }, "dropped": { "final": true, "drop": true } },
+  "counters": ["restarts", "free"],
+  "budgets": { "restarts": 3 },
+  "transitions": [
+    { "from": "open", "to": "parked", "count": "restarts" },
+    { "from": "parked", "to": "open" },
+    { "from": "*", "to": "dropped", "takes": "reason" }
+  ]
+}

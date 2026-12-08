@@ -64,6 +64,8 @@ func (a *app) task(ctx context.Context, args []string) int {
 		return a.taskSet(ctx, rest)
 	case "count":
 		return a.taskCount(ctx, rest)
+	case "spend":
+		return a.taskSpend(ctx, rest)
 	case "is":
 		return a.taskIs(ctx, rest)
 	case "log":
@@ -609,11 +611,14 @@ func (a *app) taskCount(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.storeFail("task count", err)
 	}
-	after, err := w.st.Update(ctx, t.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+	after, err := w.st.Update(ctx, t.ID, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
+		if err := w.wf.SpendAllowed(cur, counter); err != nil {
+			return nil, err
+		}
 		return []store.Event{ev}, nil
 	})
 	if err != nil {
-		return a.storeFail("task count", err)
+		return a.spendFail("task count", t.Slug, err)
 	}
 	value := after.Counters[counter]
 	if *asJSON {
@@ -671,7 +676,14 @@ func (a *app) taskLog(ctx context.Context, args []string) int {
 		return a.printJSON(evs)
 	}
 	for _, e := range evs {
-		_, _ = fmt.Fprintf(a.stdout, "%d  %s  %s  %s  %s\n", e.Seq, e.Time.Format("2006-01-02T15:04:05Z07:00"), e.Actor, e.Kind, e.Data)
+		line := fmt.Sprintf("%d  %s  %s  %s  %s", e.Seq, e.Time.Format("2006-01-02T15:04:05Z07:00"), e.Actor, e.Kind, e.Data)
+		if e.Kind == store.KindCount {
+			var d store.CountData
+			if json.Unmarshal(e.Data, &d) == nil && d.Reason != "" {
+				line += "  reason: " + escapeControl(d.Reason)
+			}
+		}
+		_, _ = fmt.Fprintln(a.stdout, line)
 	}
 	return 0
 }

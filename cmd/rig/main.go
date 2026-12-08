@@ -107,6 +107,8 @@ Tasks:
       --field <name>=<value>... [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig task count <task> <counter>           Increment a task counter
       [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+  rig task spend <task> <counter>           Spend one unit of a counter's budget, with a reason
+      --reason <text> [--claim <id>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig task start <task>                     Create the task's branch and worktree
       [--task-file <path>] [--json] [--repo <dir>]
   rig task finish <task>                    Merge a task's verified commit, remove worktree
