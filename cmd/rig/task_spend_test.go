@@ -204,3 +204,37 @@ func TestSpendConcurrentAtLastUnit(t *testing.T) {
 		t.Fatalf("restarts = %v", got)
 	}
 }
+
+// TestSpendUsageErrors: bad arguments exit 2 and write nothing.
+func TestSpendUsageErrors(t *testing.T) {
+	cases := map[string][]string{
+		"blank reason":    {"task", "spend", "x", "restarts", "--reason", " "},
+		"empty reason":    {"task", "spend", "x", "restarts", "--reason", ""},
+		"missing counter": {"task", "spend", "x", "--reason", "r"},
+		"extra argument":  {"task", "spend", "x", "restarts", "y", "--reason", "r"},
+		"not a counter":   {"task", "spend", "x", "nope", "--reason", "r"},
+		"unknown flag":    {"task", "spend", "x", "restarts", "--reason", "r", "--bogus"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := budgetEnv(t)
+			if r := e.rig(t, args...); r.code != 2 {
+				t.Fatalf("%+v", r)
+			}
+			if got := e.counters(t)["restarts"]; got != nil && got != float64(0) {
+				t.Fatalf("restarts = %v", got)
+			}
+		})
+	}
+}
+
+// TestSpendClaimHeldHidesID: the refusal does not tell a non-holder the id.
+func TestSpendClaimHeldHidesID(t *testing.T) {
+	e := budgetEnv(t)
+	e.claim(t, "x", "--pid", me(), "--session", "a")
+	id, _ := e.show(t)["id"].(string)
+	r := e.spend(t, "--reason", "r")
+	if r.code != 1 || strings.Contains(r.out+r.errOut, id) {
+		t.Fatalf("%+v", r)
+	}
+}

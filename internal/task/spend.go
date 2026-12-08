@@ -25,7 +25,7 @@ func SpendTask(ctx context.Context, st store.Store, wf *workflow.Workflow, ref s
 		switch {
 		case cur.Claim != nil && req.Claim == "":
 			return nil, &ClaimRefusedError{Code: errcode.ClaimHeld, Holder: cur.Claim.Holder,
-				Msg: "the task is claimed: pass --claim " + cur.Claim.ID}
+				Msg: "the task is claimed: spend with the --claim id you hold"}
 		case req.Claim != "" && (cur.Claim == nil || cur.Claim.ID != req.Claim):
 			return nil, notCurrent(cur, req.Claim)
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/store"
@@ -24,7 +25,7 @@ func (a *app) taskSpend(ctx context.Context, args []string) int {
 	repo, reason, claimID := fs.str("--repo"), fs.str("--reason"), fs.str("--claim")
 	asJSON := fs.boolean("--json")
 	pos, err := fs.parse(args)
-	if err != nil || len(pos) != 2 || *reason == "" {
+	if err != nil || len(pos) != 2 || strings.TrimSpace(*reason) == "" {
 		return a.fail(cmd, "%s", spendUsage)
 	}
 	if err := actorOK(); err != nil {
