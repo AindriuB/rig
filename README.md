@@ -434,6 +434,33 @@ start` stops with an error. Only the global file may point outside the
 checkout, with an absolute path. `tracker.url` has a trust rule of its own:
 see [docs/workflows.md](docs/workflows.md#linking-tasks-to-a-tracker).
 
+### Behind a proxy
+
+rig has no proxy setting of its own. It reads the standard environment
+variables `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, and passes them on to the
+programs it runs (`git`, `gh`, `glab`, a tracker command and
+[hooks](docs/hooks.md#the-environment)). For a network where GitHub is reached
+through a proxy but Jira and GitLab are internal:
+
+```sh
+export HTTPS_PROXY=http://proxy.corp.example:8080
+export HTTP_PROXY="$HTTPS_PROXY"
+export NO_PROXY=localhost,127.0.0.1,jira.corp.example,gitlab.corp.example
+export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" no_proxy="$NO_PROXY"
+```
+
+`rig update`, `gh` and `git` over HTTPS to GitHub then use the proxy; rig's
+Jira calls, `glab` and `git` to the internal GitLab connect directly.
+
+- Set both cases: `git` reads only the lowercase `http_proxy` for plain HTTP.
+- List host names in `NO_PROXY`. An address range such as `10.0.0.0/8` does not
+  match a host name that resolves into it.
+- `corp.example` covers that domain and its subdomains. Do not write
+  `*.corp.example`; `git` does not understand it.
+- rig's own calls ignore `ALL_PROXY`, and hooks do not receive it.
+- `git` over SSH ignores these variables. Set `ProxyCommand` in
+  `~/.ssh/config` if it needs a proxy.
+
 ## Pushing tasks to a tracker
 
 `rig tracker push` makes issues from tasks. It sends each task's title, body,
