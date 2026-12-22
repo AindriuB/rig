@@ -412,3 +412,26 @@ func TestRunHooksWhenLinked(t *testing.T) {
 		t.Fatalf("unlinked ran %d times", n)
 	}
 }
+
+func TestAuditC1RunHookRelativeProgram(t *testing.T) {
+	r, exe, out := helperRunner(t)
+	bin, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Dir = t.TempDir()
+	if err := os.Mkdir(filepath.Join(r.Dir, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The test binary stands in for the script, so this runs on every OS.
+	if err := os.WriteFile(filepath.Join(r.Dir, "scripts", "h.sh"), bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := r.RunHook(ctx, []string{"./scripts/h.sh"}, nil, HookRun{Timeout: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if n := recordCount(t, out); n != 1 {
+		t.Fatalf("script ran %d times", n)
+	}
+}

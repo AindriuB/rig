@@ -191,3 +191,62 @@ func TestCommitTreeIgnoresGPGSign(t *testing.T) {
 		t.Fatalf("commit is signed:\n%s", out)
 	}
 }
+
+// blobSpec stores n bytes of fill and returns the spec that reads them back.
+func blobSpec(t *testing.T, r Repo, name string, fill byte, n int) (string, []byte) {
+	t.Helper()
+	data := bytes.Repeat([]byte{fill}, n)
+	oid, err := r.WriteBlob(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := r.MakeTree(ctx, []TreeEntry{{"100644", "blob", oid, name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree + ":" + name, data
+}
+
+func readsBack(t *testing.T, r Repo, specs []string, want [][]byte) {
+	t.Helper()
+	blobs, err := r.ReadBlobs(ctx, specs)
+	if err != nil || len(blobs) != len(specs) {
+		t.Fatalf("ReadBlobs: %d blobs, %v", len(blobs), err)
+	}
+	for i, b := range blobs {
+		if b.Spec != specs[i] || !bytes.Equal(b.Data, want[i]) {
+			t.Fatalf("blob %d: spec %q, %d bytes", i, b.Spec, len(b.Data))
+		}
+	}
+}
+
+func TestAuditB2ReadBlobsTotalOverOutputCap(t *testing.T) {
+	r := plumbingRepo(t)
+	a, ad := blobSpec(t, r, "a", 'a', 33<<20)
+	b, bd := blobSpec(t, r, "b", 'b', 33<<20)
+	c, cd := blobSpec(t, r, "c", 'c', 3)
+	readsBack(t, r, []string{a, b, c}, [][]byte{ad, bd, cd})
+}
+
+func TestAuditB2ReadBlobsOneBlobOverOutputCap(t *testing.T) {
+	r := plumbingRepo(t)
+	a, ad := blobSpec(t, r, "a", 'a', 65<<20)
+	b, bd := blobSpec(t, r, "b", 'b', 3)
+	readsBack(t, r, []string{a, b}, [][]byte{ad, bd})
+}
+
+func TestReadBlobsStartsOneProcess(t *testing.T) {
+	r := plumbingRepo(t)
+	a, ad := blobSpec(t, r, "a", 'a', 3)
+	b, bd := blobSpec(t, r, "b", 'b', 3)
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE", trace)
+	readsBack(t, r, []string{a, b}, [][]byte{ad, bd})
+	log, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(log), "built-in: git"); n != 1 {
+		t.Fatalf("%d git processes:\n%s", n, log)
+	}
+}
