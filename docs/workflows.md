@@ -387,8 +387,8 @@ other that you reach through a program of your own (`exec`). A task can be
 as its title and description, and rig owns everything about the work itself:
 state, findings, notes, counters, shas, branch and pull request. Nothing is
 sent back to the tracker in 0.4.0. `rig tracker pull`, `rig task new --from`
-and `rig task link` are the commands that use this; see the README for the
-list.
+and `rig task link` are the commands that use this; see
+[commands.md](commands.md#tracker).
 
 ### The `tracker` key
 

@@ -139,134 +139,50 @@ and when the check cannot reach GitHub within 2 seconds.
 ## Commands
 
 ```text
-rig push <task|branch> [--worktree <path>]
-rig clean [--apply] [--online] [--fetch] [--dropped] [--min-age <dur>] [--keep <branch>]... [--include-ignored] [--no-open-files-check] [--no-sizes] [--json] [--repo <dir>] [--branch <exact> [--sha <sha>]]
-rig pr view [<pr|branch> | --task <id>] [--json] [--repo <dir>]
-rig pr list [--mine] [--head <branch>] [--state open|closed|merged] [--limit <n>] [--json] [--repo <dir>]
-rig pr checks [<pr|branch> | --task <id>] [--json] [--repo <dir>]
-rig pr open --head <branch> --title <text> [--base <branch>] [--body <text>] [--draft] [--repo <dir>]
-rig pr wait <pr-number | --run <run-id>> [--repo <dir>]
-rig status [--json]
-rig task new --slug <s> --title <text> [--body <text> | --body-file <path>] [--field <name>=<value>]... [--actor <name>] [--json] [--repo <dir>]
-rig task new --from [<kind>:]<key> [--state <s>] [--slug <s>] [--field <name>=<value>]... [--actor <name>] [--json] [--repo <dir>]
-rig task show <task> [--findings] [--notes] [--history] [--children] [--format <text|json|markdown> | --json | --markdown] [--repo <dir>]
-rig task edit <task> [--actor <name>] [--json] [--repo <dir>]
-rig task list [--state <s>]... [--all] [--parent <task> | --roots | --tree] [--format <text|json|markdown> | --json | --markdown] [--repo <dir>]
-rig task parent <task> <parent|none> [--actor <name>] [--json] [--repo <dir>]
-rig task link <task> [<kind>:]<key> [--actor <name>] [--json] [--repo <dir>]
-rig task unlink <task> [--actor <name>] [--json] [--repo <dir>]
-rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--claim <id> [--release-on-refusal]] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-rig task claim <task> [--pid <n>] [--session <id>] [--expect <claim id>] [--actor <name>] [--json] [--repo <dir>]
-rig task claim release <task> --claim <id> [--reason <text>] [--actor <name>] [--json] [--repo <dir>]
-rig task claim take-over <task> --expect <claim id> [--pid <n>] [--session <id>] [--reason <text>] [--actor <name>] [--json] [--repo <dir>]
-rig task set <task> --field <name>=<value>... [--actor <name>] [--json] [--repo <dir>]
-rig task count <task> <counter> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-rig task spend <task> <counter> --reason <text> [--claim <id>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-rig task situation <task> [--pid <n>] [--session <id>] [--offline] [--json] [--repo <dir>]
-rig task graph [--format <text|mermaid|dot>] [--all] [--repo <dir>]
-rig task start <task> [--task-file <path>] [--json] [--repo <dir>]
-rig task finish <task> --sha <sha> [--json] [--repo <dir>]
-rig task is <task> <state> [--repo <dir>]
-rig task landed <task> [--sha <sha>] [--online] [--json] [--repo <dir>]
-rig task log <task> [--json] [--repo <dir>]
-rig task drop <task> --reason <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]... [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-rig finding list <task> [--status <s>]... [--blocking] [--json] [--repo <dir>]
-rig finding set <task> <finding> --status <s> [--actor <name>] [--json] [--repo <dir>]
-rig eval add <task> --stage <s> --verdict <v> --sha <sha> [--claim <id>] [--evidence <ref>]... [--base <sha>] [--mode full|incremental] [--range <a>..<b>] [--spec <rev>] [--run <id>] [--criterion <id>=<verdict>]... [--flake <test>[=<disposition>]]... [--skip <reason>=<n>]... [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-rig eval list <task> [--stage <s>] [--json] [--repo <dir>]
-rig note add [<task>] --kind <k> --text <text> [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-rig note list [<task>] [--kind <k>] [--limit <n>] [--json] [--repo <dir>]
-rig workflow show [--tree | --graph | --json] [--repo <dir>]
-rig workflow validate [<file>] [--json] [--repo <dir>]
-rig workflow explain [<file>] [--json] [--repo <dir>]
-rig workflow try [<file>] [--json] [--repo <dir>]
-rig workflow diff <file> [--json] [--repo <dir>]
-rig next [--who agent|human] [--limit <n>] [--json] [--repo <dir>]
-rig context <task> [--budget <tokens>] [--format <text|json|markdown> | --json | --markdown] [--repo <dir>]
-rig config get <key> [--global|--repo|--local] [--json]
-rig config set <key> <value> --global|--repo|--local
-rig config unset <key> --global|--repo|--local
-rig config list [--global|--repo|--local] [--show-origin] [--json]
-rig tracker pull <key> | --query <q> | --label <l> [--children[=<depth>]] [--limit <n>] [--state <s>] [--actor <name>] [--json] [--repo <dir>]
-rig tracker push <task> [--tree] [--dry-run] [--actor <name>] [--json] [--repo <dir>]
-rig tracker refresh [<task> | --all] [--dry-run] [--actor <name>] [--json] [--repo <dir>]
-rig tracker report <task> [--status] [--comment pr|state|summary] [--include findings|notes]... [--dry-run] [--actor <name>] [--once <k>] [--if-linked] [--json] [--repo <dir>]
-rig tracker show <key> [--json] [--repo <dir>]
-rig tracker status [--json] [--repo <dir>]
-rig login                                  (the forge, then Jira when tracker.kind is jira)
-rig login <service> [--url <site>] [--user <email>] [--token] [--repo] [--store keychain|file]   (github, gitlab or jira; the flags are for jira; --token stores a personal access token, with no user; --pat is the 0.4.0 name and still works)
-rig login status [--json]
-rig logout <service> [--url <site>] [--repo]   (jira; github and gitlab print the gh/glab command)
-rig version
-rig features [--json]
-rig events [--cursor <name> | --cursor-file <file> | --since <file>] [--from-start] [--follow] [--json] [--repo <dir>]
-rig hooks start [--json] [--] <cmd> [args...]
-rig hooks deliver [--follow | --json] [--repo <dir>]
-rig hooks status [--json] [--repo <dir>]
-rig hooks retry <hook> [--repo <dir>]
-rig hooks skip <hook> <event> [--repo <dir>]
-rig hooks init <hook> [--json] [--repo <dir>]
-rig init --template <name> [--out <file>] [--force] [--json]
-rig update [--check] [--to <version>] [--json]
-rig help [<command> | --all]
+usage: rig <command>
+
+Tasks:
+  rig task <subcommand>                     Create, show, list and move tasks
+
+Findings and notes:
+  rig finding <subcommand>                  Record and list review findings
+  rig note <subcommand>                     Add and list notes
+  rig eval <subcommand>                     Record and list evaluator verdicts
+
+Planning:
+  rig workflow <subcommand>                 Show or check the workflow
+  rig next                                  List the tasks that are ready to work on
+  rig context <task>                        Print the context an agent needs for a task
+  rig status                                Show a summary of tasks by state
+
+Branches and pull requests:
+  rig push <task|branch>                    Push a task or record branch to origin
+  rig clean                                 Remove stale worktrees, branches and build output
+  rig pr <subcommand>                       View, list, open and wait for pull requests
+
+Tracker:
+  rig tracker <subcommand>                  Pull, push, refresh and report tracker issues
+
+Hooks:
+  rig hooks <subcommand>                    Start, deliver and inspect queued hooks
+  rig events                                List events across all tasks, from a cursor
+
+Setup:
+  rig init --template <name>                Write a starter workflow file
+  rig config <subcommand>                   Get, set and list config values
+  rig login [<service>]                     Log in to github, gitlab or jira, or show login status
+  rig logout <service>                      Log out of jira; github/gitlab print the gh/glab command
+  rig update                                Update rig to the latest release
+  rig version                               Print the rig version
+  rig features                              List what this rig can do, by name
+
+Help:
+  rig help [<command> | --all]              Show a command's forms, or every command
 ```
 
-`rig help`, `rig -h` and `rig --help` print one line per command, under topic
-headings. `rig help <command>` and `rig <command> --help` print that command's
-forms, for example `rig help task`. `rig help --all` prints every form with its
-flags; its text is the stable full list for scripts. Bare `rig`, and a command
-group such as `rig task` with no subcommand, print the same help to stderr and
-exit 2.
-
-`--actor <name>` (alias `--role <name>`) is accepted by the commands above that
-write the store, and by no other. It sets the actor recorded on each event the
-command writes: a label for the audit trail, not authentication. The actor is
-the flag, else `$RIG_ACTOR`, else git's `user.name`, else `unknown`. The value
-is trimmed; an empty one, one with a control character, or `--actor` and
-`--role` given with different values is exit 2, with nothing written.
-
-| Command | What it does | Exit codes |
-|---|---|---|
-| `rig push <task\|branch>` | Pushes one branch to `origin`. A task resolves to its branch: a task in the store (by slug, short id or id) to `task/<slug>` when a task file `<slug>.md` exists, else to the branch recorded on the task, a task file named exactly `<task>.md` to `task/<task>`, and last the old prefix lookup, so `07` still resolves to `task/07-<slug>`. A literal branch name is pushed as it is. | 0 pushed; 1 the push failed; 2 refused, git never ran |
-| `rig pr view`, `checks`, `list` | Prints pull requests and their CI state in one neutral form. | 0; 2 on any error |
-| `rig pr open` | Opens a pull request for a branch that is already pushed. It never pushes. | 0; 2 on any error |
-| `rig pr wait` | Blocks until a pull request's checks, or one CI run, finish. | 0 green; 1 red; 2 error or timeout |
-| `rig status` | Prints the handoff note, task files, worktrees and open pull requests, then a view of the store: open tasks with their effective states, and open findings. The store view reads only local data and makes no network call. | 0; 2 on a usage error |
-| `rig task`, `rig finding`, `rig note` | Create and read tasks, findings and notes, and move a task between states. `rig task is` answers "is it in this state?" with its exit code. | 0; 1 refused by a workflow gate, nothing written; 2 on any error |
-| `rig task claim <task>`, `claim release`, `claim take-over` | A claim says one session owns a task's worker. See [Claims](#claims) below. `claim` records the holder (`--pid` else `RIG_CLAIM_PID`, `--session` else `RIG_CLAIM_SESSION`); `release --claim <id>` clears it; `take-over --expect <id>` replaces a holder that is not provably dead. `task move --claim <id>` carries the claim into a move, and `--release-on-refusal` releases it when the move is refused. | 0; 1 refused (`claim-held`, `claim-superseded`, `holder-invalid`), nothing written; 2 on any error |
-| `rig task spend <task> <counter> --reason <text>` | Spends one unit of a counter's budget (the workflow's `budgets` key) with a reason that stays in the log. A counter with no budget is counted like `rig task count`. `--json` prints `{"task","counter","spent","cap","left"}` (`cap` and `left` null with no budget). `rig task count` on a budgeted counter at its cap is refused the same way. | 0; 1 `cap-reached`, `claim-held` or `claim-superseded`, nothing written; 2 on any error, including no `--reason` |
-| `rig task situation <task>` | Prints, in one read and as one JSON document with or without `--json`, what a session judges a task from: state, head, evals, blocking findings, claim, budgets and pull request. It reports facts, never a next step, and writes nothing. `--offline` does not ask the forge. See [Situation](#situation) below. | 0; 2 on any error, including an unknown or ambiguous task |
-| `rig eval add <task>`, `rig eval list <task>` | `add` records an evaluator's verdict for a workflow stage (the `evals` key), bound to a full commit id with `--sha`, so a gate can tell a result at the head from a stale one. `list` shows every record with `superseded` and `stale` (`older`, `missing` or `no-head`). A fenced stage needs `--claim` when the task is claimed. See [docs/workflows.md](docs/workflows.md#evals). | 0; 1 refused (`eval-refused`, `sha-unknown`, `claim-held`, `claim-superseded`), nothing written; 2 on any error, including a `--sha` that is not 40 or 64 hex characters |
-| `rig features` | Lists what this rig can do, one name per line, sorted; `--json` prints `{"features": [...]}`. A caller asks for a feature by name instead of comparing versions. See [Features](#features) below. | 0; 2 on any error |
-| `rig finding add --sha`, `rig note add --sha` | Records the commit the finding or note was made at. A `sha` that is not a full commit id here is refused (`sha-unknown`, exit 1; malformed is a usage error, exit 2). `finding list` and `note list` then show `stale: <reason>` (`--json`: `stale`, `staleReason`) when that commit is not the task's branch head. Staleness changes no status: a stale open finding still blocks. | as `rig finding`, `rig note`, and 1 for `sha-unknown` |
-| `rig task show --children`, `rig task list --parent`, `--roots`, `--tree` | Show a task with its children; list the children of one task, the tasks with no parent, or all tasks as a forest. | as `rig task` |
-| `rig task drop <task> --reason <text>` | Ends a task that will not be merged, by moving it to the workflow's drop state (`"drop": true`, in `basic` it is `dropped`). It is `rig task move <task> <drop-state> --reason <text>`, with the same gates, hooks and output. With no drop state it is refused. | as `rig task move`: 0; 1 refused, nothing written; 2 on any error, and no `--reason` |
-| `rig task graph` | Prints the tasks' `depends` links as a graph: indented trees as `text` (the default), or `--format mermaid` or `dot`. It covers tasks not in a final state and what they depend on; `--all` covers every task. A dependency that matches no task, and a cycle, are listed, and the graph is still printed. | 0; 1 a missing dependency or a cycle; 2 on any error |
-| `rig task parent <task> <parent\|none>` | Sets or clears a task's parent. A missing parent or a cycle is refused. | 0; 1 refused, nothing written; 2 on any error |
-| `rig task new --from [<kind>:]<key>` | Creates a task linked to a tracker issue and copies the issue's fields into it. If the issue is already linked, prints that task, with a note on stderr. `--state` must be one of the workflow's intake states. | 0; 1 refused (`--state`); 2 on any error |
-| `rig task link <task> [<kind>:]<key>`, `rig task unlink <task>` | Links an existing task to an issue and refreshes it, or removes the link and keeps the fields. A linked task's owned fields cannot be changed by `rig task set` or `rig task edit`. | 0; 1 refused (issue already linked; task not linked); 2 on any error |
-| `rig task start <task>`, `rig task finish <task> --sha <sha>` | `start` makes a git worktree and branch for a task and ties the worktree to a task file. A store task starts on `task/<slug>` when it has a `<slug>.md` task file, and otherwise on the branch it records (for example `task/<short>-<slug>`); a name the store does not know starts on `task/<name>`. With no task file and no `owns` field it is refused.  `finish` merges exactly the verified commit, given as its full id, into the default branch and removes the worktree. | 0; 1 refused, nothing changed (a merge conflict is aborted); 2 on any error |
-| `rig tracker pull` | Creates linked tasks from one issue, a search or a label, and with `--children` the issue's sub-issues. | 0; 1 `--state` refused; 2 on any error, or if any issue failed |
-| `rig tracker push` | Creates an issue on the tracker for a task that has none, and with `--tree` for its unlinked descendants, then links each. The type comes from the workflow's `tracker.push`. `--dry-run` prints what would be sent. | 0; 1 refused before anything is created; 2 on any other error, including a create that failed part way |
-| `rig tracker refresh` | Re-reads linked issues and overwrites the owned fields of their tasks with the tracker's values. `--dry-run` writes nothing. | 0; 2 on any error, or if any task failed |
-| `rig tracker report` | Sends a linked task's progress to its issue: a status from the workflow's `tracker.report.status`, then a comment (`pr`, `state` or `summary`; findings and notes only with `--include`). With neither `--status` nor `--comment` it sends the status and a `state` comment. Each send is recorded in a `tracker-report` event (the status as `from`, `to` and the requested `asked`). A repeat that changes nothing is skipped; `--dry-run` prints what would be sent. With `--if-linked`, a task with no tracker link, or a repository with no tracker, sends nothing and exits 0 (`--json` prints `{"skipReason": "not linked"}` or `"no tracker"`). | 0; 1 no status mapped for the state, no such transition, or no pull request for `--comment pr`, with nothing sent; 2 on any other error |
-| `rig tracker show`, `rig tracker status` | Prints one issue; or prints the tracker kind and the scope it came from, whether its configuration is trusted, what it supports and whether the login works, and, for Jira, whether the configured project exists. Neither writes. | 0; 2 on any error |
-| `rig workflow` | Shows the workflow in effect, or checks a workflow file. `explain` says in plain words what it does; `try` walks every move and reports any that cannot be taken, any state no move reaches or any state with no way out, assuming gates that need the outside world; `diff <file>` lists the tasks a new file would strand. | 0; `validate` 1 invalid; `try` 1 a move cannot be taken, a state is unreached or a dead end; `diff` 1 some task stranded; 2 on any error |
-| `rig init --template <name>` | Writes a starter workflow file, `.rig/workflow.json` or `--out`, from `minimal`, `pr-gated` or `kit-loop`, and checks it. It changes no config and prints how to point rig at the file. See [docs/workflows.md](docs/workflows.md). | 0; 1 the file exists and no `--force`; 2 no or unknown template, or an error |
-| `rig next`, `rig context` | List what each open task needs, and print a size-limited brief for one task. They never call the forge. | 0; 2 on any error |
-| `rig config` | Reads and writes settings in `~/.rig/config.json` (`--global`, `--repo`) or `<repo>/.rig/config.json` (`--local`). `rig config set` needs a scope. | 0; `get` 1 not set; 2 on any error |
-| `rig events` | Prints events across all tasks, and notes that belong to no task: plain `rig events` prints the last 20, and `--cursor <name>` keeps a named cursor, from which it prints what is new. `--follow` keeps printing new ones. See [docs/hooks.md](docs/hooks.md). | 0; 2 on any error |
-| `rig hooks start` | Starts a program detached, without the `RIG_HOOK_*` variables, so long work outlives the hook that starts it. Prints its process id. | 0; 2 on any error |
-| `rig hooks deliver` | Delivers queued hooks' events at least once, one worker per hook. One-shot, it exits 1 when it parked or skipped an event; `--json` lists them. `--follow` runs until interrupted. See [docs/hooks.md](docs/hooks.md). | 0 none parked or skipped; 1 some parked or skipped; 2 on any error |
-| `rig hooks status`, `retry`, `skip` | `status` shows each hook's runner, parked events and pending events; `retry` releases a hook's parked events; `skip` drops one for good. | 0; 1 `retry` or `skip` refused (unknown or inline hook; for `skip`, no such parked event or a live runner holds the hook); 2 on any error |
-| `rig hooks init <hook>` | Saves a `from: now` hook's place at the current tips, so events written after it are delivered. | 0; 1 the hook has a place, is `from: start`, or is unknown or inline; 2 on any error |
-| `rig login`, `rig logout` | `login` hands over to `gh` or `glab` for GitHub and GitLab, and stores a Jira token in the keychain. `rig login status` shows where you are logged in, never a token. | 0; 1 a login failed; 2 on any error |
-
-`--format markdown` (or `--markdown`) prints `rig task show`, `rig task list`
-and `rig context` as Markdown, for people and for agents that read prose;
-`--format json` is the same as `--json`, and `--format text` is the default.
-Naming two different formats, or an unknown one, is exit 2.
+`rig help <command>` prints a command's forms and flags, for example
+`rig help task`. [docs/commands.md](docs/commands.md) lists every form with its
+flags, what it does and its exit codes.
 
 An unknown flag always exits 2. `--json` output and the exit codes are a
 stable contract, described in [docs/design.md](docs/design.md). The store and
@@ -278,99 +194,6 @@ Tasks live in `refs/rig/` and `.git/rig/` of the clone, so they stay on your
 machine: rig does not push or fetch them, and a repository looks the same to
 anyone who does not use rig. With no setup, rig uses a small built-in
 `basic` workflow (`open`, `active`, `done`).
-
-The command map groups every command by its first word.
-
-```mermaid
-%% alt: Every rig command grouped under its first word, with each subcommand as a node under its noun.
-flowchart LR
-  rig([rig])
-  rig --> push["rig push"]
-  rig --> status["rig status"]
-  rig --> next["rig next"]
-  rig --> context["rig context"]
-  rig --> version["rig version"]
-  rig --> update["rig update"]
-  rig --> help["rig help"]
-  rig --> init["rig init"]
-  rig --> pr
-  rig --> task
-  rig --> finding
-  rig --> note
-  rig --> workflow
-  rig --> config
-  rig --> tracker
-  rig --> login
-  rig --> logout["rig logout"]
-  rig --> events["rig events"]
-  rig --> hooks
-  subgraph pr [pr]
-    pr_view["view"]
-    pr_list["list"]
-    pr_checks["checks"]
-    pr_open["open"]
-    pr_wait["wait"]
-  end
-  subgraph task [task]
-    task_new["new"]
-    task_show["show"]
-    task_edit["edit"]
-    task_list["list"]
-    task_parent["parent"]
-    task_link["link"]
-    task_unlink["unlink"]
-    task_move["move"]
-    task_set["set"]
-    task_count["count"]
-    task_start["start"]
-    task_finish["finish"]
-    task_is["is"]
-    task_log["log"]
-    task_drop["drop"]
-  end
-  subgraph finding [finding]
-    finding_add["add"]
-    finding_list["list"]
-    finding_set["set"]
-  end
-  subgraph note [note]
-    note_add["add"]
-    note_list["list"]
-  end
-  subgraph workflow [workflow]
-    workflow_show["show"]
-    workflow_validate["validate"]
-    workflow_explain["explain"]
-    workflow_try["try"]
-    workflow_diff["diff"]
-  end
-  subgraph config [config]
-    config_get["get"]
-    config_set["set"]
-    config_unset["unset"]
-    config_list["list"]
-  end
-  subgraph hooks [hooks]
-    hooks_start["start"]
-    hooks_deliver["deliver"]
-    hooks_status["status"]
-    hooks_retry["retry"]
-    hooks_skip["skip"]
-    hooks_init["init"]
-  end
-  subgraph tracker [tracker]
-    tracker_pull["pull"]
-    tracker_push["push"]
-    tracker_refresh["refresh"]
-    tracker_report["report"]
-    tracker_show["show"]
-    tracker_status["status"]
-  end
-  subgraph login [login]
-    login_service["login service"]
-    login_status["status"]
-  end
-```
 
 ## Claims
 
