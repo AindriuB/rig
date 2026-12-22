@@ -76,7 +76,7 @@ func fieldEvents(in *Input, t store.Task, values map[string]any, owned []string,
 		v, ok := values[name]
 		cur := task.CurrentValue(t, name)
 		filled := fill && isEmpty(cur) && !task.SameValue(cur, v)
-		if !ok || name == "title" || name == "body" || !(filled || respelled(in.Workflow, name, cur, v)) {
+		if !ok || name == "title" || name == "body" || !filled && !respelled(in.Workflow, name, cur, v) {
 			continue
 		}
 		ev, err := store.NewEvent(store.KindField, store.FieldData{Name: name, Value: v})
