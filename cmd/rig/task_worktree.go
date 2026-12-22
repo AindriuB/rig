@@ -352,9 +352,12 @@ func (a *app) taskFinish(ctx context.Context, args []string) int {
 	if tip != *sha {
 		return a.refuse(cmd, "%s is at %s, but /verify passed %s. The new commits are untested: run /verify again.", branch, short(tip), short(*sha))
 	}
-	base, err := task.BaseBranch(ctx, repo)
+	base, err := task.MergeBase(ctx, repo)
 	if err != nil {
 		return a.fail(cmd, "%v", err)
+	}
+	if base == "" {
+		return a.refuse(cmd, "the main checkout is on no branch and there is no default branch to merge into: nothing changed. Check out a branch, then run finish again.")
 	}
 
 	if why, err := task.MainCheckoutBusy(ctx, repo); err != nil {
@@ -386,9 +389,12 @@ func (a *app) taskFinish(ctx context.Context, args []string) int {
 		return a.printFinish(out, *asJSON, "%s", reason)
 	}
 	out.Removed = wt
-	if err := repo.DeleteBranch(ctx, branch, false); err != nil {
+	if err := task.DeleteMerged(ctx, repo, branch, base, *sha); err != nil {
 		a.printFinish(out, *asJSON, "")
 		return a.fail(cmd, "merged and removed the worktree, but the branch was not deleted: %v", err)
+	}
+	if err := repo.RemoveBranchConfig(ctx, branch); err != nil {
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: deleted %s, but not its config: %v\n", cmd, branch, err)
 	}
 	return a.printFinish(out, *asJSON, "")
 }
