@@ -1273,3 +1273,45 @@ func TestTaskFinishPicksTheBranchToMergeInto(t *testing.T) {
 		}
 	}
 }
+
+// A tag named like the base must not take the merge off the branch.
+func TestTaskFinishWithATagNamedLikeTheBase(t *testing.T) {
+	isolate(t)
+	repo, _, sha := finishOn(t, "prod")
+	gitc(t, repo, "tag", "prod")
+
+	r := rig(t, repo, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+	if r.code != 0 || !strings.Contains(r.out, " -> prod\n") {
+		t.Fatalf("finish: %+v", r)
+	}
+	if got := gitc(t, repo, "rev-parse", "refs/heads/prod^2"); got != sha {
+		t.Fatalf("merged %s, want %s", got, sha)
+	}
+}
+
+// With no local base branch, a tag of that name is not a place to merge into.
+func TestTaskFinishRefusesATagWhereTheBaseBranchIsMissing(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	wt := started(t, repo, "08-bar")
+	sha := commitIn(t, wt, "a.txt", "a\n")
+	gitc(t, repo, "remote", "set-head", "origin", "main")
+	gitc(t, repo, "checkout", "-q", "--detach")
+	gitc(t, repo, "branch", "-q", "-D", "main")
+	gitc(t, repo, "tag", "main")
+	state := func() string {
+		return gitc(t, repo, "rev-parse", "HEAD") + "\n" +
+			gitc(t, repo, "rev-parse", "--symbolic-full-name", "HEAD") + "\n" +
+			gitc(t, repo, "for-each-ref") + "\n" +
+			gitc(t, repo, "worktree", "list", "--porcelain")
+	}
+	before := state()
+
+	r := rig(t, repo, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+	if r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "cannot switch the main checkout to main") {
+		t.Fatalf("finish: %+v", r)
+	}
+	if got := state(); got != before {
+		t.Fatalf("finish changed the repository:\n%s\nwas:\n%s", got, before)
+	}
+}

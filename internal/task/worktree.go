@@ -20,7 +20,7 @@ func MergeBase(ctx context.Context, repo git.Repo) (string, error) {
 	if err != nil || b != "" {
 		return b, err
 	}
-	return repo.CurrentBranch(ctx)
+	return repo.HeadBranch(ctx)
 }
 
 // BaseBranch is the branch a task starts from: MergeBase, else HEAD.

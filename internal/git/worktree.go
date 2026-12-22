@@ -93,12 +93,27 @@ func (r Repo) CommitOf(ctx context.Context, rev string) (oid string, ok bool, er
 	return r.ResolveRef(ctx, rev+"^{commit}")
 }
 
-// Checkout switches the working tree to an existing branch.
+// HeadBranch is the checked-out branch, or "" on a detached HEAD. Unlike
+// `symbolic-ref --short`, it never says "heads/x" when a tag is also named x.
+func (r Repo) HeadBranch(ctx context.Context) (string, error) {
+	res, err := r.run(ctx, queryTimeout, "symbolic-ref", "--quiet", "HEAD")
+	var ee *proc.ExitError
+	if errors.As(err, &ee) && ee.Code == 1 {
+		return "", nil
+	}
+	if err != nil {
+		return "", wrap([]string{"symbolic-ref"}, res, err)
+	}
+	return strings.TrimPrefix(strings.TrimSpace(string(res.Stdout)), "refs/heads/"), nil
+}
+
+// Checkout switches the working tree to a branch. It uses `git switch`, which
+// refuses a tag or commit where `git checkout` would detach HEAD on it.
 func (r Repo) Checkout(ctx context.Context, branch string) error {
 	if strings.HasPrefix(branch, "-") {
-		return fmt.Errorf("git checkout: invalid branch %q", branch)
+		return fmt.Errorf("git switch: invalid branch %q", branch)
 	}
-	_, err := r.out(ctx, "checkout", "--quiet", branch, "--")
+	_, err := r.out(ctx, "switch", "--quiet", branch)
 	return err
 }
 
