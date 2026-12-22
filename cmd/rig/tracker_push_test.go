@@ -2210,4 +2210,27 @@ func TestTrackerPushAuditD1TakesTrackerTypeSpelling(t *testing.T) {
 		e.wantOwnedType(t, short, "epic")
 		e.quietRefresh(t, short)
 	})
+	t.Run("found but unreadable", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.task("epic", "")
+		e.fk.FailCreateN = 1
+		e.pushJSON(t, 2, short)
+		if code := e.run("task", "set", short, "--field", "type=Epic"); code != 0 {
+			t.Fatalf("set: %d %s", code, e.err.String())
+		}
+		made := issue("77", "Title epic")
+		made.Type, made.Labels = "epic", []string{e.marker("epic")}
+		e.tr = unreadable{trackertest.New(pushCaps, []tracker.Issue{made}, nil)}
+		if got := statusOf(t, e.pushJSON(t, 0, short)); got != "linked" {
+			t.Fatalf("status %q", got)
+		}
+		e.wantOwnedType(t, short, "epic")
+	})
+}
+
+// unreadable is a tracker whose issues can be searched but not read.
+type unreadable struct{ *trackertest.Tracker }
+
+func (unreadable) Issue(context.Context, string) (tracker.Issue, error) {
+	return tracker.Issue{}, errors.New("cannot read")
 }

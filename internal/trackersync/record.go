@@ -31,13 +31,12 @@ func ownedAfterPush(in *Input, t store.Task, sent *tracker.NewIssue, issue track
 		case name == "title" && attr == workflow.AttrTitle, name == "body" && attr == workflow.AttrDescription:
 			wasSent = true
 		case sent == nil:
-			wasSent = task.SameValue(v, held[name])
+			wasSent = task.SameValue(v, held[name]) || respelled(wf, name, v, held[name])
 		case attr == workflow.AttrAcceptance:
 			wasSent = len(sent.Acceptance) > 0
 		case attr == workflow.AttrType:
-			// Type names match ignoring case: GitLab answers in lower case.
 			s, _ := v.(string)
-			wasSent = sent.Type != "" && strings.EqualFold(s, sent.Type)
+			wasSent = sent.Type != "" && sameType(s, sent.Type)
 		}
 		if wasSent || isEmpty(v) {
 			owned = append(owned, name)
@@ -60,16 +59,24 @@ func isEmpty(v any) bool {
 	return false
 }
 
-// snapshotEvents is the tracker-sync snapshot of the owned fields, preceded by
-// a field event for each one the task has empty, so that a refresh of an
-// unchanged issue writes nothing.
-func snapshotEvents(in *Input, t store.Task, issue tracker.Issue, owned []string) ([]store.Event, error) {
-	values := in.OwnedValues(in.Workflow, issue, owned)
+// respelled reports whether the mapped type field name holds the tracker's
+// type in another letter case.
+func respelled(wf *workflow.Workflow, name string, cur, v any) bool {
+	attr, _ := wf.AttributeFor(name)
+	a, aok := cur.(string)
+	b, bok := v.(string)
+	return attr == workflow.AttrType && aok && bok && a != b && sameType(a, b)
+}
+
+// fieldEvents writes the tracker's values to the owned fields the task has
+// empty, when fill, or spells as another letter case of the same type.
+func fieldEvents(in *Input, t store.Task, values map[string]any, owned []string, fill bool) ([]store.Event, error) {
 	var events []store.Event
 	for _, name := range owned {
 		v, ok := values[name]
 		cur := task.CurrentValue(t, name)
-		if !ok || name == "title" || name == "body" || !isEmpty(cur) || task.SameValue(cur, v) {
+		filled := fill && isEmpty(cur) && !task.SameValue(cur, v)
+		if !ok || name == "title" || name == "body" || !(filled || respelled(in.Workflow, name, cur, v)) {
 			continue
 		}
 		ev, err := store.NewEvent(store.KindField, store.FieldData{Name: name, Value: v})
@@ -77,6 +84,17 @@ func snapshotEvents(in *Input, t store.Task, issue tracker.Issue, owned []string
 			return nil, err
 		}
 		events = append(events, ev)
+	}
+	return events, nil
+}
+
+// snapshotEvents is the tracker-sync snapshot of the owned fields, preceded by
+// the field events that leave a refresh of an unchanged issue nothing to write.
+func snapshotEvents(in *Input, t store.Task, issue tracker.Issue, owned []string) ([]store.Event, error) {
+	values := in.OwnedValues(in.Workflow, issue, owned)
+	events, err := fieldEvents(in, t, values, owned, true)
+	if err != nil {
+		return nil, err
 	}
 	sync, err := store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{Rev: issue.Rev, Values: values})
 	if err != nil {
@@ -119,13 +137,17 @@ func pushRecord(ctx context.Context, in *Input, s *pushStep, sent *tracker.NewIs
 			return nil, err
 		}
 		events := []store.Event{link, rec}
+		var more []store.Event
 		if snapshot {
-			more, err := snapshotEvents(in, cur, issue, owned)
-			if err != nil {
-				return nil, err
-			}
-			events = append(events, more...)
+			more, err = snapshotEvents(in, cur, issue, owned)
+		} else {
+			// No revision to snapshot, but the type's spelling is still known.
+			more, err = fieldEvents(in, cur, in.OwnedValues(in.Workflow, issue, owned), owned, false)
 		}
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, more...)
 		return events, nil
 	})
 	return err

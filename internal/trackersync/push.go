@@ -13,6 +13,24 @@ import (
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
+// sameType reports whether two type names are the same type. Case is ignored:
+// GitLab answers in lower case.
+func sameType(a, b string) bool { return strings.EqualFold(a, b) }
+
+// typeLevel is the level of the tracker's issue type name, preferring an
+// exact match.
+func typeLevel(levels map[string]*int, name string) (*int, bool) {
+	if l, ok := levels[name]; ok {
+		return l, true
+	}
+	for n, l := range levels {
+		if sameType(n, name) {
+			return l, true
+		}
+	}
+	return nil, false
+}
+
 // ownType is the workflow's spelling of a task's own type, when it is in
 // tracker.push.types or tracker.push.levels, ignoring case. Levels count
 // because push itself writes them to the task.
@@ -26,7 +44,7 @@ func ownType(wf *workflow.Workflow, own string) (string, bool) {
 		return own, true
 	}
 	for _, n := range names {
-		if strings.EqualFold(n, own) {
+		if sameType(n, own) {
 			return n, true
 		}
 	}
@@ -89,12 +107,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 	}
 	memo := map[string]lvl{}
 	levelIndex := func(name string) int {
-		for li, l := range levels {
-			if l == name {
-				return li
-			}
-		}
-		return -1
+		return slices.IndexFunc(levels, func(l string) bool { return sameType(l, name) })
 	}
 	var levelOf func(t store.Task, seen map[string]bool) lvl
 	levelOf = func(t store.Task, seen map[string]bool) lvl {
@@ -259,7 +272,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 		if p := inRun[s.parentTask]; p != nil {
 			parentType = p.typ
 		}
-		if plv, ok := level[parentType]; ok && parentType != "" && lv != nil && plv != nil && *lv >= *plv {
+		if plv, ok := typeLevel(level, parentType); ok && parentType != "" && lv != nil && plv != nil && *lv >= *plv {
 			refuse(s.task, "type %q is not below its parent's type %q", s.typ, parentType)
 		}
 	}
