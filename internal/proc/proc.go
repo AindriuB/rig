@@ -306,13 +306,27 @@ func lookPath(dir, name string) (string, error) {
 	// A rooted or volume-qualified name (Windows) is not relative to dir.
 	if dir != "" && filepath.Base(name) != name && !filepath.IsAbs(name) &&
 		filepath.VolumeName(name) == "" && !os.IsPathSeparator(name[0]) {
-		abs, err := filepath.Abs(dir)
+		abs, err := absUnclean(dir)
 		if err != nil {
 			return "", err
 		}
-		name = filepath.Join(abs, name)
+		// Not filepath.Join: it drops ".." lexically, which is wrong after a symlink.
+		name = abs + string(filepath.Separator) + name
 	}
 	return exec.LookPath(name)
+}
+
+// absUnclean is filepath.Abs without cleaning a plain relative or absolute dir.
+func absUnclean(dir string) (string, error) {
+	if filepath.IsAbs(dir) {
+		return dir, nil
+	}
+	// Windows only: a rooted or drive-relative dir cannot be appended to the cwd.
+	if filepath.VolumeName(dir) != "" || os.IsPathSeparator(dir[0]) {
+		return filepath.Abs(dir)
+	}
+	wd, err := os.Getwd()
+	return wd + string(filepath.Separator) + dir, err
 }
 
 type capped struct {
