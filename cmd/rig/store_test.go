@@ -245,3 +245,26 @@ func TestAuditB3UnreadableCreatedLine(t *testing.T) {
 		})
 	}
 }
+
+// strayEnv has one task, "other", and one damaged ref.
+func strayEnv(t *testing.T) *trkEnv {
+	t.Helper()
+	e := newTrkEnv(t, nil)
+	e.mkTask("other")
+	gitc(t, e.repo, "update-ref", strayRef, gitc(t, e.repo, "rev-parse", "HEAD"))
+	return e
+}
+
+// A command that reads the store only through Feed still names the damaged ref.
+func TestAuditB1FeedCommandNamesDamagedRef(t *testing.T) {
+	e := strayEnv(t)
+	e.runOK("events")
+	e.reportedOnce(strayRef)
+}
+
+// A command that reads the store several times names the damaged ref once.
+func TestAuditB1WriteNamesDamagedRefOnce(t *testing.T) {
+	e := strayEnv(t)
+	e.runOK("task", "move", "other", "active")
+	e.reportedOnce(strayRef)
+}

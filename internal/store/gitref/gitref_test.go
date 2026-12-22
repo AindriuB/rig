@@ -828,3 +828,41 @@ func TestAuditB3DamagedLogKeepsItsIssue(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The empty key that an unlink leaves in a damaged log is no link, so it does
+// not stop another task from being unlinked.
+func TestAuditB3UnlinkPastDamagedUnlinkedLog(t *testing.T) {
+	repo := newRepo(t)
+	s := open(t, repo)
+	ext := func(key string) *store.External {
+		return &store.External{Kind: "jira", Host: "h", Project: "P", Key: key}
+	}
+	unlink := func(id string) error {
+		_, err := s.Update(ctx, id, func(store.Task, []store.Finding) ([]store.Event, error) {
+			e, err := store.NewEvent(store.KindExternal, store.ExternalData{})
+			return []store.Event{e}, err
+		})
+		return err
+	}
+	create := func(slug, key string) store.Task {
+		task, err := s.CreateTask(ctx, store.NewTask{Slug: slug, Initial: "todo", External: ext(key)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	held, other := create("held", "ABC-1"), create("other", "ABC-2")
+	if err := unlink(held.ID); err != nil {
+		t.Fatal(err)
+	}
+	ref := TasksPrefix + held.ID
+	log := gitc(t, repo.Dir, "cat-file", "blob", ref+":"+LogFile)
+	if !strings.Contains(log, `"key":""`) {
+		t.Fatalf("no empty key in %s", log)
+	}
+	writeLog(t, repo, ref, "{broken "+log+"\n")
+
+	if err := unlink(other.ID); err != nil {
+		t.Fatal(err)
+	}
+}

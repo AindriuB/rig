@@ -124,9 +124,9 @@ func (s *Store) Feed(ctx context.Context, cur *store.Cursor) (store.FeedResult, 
 // Ancestors are read in chunks of <tip>~k specs, the chunk doubling each time,
 // so a long walk costs a few git calls. A chunk is also capped so that its
 // blobs, each about tipSize bytes (the tip's log length), stay within
-// chunkBytes, well under the output limit of one git call; a log too large for
-// that is read one ancestor per call. A spec that does not resolve (past the
-// root commit) is reported Missing and ends the walk.
+// chunkBytes, which bounds the memory one call takes; a log too large for that
+// is read one ancestor per call. A spec that does not resolve (past the root
+// commit) is reported Missing and ends the walk.
 func (s *Store) lastReadable(ctx context.Context, tip string, tipSize int) (store.LogPos, bool, error) {
 	const maxChunk = 256
 	const chunkBytes = 8 << 20
