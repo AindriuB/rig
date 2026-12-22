@@ -1,29 +1,96 @@
 # rig
 
-`rig` is a small command-line tool for the mechanical parts of a
-branch-per-task workflow: pushing a task branch, opening and reading pull
-requests, waiting for CI, keeping tasks, findings and notes, and printing where
-the work stands. It was built for loops where coding agents run these
-steps many times a day, but it does not depend on any particular loop.
+**An agent's "tests pass" expires when the code changes.**
 
-It exists for two reasons:
+`rig` is a command-line tool that tracks the work of coding agents such as
+Claude Code and Codex, and enforces workflow rules you write. A workflow can
+tie each test or review result to a commit. When a new commit lands, the old
+result stops counting and rig refuses to move the task on:
 
+```text
+$ rig task move fix-login tested
+rig task move: open → tested refused by its gates
+  evals: tests: newest record is at 05958ee; head is d7d9295
+```
+
+- **Rules you define.** A workflow file says which states a task passes through
+  and what must be true before each move: a passing result at the current
+  commit, no open blocking findings, a cap on retry rounds, or any command of
+  your own. See [docs/workflows.md](docs/workflows.md).
+- **Tasks that outlive the session.** Tasks, findings and notes live in your
+  repository's git directory, outside any branch, so the next agent session can
+  pick up where the last one stopped. There is no server and no account.
 - **A narrow push.** `rig push` takes a task id or a branch name and nothing
   else. It cannot push the default branch, a tag, a refspec or a force push,
   so it is safe to allow without a prompt.
-- **One interface over two forges.** The same commands and the same output
-  work on GitHub and GitLab. rig runs `gh` or `glab` underneath and uses the
-  login you already have. It stores a token only for Jira, which has no such
-  tool, and then in the OS keychain.
-- **Tasks and rules you define.** Tasks, findings and notes live in your
-  repository's git directory, outside any branch. A workflow file you write
-  says which states a task passes through and what must be true before each
-  move, and rig refuses a move that breaks it. See
-  [docs/workflows.md](docs/workflows.md).
+- **GitHub, GitLab and Jira.** The same commands open pull requests and wait
+  for CI on both forges, through the `gh` or `glab` login you already have.
+  Tasks can link to Jira, GitHub or GitLab issues. rig stores a token only for
+  Jira, in the OS keychain unless you choose a file.
+
+Any agent, CI job or person that can run a command can use rig: it has JSON
+output and stable exit codes. It records who made each change but does not
+authenticate them, so treat its gates as guard rails for cooperating agents,
+not as a security boundary.
+
+## Quick start
+
+Try the refusal above in any git repository that has a commit. It needs no
+GitHub or GitLab login. First install rig:
+
+```bash
+go install github.com/AindriuB/rig/cmd/rig@latest
+```
+
+Save this workflow as `workflow.json`. A task can become `tested` only with a
+passing `tests` result at the head of its branch:
+
+```json
+{
+  "name": "tested", "version": 1, "initial": "open", "branch": "task/{slug}",
+  "states": {
+    "open":   { "action": "implement" },
+    "tested": { "action": "merge" },
+    "done":   { "final": true }
+  },
+  "evals": {
+    "tests": { "actors": ["tester"], "verdicts": ["pass", "fail"], "pass": ["pass"] }
+  },
+  "transitions": [
+    { "from": "open", "to": "tested", "gates": [{ "evals": ["tests"] }] },
+    { "from": "tested", "to": "done" }
+  ]
+}
+```
+
+Create a task, record a passing result, then add a commit:
+
+```bash
+export RIG_WORKFLOW="$PWD/workflow.json"
+rig task new --slug fix-login --title "Fix the login redirect"
+
+git switch -c task/fix-login
+git commit --allow-empty -m "fix login"
+rig eval add fix-login --stage tests --verdict pass --actor tester --sha "$(git rev-parse HEAD)"
+
+git commit --allow-empty -m "one more tweak"
+rig task move fix-login tested    # refused: the result is for the older commit
+```
+
+Record a result for the new commit, and the move goes through:
+
+```bash
+rig eval add fix-login --stage tests --verdict pass --actor tester --sha "$(git rev-parse HEAD)"
+rig task move fix-login tested
+```
+
+In real use, whatever runs your tests records the result. For a workflow with
+pull request states, `rig init --template pr-gated` writes a starter file.
 
 ## Install
 
-rig needs Go 1.27 or later, `git`, and `gh` (GitHub) or `glab` (GitLab).
+rig needs `git`, and `gh` (GitHub) or `glab` (GitLab) for its forge commands.
+Building it with `go install` needs Go 1.27 or later:
 
 ```bash
 go install github.com/AindriuB/rig/cmd/rig@latest
