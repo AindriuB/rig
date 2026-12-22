@@ -12,23 +12,24 @@ import (
 	"github.com/AindriuB/rig/internal/git"
 )
 
-// BaseBranch is the branch a task starts from and merges into: origin's HEAD
-// branch, else main, master, trunk or develop, else the current branch, else
-// HEAD.
-func BaseBranch(ctx context.Context, repo git.Repo) (string, error) {
+// MergeBase is the branch finish merges into: origin's HEAD branch, else main,
+// master, trunk or develop, else the current branch. It is "" when the checkout
+// is on no branch and there is no default one.
+func MergeBase(ctx context.Context, repo git.Repo) (string, error) {
 	b, err := repo.DefaultBranch(ctx)
-	if err != nil {
-		return "", err
+	if err != nil || b != "" {
+		return b, err
 	}
-	if b == "" {
-		if b, err = repo.CurrentBranch(ctx); err != nil {
-			return "", err
-		}
-	}
-	if b == "" {
+	return repo.HeadBranch(ctx)
+}
+
+// BaseBranch is the branch a task starts from: MergeBase, else HEAD.
+func BaseBranch(ctx context.Context, repo git.Repo) (string, error) {
+	b, err := MergeBase(ctx, repo)
+	if err == nil && b == "" {
 		b = "HEAD"
 	}
-	return b, nil
+	return b, err
 }
 
 // UnderRealPath refuses a target whose nearest existing ancestor, with
@@ -212,4 +213,25 @@ func WriteOwnsFile(ctx context.Context, wt, slug, title string, globs []string) 
 		return "", fmt.Errorf("write task file: %w", err)
 	}
 	return filepath.ToSlash(p), nil
+}
+
+// DeleteMerged deletes branch, which was merged into base at sha, only while
+// it is still at sha. Like `git branch -d` it keeps a branch a worktree has
+// checked out, or whose commit base lacks; unlike it, it ignores the upstream.
+func DeleteMerged(ctx context.Context, repo git.Repo, branch, base, sha string) error {
+	wts, err := repo.Worktrees(ctx)
+	if err != nil {
+		return err
+	}
+	for _, w := range wts {
+		if w.Branch == branch {
+			return fmt.Errorf("%s is checked out at %s", branch, w.Path)
+		}
+	}
+	if ok, err := repo.IsAncestor(ctx, sha, "refs/heads/"+base); err != nil {
+		return err
+	} else if !ok {
+		return fmt.Errorf("%s is not in %s", sha, base)
+	}
+	return repo.DeleteBranchAt(ctx, branch, sha)
 }

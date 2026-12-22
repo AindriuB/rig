@@ -1184,3 +1184,134 @@ func TestTaskStartStoreTaskRefusesNewlineInGeneratedFile(t *testing.T) {
 		})
 	}
 }
+
+// finishOn makes a repository with no origin whose only branch is name, with
+// task 08-bar started and one commit on it.
+func finishOn(t *testing.T, name string) (repo, wt, sha string) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo = filepath.Join(root, "repo")
+	gitc(t, root, "init", "-q", "-b", name, repo)
+	gitc(t, repo, "commit", "-q", "--allow-empty", "-m", "first")
+	wt = started(t, repo, "08-bar")
+	return repo, wt, commitIn(t, wt, "a.txt", "a\n")
+}
+
+func TestTaskFinishAuditF3RefusesWithNoBranchToMergeInto(t *testing.T) {
+	isolate(t)
+	repo, wt, sha := finishOn(t, "prod")
+	gitc(t, repo, "checkout", "-q", "--detach")
+	state := func() string {
+		return gitc(t, repo, "rev-parse", "HEAD") + "\n" +
+			gitc(t, repo, "rev-parse", "--symbolic-full-name", "HEAD") + "\n" +
+			gitc(t, repo, "for-each-ref") + "\n" +
+			gitc(t, repo, "worktree", "list", "--porcelain")
+	}
+	before := state()
+
+	r := rig(t, repo, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+	if r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "on no branch") || !strings.Contains(r.errOut, "no default branch to merge into") {
+		t.Fatalf("finish: %+v", r)
+	}
+	if got := state(); got != before {
+		t.Fatalf("finish changed the repository:\n%s\nwas:\n%s", got, before)
+	}
+	if !exists(wt) {
+		t.Fatal("worktree removed")
+	}
+}
+
+func TestTaskFinishAuditF4PushedThenOneMoreCommit(t *testing.T) {
+	isolate(t)
+	repo, remote := newRepo(t)
+	wt := started(t, repo, "08-bar")
+	pushed := commitIn(t, wt, "a.txt", "a\n")
+	gitc(t, wt, "push", "-q", "-u", "origin", "task/08-bar")
+	sha := commitIn(t, wt, "b.txt", "b\n")
+
+	r := rig(t, repo, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+	want := "MERGED: task/08-bar @ " + sha[:12] + " -> main\nREMOVED: " + wt + "\n"
+	if r.code != 0 || r.out != want || r.errOut != "" {
+		t.Fatalf("finish: %+v\nwant out %q", r, want)
+	}
+	if got := gitc(t, repo, "rev-parse", "main^2"); got != sha {
+		t.Fatalf("merged %s, want %s", got, sha)
+	}
+	if exists(wt) || gitc(t, repo, "branch", "--list", "task/08-bar") != "" {
+		t.Fatal("worktree or branch still there")
+	}
+	if got := gitc(t, remote, "rev-parse", "refs/heads/task/08-bar"); got != pushed {
+		t.Fatalf("remote branch = %s, want %s", got, pushed)
+	}
+	if got := gitc(t, repo, "config", "--default", "", "--get", "branch.task/08-bar.remote") +
+		gitc(t, repo, "config", "--default", "", "--get", "branch.task/08-bar.merge"); got != "" {
+		t.Fatalf("branch config left: %q", got)
+	}
+}
+
+// A detached main checkout still has somewhere to merge when a default branch
+// exists, and a checkout on the only branch merges into it.
+func TestTaskFinishPicksTheBranchToMergeInto(t *testing.T) {
+	isolate(t)
+	for _, tc := range []struct {
+		branch string
+		detach bool
+	}{{"main", true}, {"prod", false}} {
+		repo, _, sha := finishOn(t, tc.branch)
+		if tc.detach {
+			gitc(t, repo, "checkout", "-q", "--detach")
+		}
+		r := rig(t, repo, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+		if r.code != 0 || !strings.Contains(r.out, " -> "+tc.branch+"\n") {
+			t.Fatalf("%s: %+v", tc.branch, r)
+		}
+		if got := gitc(t, repo, "rev-parse", tc.branch+"^2"); got != sha {
+			t.Fatalf("%s: merged %s, want %s", tc.branch, got, sha)
+		}
+	}
+}
+
+// A tag named like the base must not take the merge off the branch.
+func TestTaskFinishWithATagNamedLikeTheBase(t *testing.T) {
+	isolate(t)
+	repo, _, sha := finishOn(t, "prod")
+	gitc(t, repo, "tag", "prod")
+
+	r := rig(t, repo, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+	if r.code != 0 || !strings.Contains(r.out, " -> prod\n") {
+		t.Fatalf("finish: %+v", r)
+	}
+	if got := gitc(t, repo, "rev-parse", "refs/heads/prod^2"); got != sha {
+		t.Fatalf("merged %s, want %s", got, sha)
+	}
+}
+
+// With no local base branch, a tag of that name is not a place to merge into.
+func TestTaskFinishRefusesATagWhereTheBaseBranchIsMissing(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	wt := started(t, repo, "08-bar")
+	sha := commitIn(t, wt, "a.txt", "a\n")
+	gitc(t, repo, "remote", "set-head", "origin", "main")
+	gitc(t, repo, "checkout", "-q", "--detach")
+	gitc(t, repo, "branch", "-q", "-D", "main")
+	gitc(t, repo, "tag", "main")
+	state := func() string {
+		return gitc(t, repo, "rev-parse", "HEAD") + "\n" +
+			gitc(t, repo, "rev-parse", "--symbolic-full-name", "HEAD") + "\n" +
+			gitc(t, repo, "for-each-ref") + "\n" +
+			gitc(t, repo, "worktree", "list", "--porcelain")
+	}
+	before := state()
+
+	r := rig(t, repo, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+	if r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "cannot switch the main checkout to main") {
+		t.Fatalf("finish: %+v", r)
+	}
+	if got := state(); got != before {
+		t.Fatalf("finish changed the repository:\n%s\nwas:\n%s", got, before)
+	}
+}
