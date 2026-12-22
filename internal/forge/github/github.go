@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,12 +23,16 @@ type Client struct {
 	// Timeout limits each call except the watch inside WaitChecks, which
 	// only its context limits.
 	Timeout time.Duration
+	// Poll is the pause between looks at a pull request's checks.
+	Poll time.Duration
 }
 
 var _ forge.Forge = (*Client)(nil)
 
 // New returns a client for the repository at dir ("" for the current one).
-func New(dir string) *Client { return &Client{Dir: dir, Timeout: 60 * time.Second} }
+func New(dir string) *Client {
+	return &Client{Dir: dir, Timeout: 60 * time.Second, Poll: 10 * time.Second}
+}
 
 const prFields = "number,url,title,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeCommit,statusCheckRollup"
 
@@ -238,23 +243,49 @@ func (c *Client) watch(ctx context.Context, args ...string) (proc.Result, error)
 const failedJobsJQ = `.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name`
 
 // WaitChecks blocks on `gh pr checks --watch --fail-fast` or `gh run watch`.
-// For a pull request a plain `gh pr checks` then gives the verdict: gh exits 0
-// from the watch for a cancelled check, and older gh has no --json there.
+//
+// A green watch covers only the checks that exist so far: more can be created
+// as jobs end. So a pull request is green once two looks in a row, Poll apart,
+// list the same rows with none pending or failed.
 func (c *Client) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.WaitResult, error) {
 	if t.Run != 0 {
 		return c.waitRun(ctx, strconv.FormatInt(t.Run, 10))
 	}
-	pr := strconv.Itoa(t.PR)
+	var last []forge.Check
+	lastDone := false
+	for {
+		res, rows, err := c.look(ctx, strconv.Itoa(t.PR))
+		if err != nil || !res.Green {
+			return res, err
+		}
+		done := !slices.ContainsFunc(rows, func(ch forge.Check) bool { return ch.State == forge.CheckPending })
+		if done && lastDone && slices.Equal(rows, last) {
+			return res, nil
+		}
+		last, lastDone = rows, done
+		select {
+		case <-ctx.Done():
+			return forge.WaitResult{}, ctx.Err()
+		case <-time.After(c.Poll):
+		}
+	}
+}
+
+// look watches the pull request's checks once, then lists them. A plain `gh pr
+// checks` gives the verdict: gh exits 0 from the watch for a cancelled check,
+// and older gh has no --json there. Green means only that the watch passed and
+// no row failed.
+func (c *Client) look(ctx context.Context, pr string) (forge.WaitResult, []forge.Check, error) {
 	var ee *proc.ExitError
 	w, werr := c.watch(ctx, "pr", "checks", pr, "--watch", "--fail-fast")
 	if werr != nil && !errors.As(werr, &ee) {
-		return forge.WaitResult{}, werr
+		return forge.WaitResult{}, nil, werr
 	}
 	// An empty GH_FORCE_TTY keeps gh printing rows, not its terminal table.
 	q, qerr := proc.Run(ctx, proc.Options{Dir: c.Dir, Timeout: c.Timeout, ScrubTokens: true,
 		Env: []string{"GH_FORCE_TTY="}}, "gh", "pr", "checks", pr)
 	if qerr != nil && !errors.As(qerr, &ee) {
-		return forge.WaitResult{}, qerr
+		return forge.WaitResult{}, nil, qerr
 	}
 	rows := checkRows(q.Stdout)
 	noChecks := func(stderr []byte) bool { return strings.Contains(string(stderr), "no checks reported") }
@@ -262,9 +293,9 @@ func (c *Client) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.Wait
 	// gh exits non-zero for failed and pending checks too: only no rows is an error.
 	if qerr != nil && len(rows) == 0 {
 		if noChecks(q.Stderr) {
-			return forge.WaitResult{}, errNoChecks
+			return forge.WaitResult{}, nil, errNoChecks
 		}
-		return forge.WaitResult{}, fail(qerr, q.Stderr)
+		return forge.WaitResult{}, nil, fail(qerr, q.Stderr)
 	}
 	var failed []forge.Check
 	for _, ch := range rows {
@@ -273,16 +304,16 @@ func (c *Client) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.Wait
 		}
 	}
 	if len(failed) > 0 {
-		return forge.WaitResult{Failed: failed}, nil
+		return forge.WaitResult{Failed: failed}, rows, nil
 	}
 	if werr == nil {
-		return forge.WaitResult{Green: true}, nil
+		return forge.WaitResult{Green: true}, rows, nil
 	}
 	// Checks can appear between the watch and the list.
 	if noChecks(w.Stderr) {
-		return forge.WaitResult{}, errNoChecks
+		return forge.WaitResult{}, nil, errNoChecks
 	}
-	return forge.WaitResult{}, fail(werr, w.Stderr)
+	return forge.WaitResult{}, nil, fail(werr, w.Stderr)
 }
 
 // checkRows reads the rows `gh pr checks` prints off a terminal:
