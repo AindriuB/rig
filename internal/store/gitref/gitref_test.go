@@ -754,3 +754,77 @@ func TestAddNoteKeepsSha(t *testing.T) {
 		t.Fatalf("Notes = %+v, %v", got, err)
 	}
 }
+
+// A ref with no log.jsonl does not fail reads or writes of the other tasks.
+func TestAuditB1NoLogFileIsLeftOut(t *testing.T) {
+	repo := newRepo(t)
+	s := open(t, repo)
+	good := newTask(t, s, "good")
+	stray := TasksPrefix + "01ZZZZZZZZZZZZZZZZZZZZZZZZ"
+	head := gitc(t, repo.Dir, "rev-parse", "HEAD")
+	gitc(t, repo.Dir, "update-ref", stray, head)
+
+	if tasks, err := s.Tasks(ctx, store.TaskFilter{}); err != nil || len(tasks) != 1 {
+		t.Fatalf("Tasks = %d, %v", len(tasks), err)
+	}
+	if err := addCount(s, good.ID); err != nil {
+		t.Fatal(err)
+	}
+	newTask(t, s, "later")
+	if _, err := s.Notes(ctx, store.NoteFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Task(ctx, "01zzzzzzzzzzzzzzzzzzzzzzzz")
+	if err == nil || errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), stray+" cannot be read") {
+		t.Fatalf("Task(damaged) = %v", err)
+	}
+	if got := gitc(t, repo.Dir, "rev-parse", stray); got != head {
+		t.Fatalf("damaged ref moved to %s", got)
+	}
+}
+
+// A damaged log that holds an issue's link stops a second link to that issue,
+// and to no other: a number inside its dates is not the key.
+func TestAuditB3DamagedLogKeepsItsIssue(t *testing.T) {
+	repo := newRepo(t)
+	clock := time.Date(2026, 12, 12, 12, 12, 12, 0, time.UTC)
+	s, err := Open(repo, store.Options{Actor: "tester", Now: func() time.Time { return clock }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := func(key string) *store.External {
+		return &store.External{Kind: "jira", Host: "h", Project: "P", Key: key}
+	}
+	held, err := s.CreateTask(ctx, store.NewTask{Slug: "held", Initial: "todo", External: link("ABC-9")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := newTask(t, s, "other")
+	ref := TasksPrefix + held.ID
+	writeLog(t, repo, ref, "{broken "+gitc(t, repo.Dir, "cat-file", "blob", ref+":"+LogFile)+"\n")
+	before := gitc(t, repo.Dir, "for-each-ref", "refs/rig/")
+
+	relink := func(key string) error {
+		_, err := s.Update(ctx, other.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+			e, err := store.NewEvent(store.KindExternal, store.ExternalData{Kind: "jira", Host: "h", Project: "P", Key: key})
+			return []store.Event{e}, err
+		})
+		return err
+	}
+	_, cerr := s.CreateTask(ctx, store.NewTask{Slug: "dup", Initial: "todo", External: link("abc-9")})
+	for what, err := range map[string]error{"CreateTask": cerr, "Update": relink("ABC-9")} {
+		if err == nil || errors.Is(err, store.ErrLinked) || !strings.Contains(err.Error(), ref) {
+			t.Fatalf("%s = %v, want a refusal naming %s", what, err, ref)
+		}
+	}
+	if got := gitc(t, repo.Dir, "for-each-ref", "refs/rig/"); got != before {
+		t.Fatalf("a refused link wrote:\n%s", got)
+	}
+	// 12 is in every date of the damaged log, and is nobody's key.
+	if _, err := s.CreateTask(ctx, store.NewTask{Slug: "twelve", Initial: "todo", External: link("12")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := relink("ABC-10"); err != nil {
+		t.Fatal(err)
+	}
+}

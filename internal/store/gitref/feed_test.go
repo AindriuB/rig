@@ -328,3 +328,41 @@ func TestFeedInterleavesTasksByTime(t *testing.T) {
 		t.Fatalf("second call: got %q", got)
 	}
 }
+
+// A ref with no log.jsonl is held like a log with unreadable lines.
+func TestAuditB1FeedHoldsRefWithNoLogFile(t *testing.T) {
+	repo := newRepo(t)
+	s := newStore(repo, store.Options{Actor: "tester"})
+	bad, _ := s.CreateTask(ctx, store.NewTask{Slug: "bad", Initial: "todo"})
+	good, _ := s.CreateTask(ctx, store.NewTask{Slug: "good", Initial: "todo"})
+	res, err := s.Feed(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := res.Next
+	ref := TasksPrefix + bad.ID
+	head, _, _ := repo.ResolveRef(ctx, "HEAD")
+	tip, _, _ := repo.ResolveRef(ctx, ref)
+	if err := repo.UpdateRef(ctx, ref, head, tip); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddNote(ctx, store.Note{Task: good.ID, Kind: "n", Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = s.Feed(ctx, cur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 1 || res.Items[0].Task.ID != good.ID {
+		t.Fatalf("items = %+v", res.Items)
+	}
+	if len(res.Held) != 1 || res.Held[0].Name != bad.ID || res.Held[0].Skipped != 1 {
+		t.Fatalf("held = %+v", res.Held)
+	}
+	if res.Next.Logs[ref] != cur.Logs[ref] {
+		t.Fatalf("held cursor entry moved: %+v -> %+v", cur.Logs[ref], res.Next.Logs[ref])
+	}
+	if base, err := s.Feed(ctx, nil); err != nil || len(base.Held) != 1 {
+		t.Fatalf("baseline: %+v, %v", base.Held, err)
+	}
+}
