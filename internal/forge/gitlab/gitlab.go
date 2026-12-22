@@ -321,9 +321,9 @@ func (c *Client) Checks(ctx context.Context, pr int) ([]forge.Check, error) {
 }
 
 // WaitChecks polls the merge request's head pipeline, or one pipeline by id,
-// until it finishes or ctx ends. No pipeline at all is an error, as "no
-// checks" is on GitHub; so is a pipeline that was skipped or is blocked on a
-// manual job, since neither will ever turn green or red by waiting.
+// until it finishes or ctx ends. A merge request with no pipeline is
+// forge.ErrNoChecks. A pipeline that was skipped or is blocked on a manual job
+// is an error, since neither will ever turn green or red by waiting.
 func (c *Client) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.WaitResult, error) {
 	for {
 		p, err := c.pipeline(ctx, t)
@@ -378,7 +378,7 @@ func (c *Client) pipeline(ctx context.Context, t forge.WaitTarget) (pipelineJSON
 		return pipelineJSON{}, err
 	}
 	if m.HeadPipeline == nil {
-		return pipelineJSON{}, fmt.Errorf("glab failed: no pipeline reported on merge request !%d", t.PR)
+		return pipelineJSON{}, fmt.Errorf("glab failed: no pipeline reported on merge request !%d: %w", t.PR, forge.ErrNoChecks)
 	}
 	return *m.HeadPipeline, nil
 }

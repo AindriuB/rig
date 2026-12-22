@@ -17,7 +17,9 @@ type Forge struct {
 
 	PRs []forge.PullRequest
 	// Wait and WaitErr are what WaitChecks returns. WaitBlock makes it
-	// block until its context ends instead.
+	// block until its context ends instead. WaitSeq holds the errors the
+	// first calls return, one each, before Wait and WaitErr apply.
+	WaitSeq   []error
 	Wait      forge.WaitResult
 	WaitErr   error
 	WaitBlock bool
@@ -119,6 +121,13 @@ func (f *Forge) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.WaitR
 	if f.WaitBlock {
 		<-ctx.Done()
 		return forge.WaitResult{}, ctx.Err()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.WaitSeq) > 0 {
+		err := f.WaitSeq[0]
+		f.WaitSeq = f.WaitSeq[1:]
+		return forge.WaitResult{}, err
 	}
 	return f.Wait, f.WaitErr
 }

@@ -244,6 +244,9 @@ func TestWaitChecksErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), "glab failed: ") {
 			t.Errorf("MR %d: err = %v, want %q", pr, err, want)
 		}
+		if errors.Is(err, forge.ErrNoChecks) != (pr == 5) {
+			t.Errorf("MR %d: ErrNoChecks match = %v: %v", pr, pr != 5, err)
+		}
 	}
 	tctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()

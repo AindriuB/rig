@@ -65,6 +65,9 @@ type app struct {
 	autoRun func(context.Context, selfupdate.AutoOptions)
 	// jsonErr says a failure of this run is also printed as a JSON document.
 	jsonErr bool
+	// waitGrace and waitPause pace `pr wait` while a pull request has no
+	// checks; zero is the default.
+	waitGrace, waitPause time.Duration
 }
 
 const usage = `usage: rig <command>

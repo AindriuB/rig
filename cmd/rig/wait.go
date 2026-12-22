@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ const (
 	tailLines       = 40
 	defaultWaitSecs = 3600
 	logTimeout      = 2 * time.Minute
+	noChecksGrace   = 3 * time.Minute
+	noChecksPause   = 10 * time.Second
 )
 
 // prWait implements `rig pr wait`, which blocks until a pull request's checks
@@ -24,8 +27,8 @@ const (
 // the "ci-wait:" prefix on errors, because callers read both.
 //
 // Exit 0: green, and one line of output. Exit 1: red; the failed check or job
-// names, then a 40-line log tail. Exit 2: usage error, forge error, no
-// checks, or timeout (CI_WAIT_TIMEOUT seconds, default 3600).
+// names, then a 40-line log tail. Exit 2: usage error, forge error, no checks
+// after the grace, or timeout (CI_WAIT_TIMEOUT seconds, default 3600).
 func (a *app) prWait(ctx context.Context, args []string) int {
 	die := func(format string, v ...any) int {
 		_, _ = fmt.Fprintf(a.stderr, "ci-wait: %s\n", fmt.Sprintf(format, v...))
@@ -71,8 +74,30 @@ func (a *app) prWait(ctx context.Context, args []string) int {
 
 	wctx, cancel := context.WithTimeout(ctx, time.Duration(secs)*time.Second)
 	defer cancel()
-	res, err := f.WaitChecks(wctx, target)
-	if errors.Is(err, context.DeadlineExceeded) {
+	// A new pull request may have no checks yet: look again for a while.
+	grace, pause := a.noChecksTimes()
+	var first time.Time
+	var res forge.WaitResult
+	for {
+		res, err = f.WaitChecks(wctx, target)
+		if target.PR == 0 || !errors.Is(err, forge.ErrNoChecks) {
+			break
+		}
+		if first.IsZero() {
+			first = time.Now()
+		} else if time.Since(first) >= grace {
+			return die("no checks appeared on %s after waiting %s", what, grace)
+		}
+		select {
+		case <-wctx.Done():
+		case <-time.After(pause):
+			continue
+		}
+		err = wctx.Err()
+		break
+	}
+	// A query the deadline cut short may not say so itself.
+	if errors.Is(err, context.DeadlineExceeded) || (err != nil && errors.Is(wctx.Err(), context.DeadlineExceeded)) {
 		return die("timed out after %ds waiting on %s", secs, what)
 	}
 	if err != nil {
@@ -104,6 +129,11 @@ func (a *app) prWait(ctx context.Context, args []string) int {
 	}
 	_, _ = fmt.Fprintln(a.stdout, strings.Join(tail, "\n"))
 	return 1
+}
+
+// noChecksTimes is how long to wait for checks to appear, and how often to look.
+func (a *app) noChecksTimes() (grace, pause time.Duration) {
+	return cmp.Or(a.waitGrace, noChecksGrace), cmp.Or(a.waitPause, noChecksPause)
 }
 
 // parseID reads a positive decimal number: digits only, no sign.

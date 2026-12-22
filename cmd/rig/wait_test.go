@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -62,6 +64,10 @@ func TestWaitErrorsExit2(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 
+	if len(f.Calls) != 1 {
+		t.Fatalf("not ErrNoChecks, so no retry: %q", f.Calls)
+	}
+
 	f = &forgetest.Forge{WaitBlock: true}
 	start := time.Now()
 	r = rig(t, t.TempDir(), f, map[string]string{"CI_WAIT_TIMEOUT": "1"}, "pr", "wait", "12")
@@ -70,6 +76,91 @@ func TestWaitErrorsExit2(t *testing.T) {
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Fatal("the timeout did not stop the wait")
+	}
+}
+
+// waitWith runs `pr wait` with the no-checks grace and pause shortened.
+func waitWith(t *testing.T, f forge.Forge, grace, pause time.Duration, env map[string]string, args ...string) result {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	a := &app{
+		stdout: &out, stderr: &errOut, cwd: t.TempDir(),
+		getenv:    func(k string) string { return env[k] },
+		forge:     func(context.Context, string) (forge.Forge, error) { return f, nil },
+		waitGrace: grace, waitPause: pause,
+	}
+	code := a.prWait(context.Background(), args)
+	return result{code, out.String(), errOut.String()}
+}
+
+func noChecks(n int) []error {
+	var out []error
+	for range n {
+		out = append(out, fmt.Errorf("gh failed: %w", forge.ErrNoChecks))
+	}
+	return out
+}
+
+func TestWaitForChecksToAppear(t *testing.T) {
+	f := &forgetest.Forge{WaitSeq: noChecks(2), Wait: forge.WaitResult{Green: true}}
+	r := waitWith(t, f, time.Minute, time.Millisecond, nil, "12")
+	if r.code != 0 || r.out != "CI green: PR #12\n" || r.errOut != "" || len(f.Calls) != 3 {
+		t.Fatalf("green: %+v, calls %q", r, f.Calls)
+	}
+
+	f = &forgetest.Forge{WaitSeq: noChecks(2), Wait: forge.WaitResult{Failed: []forge.Check{{Name: "build"}}}, LogsErr: forge.ErrNoLogs}
+	r = waitWith(t, f, time.Minute, time.Millisecond, nil, "12")
+	if r.code != 1 || r.out != "CI red: PR #12\nFailed checks:\n  build\n" {
+		t.Fatalf("red: %+v", r)
+	}
+}
+
+func TestWaitNoChecksGivesUp(t *testing.T) {
+	f := &forgetest.Forge{WaitErr: noChecks(1)[0]}
+	r := waitWith(t, f, 20*time.Millisecond, time.Millisecond, nil, "12")
+	if r.code != 2 || r.out != "" || r.errOut != "ci-wait: no checks appeared on PR #12 after waiting 20ms\n" || len(f.Calls) < 2 {
+		t.Fatalf("%+v, calls %d", r, len(f.Calls))
+	}
+
+	// --run has no checks to wait for.
+	f = &forgetest.Forge{WaitErr: noChecks(1)[0]}
+	r = waitWith(t, f, time.Minute, time.Millisecond, nil, "--run", "3")
+	if r.code != 2 || len(f.Calls) != 1 {
+		t.Fatalf("run: %+v, calls %q", r, f.Calls)
+	}
+}
+
+func TestWaitTimeoutDuringGrace(t *testing.T) {
+	f := &forgetest.Forge{WaitErr: noChecks(1)[0]}
+	start := time.Now()
+	r := waitWith(t, f, time.Minute, time.Minute, map[string]string{"CI_WAIT_TIMEOUT": "1"}, "12")
+	if r.code != 2 || r.errOut != "ci-wait: timed out after 1s waiting on PR #12\n" {
+		t.Fatalf("%+v", r)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("the timeout did not stop the pause")
+	}
+}
+
+// cutShort is a query the deadline kills: its error does not say so.
+type cutShort struct{ forgetest.Forge }
+
+func (*cutShort) WaitChecks(ctx context.Context, _ forge.WaitTarget) (forge.WaitResult, error) {
+	<-ctx.Done()
+	return forge.WaitResult{}, errors.New("gh failed: killed")
+}
+
+func TestWaitTimeoutDuringQuery(t *testing.T) {
+	r := waitWith(t, &cutShort{}, time.Minute, time.Millisecond, map[string]string{"CI_WAIT_TIMEOUT": "1"}, "12")
+	if r.code != 2 || r.errOut != "ci-wait: timed out after 1s waiting on PR #12\n" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestWaitNoChecksDefaults(t *testing.T) {
+	grace, pause := (&app{}).noChecksTimes()
+	if grace != 3*time.Minute || pause != 10*time.Second {
+		t.Fatalf("grace %v, pause %v; want 3m0s and 10s", grace, pause)
 	}
 }
 
