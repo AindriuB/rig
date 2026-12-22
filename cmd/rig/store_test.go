@@ -93,10 +93,18 @@ func TestHelpUsageShowsFormatFlags(t *testing.T) {
 
 const strayRef = gitref.TasksPrefix + "01ZZZZZZZZZZZZZZZZZZZZZZZZ"
 
+// command runs args on a copy of the app, as one rig process is one app.
+func (e *trkEnv) command(args ...string) int {
+	e.t.Helper()
+	next := *e.a
+	e.a = &next
+	return e.run(args...)
+}
+
 // runOK runs args and fails unless rig exits 0.
 func (e *trkEnv) runOK(args ...string) string {
 	e.t.Helper()
-	if code := e.run(args...); code != 0 {
+	if code := e.command(args...); code != 0 {
 		e.t.Fatalf("rig %v: exit %d: %s", args, code, e.err.String())
 	}
 	return e.out.String()
@@ -182,7 +190,7 @@ func TestAuditB1RefWithNoLogFile(t *testing.T) {
 	gitc(t, e.repo, "update-ref", strayRef, oid)
 
 	e.readsAndWritesUnaffected(strayRef, want)
-	if code := e.run("task", "show", strings.TrimPrefix(strayRef, gitref.TasksPrefix)); code != 2 ||
+	if code := e.command("task", "show", strings.TrimPrefix(strayRef, gitref.TasksPrefix)); code != 2 ||
 		!strings.Contains(e.err.String(), strayRef+" cannot be read") || strings.Contains(e.err.String(), "not found") {
 		t.Fatalf("show damaged: exit %d, stderr %q", code, e.err.String())
 	}
@@ -210,7 +218,7 @@ func TestAuditB3UnreadableCreatedLine(t *testing.T) {
 			ref, oid := e.damageCreated(v.ID, edit[0], edit[1])
 
 			e.readsAndWritesUnaffected(ref, want)
-			if code := e.run("task", "show", v.ID); code != 2 ||
+			if code := e.command("task", "show", v.ID); code != 2 ||
 				!strings.Contains(e.err.String(), ref+" cannot be read") || strings.Contains(e.err.String(), "not found") {
 				t.Fatalf("show damaged: exit %d, stderr %q", code, e.err.String())
 			}
@@ -219,7 +227,7 @@ func TestAuditB3UnreadableCreatedLine(t *testing.T) {
 			for _, args := range [][]string{
 				{"task", "new", "--from", "github:12"}, {"tracker", "pull", "12"}, {"task", "link", "other", "12"},
 			} {
-				if code := e.run(args...); code != 2 || !strings.Contains(e.err.String(), ref) {
+				if code := e.command(args...); code != 2 || !strings.Contains(e.err.String(), ref) {
 					t.Fatalf("rig %v: exit %d, stderr %q", args, code, e.err.String())
 				}
 				if got := gitc(t, e.repo, "for-each-ref", "refs/rig/"); got != before {
