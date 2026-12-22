@@ -2039,6 +2039,19 @@ func TestTrackerPushAuditD1FoundOwnsWhatTheIssueHolds(t *testing.T) {
 	})
 }
 
+// AC2, AC6: title and body stay owned on a found issue that holds the old value.
+func TestTrackerPushAuditD1FoundOwnsTitleAndBody(t *testing.T) {
+	for _, name := range []string{"title", "body"} {
+		t.Run(name, func(t *testing.T) {
+			e := mappedEnv(t)
+			short := e.foundAfterFailure(t, "77", name+"=Edited", func(*tracker.Issue) {})
+			if got := e.linkOf(short).Owned; !slices.Contains(got, name) {
+				t.Fatalf("owned %v", got)
+			}
+		})
+	}
+}
+
 // duringCreate runs do while the create is in flight.
 type duringCreate struct {
 	*trackertest.Tracker
