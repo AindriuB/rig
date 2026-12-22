@@ -170,3 +170,13 @@ func tail(b []byte, n int) string {
 	}
 	return strings.Join(lines, "; ")
 }
+
+// RemoveBranchConfig drops the branch.<branch>.* config, as `git branch -d`
+// does. Having none is not an error.
+func (r Repo) RemoveBranchConfig(ctx context.Context, branch string) error {
+	_, err := r.out(ctx, "config", "--remove-section", "branch."+branch)
+	if err != nil && strings.Contains(err.Error(), "no such section") {
+		return nil
+	}
+	return err
+}
