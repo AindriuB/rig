@@ -55,6 +55,8 @@ type fakeState struct {
 	GroupLabels []string    `json:"group_labels"`
 	// Foreign is a work item of another group that the epic search returns.
 	Foreign []fakeIssue `json:"foreign"`
+	// Stderr, when set, is what every call prints before it exits 1.
+	Stderr string `json:"stderr"`
 }
 
 type fakeCall struct {
@@ -141,6 +143,9 @@ func fakeGlab(dir string, args []string) int {
 	}
 	out := func(v any) int { b, _ := json.Marshal(v); fmt.Println(string(b)); return 0 }
 
+	if st.Stderr != "" {
+		return fail(st.Stderr)
+	}
 	if st.NoAuth {
 		return fail("glab: 401 Unauthorized")
 	}
