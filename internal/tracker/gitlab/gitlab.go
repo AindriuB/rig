@@ -261,10 +261,11 @@ func (t *Tracker) graphql(ctx context.Context, query string, vars map[string]any
 		Errors []struct{ Message string }
 	}
 	if err != nil {
-		// glab exits 1 on a GraphQL errors body; auth failures and a 404 stay errors.
+		// glab exits 1 on a GraphQL errors body. With a status other than 200 the
+		// call failed, and the body says nothing about what was asked for.
 		var se *statusError
-		notFound := errors.As(err, &se) && se.status == "404"
-		if !notFound && !errors.Is(err, tracker.ErrAuth) && json.Unmarshal(out, &resp) == nil && len(resp.Errors) > 0 {
+		failed := errors.As(err, &se) && se.status != "200"
+		if !failed && !errors.Is(err, tracker.ErrAuth) && json.Unmarshal(out, &resp) == nil && len(resp.Errors) > 0 {
 			return fmt.Errorf("%w: %s", errGraphQL, resp.Errors[0].Message)
 		}
 		return err
