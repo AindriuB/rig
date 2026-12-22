@@ -919,11 +919,13 @@ func TestAuditB3DamagedLinkMatch(t *testing.T) {
 		"truncated project":     {`{"data":{"key":"12","project":"acme/oth`, true},
 		"truncated after key":   {`{"data":{"project":"acme/other","key":"12"`, false},
 		"second line same":      {line(other) + "\n" + line(same), true},
-		"second line bare":      {line(other) + "\n" + line(`"key":"12"`), false},
-		"second object bare":    {line(`"external":{` + other + `},"x":{"key":"12"}`), false},
+		"second line bare":      {line(other) + "\n" + line(`"key":"12"`), true},
+		"second object bare":    {line(`"external":{` + other + `},"x":{"key":"12"}`), true},
 		"field named project":   {line(`"fields":{"project":"web"},"external":{"key":"12"}`), true},
 		"name after the object": {line(`"external":{"key":"12"},"project":"web"`), true},
 		"other key":             {line(`"key":"123"`), false},
+		// Known limit (task 141): a report record names no project, so it refuses.
+		"report record": {line(other) + "\n" + line(`"kind":"github","key":"12","at":"2026-12-22T00:00:00Z"`), true},
 	} {
 		err := checkDamagedLink(want, []taskLog{{ref: "r", raw: []byte(tc.log + "\n")}})
 		if (err != nil) != tc.refused {
@@ -932,34 +934,77 @@ func TestAuditB3DamagedLinkMatch(t *testing.T) {
 	}
 }
 
-// A record with no project, such as a report's, is judged with its whole log.
-func TestAuditB3DamagedLinkJudgesWholeLog(t *testing.T) {
-	want := store.External{Kind: "github", Host: "github.com", Project: "acme/rig", Key: "12"}
-	const (
-		same   = `{"v":9,"data":{"kind":"github","host":"github.com","project":"acme/rig","key":"12"}}`
-		other  = `{"v":9,"data":{"kind":"github","host":"github.com","project":"acme/other","key":"12"}}`
-		report = `{"v":1,"kind":"tracker.report","data":{"kind":"github","key":"12","at":"2026-01-01T00:00:00Z"}}`
-		empty  = `{"v":9,"data":{"project":"","key":"12"}}`
-		cut    = `{"v":1,"data":{"kind":"github","key":"12"`
-	)
+// A damaged log that was relinked holds both links, and the old one does not
+// excuse the new one.
+func TestAuditB3DamagedRelinkedLink(t *testing.T) {
+	line := func(data string) string {
+		return `{"v":9,"kind":"external","data":{` + data + `}}` + "\n"
+	}
 	for name, tc := range map[string]struct {
-		logs    []string
-		refused bool
+		old, link string
+		want      store.External
 	}{
-		"report after another project":   {[]string{other + "\n" + report}, false},
-		"report before another project":  {[]string{report + "\n" + other}, false},
-		"empty project is none":          {[]string{other + "\n" + empty}, false},
-		"report alone":                   {[]string{report}, true},
-		"cut off beside another":         {[]string{other + "\n" + cut}, true},
-		"same beside the others":         {[]string{other + "\n" + report + "\n" + same}, true},
-		"another project in another log": {[]string{other, report}, true},
+		"jira site move": {
+			`"kind":"jira","host":"jira.old.example","key":"ABC-1"`,
+			`"kind":"jira","host":"acme.atlassian.net","key":"ABC-1"`,
+			store.External{Kind: "jira", Host: "acme.atlassian.net", Key: "ABC-1"},
+		},
+		"github to exec": {
+			`"kind":"github","host":"github.com","project":"acme/rig","key":"12"`,
+			`"kind":"exec","key":"12"`,
+			store.External{Kind: "exec", Key: "12"},
+		},
 	} {
-		var damaged []taskLog
-		for _, l := range tc.logs {
-			damaged = append(damaged, taskLog{ref: "r", raw: []byte(l + "\n")})
+		err := checkDamagedLink(tc.want, []taskLog{{ref: "r", raw: []byte(line(tc.old) + line(tc.link))}})
+		if err == nil {
+			t.Errorf("%s: linked again", name)
 		}
-		if err := checkDamagedLink(want, damaged); (err != nil) != tc.refused {
-			t.Errorf("%s: %v, want refused %v", name, err, tc.refused)
-		}
+	}
+}
+
+// The same through CreateTask, on a log rig wrote and relinked before its
+// created line was damaged.
+func TestAuditB3RelinkedDamagedLogKeepsItsIssue(t *testing.T) {
+	for name, tc := range map[string]struct{ old, link store.External }{
+		"jira site move": {
+			store.External{Kind: "jira", Host: "jira.old.example", Key: "ABC-1"},
+			store.External{Kind: "jira", Host: "acme.atlassian.net", Key: "ABC-1"},
+		},
+		"github to exec": {
+			store.External{Kind: "github", Host: "github.com", Project: "acme/rig", Key: "12"},
+			store.External{Kind: "exec", Key: "12"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newRepo(t)
+			s := open(t, repo)
+			held, err := s.CreateTask(ctx, store.NewTask{Slug: "held", Initial: "todo", External: &tc.old})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.Update(ctx, held.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+				e, err := store.NewEvent(store.KindExternal, store.ExternalData{Kind: tc.link.Kind, Host: tc.link.Host, Project: tc.link.Project, Key: tc.link.Key})
+				return []store.Event{e}, err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := TasksPrefix + held.ID
+			log := gitc(t, repo.Dir, "cat-file", "blob", ref+":"+LogFile)
+			broken := strings.Replace(log, `"v":1`, `"v":9`, 1)
+			if broken == log {
+				t.Fatalf("no version in %s", log)
+			}
+			writeLog(t, repo, ref, broken+"\n")
+			before := gitc(t, repo.Dir, "for-each-ref", "refs/rig/")
+
+			_, err = s.CreateTask(ctx, store.NewTask{Slug: "dup", Initial: "todo", External: &tc.link})
+			if err == nil || !strings.Contains(err.Error(), ref) {
+				t.Fatalf("CreateTask = %v, want a refusal naming %s", err, ref)
+			}
+			if got := gitc(t, repo.Dir, "for-each-ref", "refs/rig/"); got != before {
+				t.Fatalf("a refused link wrote:\n%s", got)
+			}
+		})
 	}
 }

@@ -262,36 +262,27 @@ func nameRE(name string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)"` + name + `"\s*:\s*("(?:[^"\\]|\\.)*")`)
 }
 
-// values are the values obj names for re. One that is empty or cut off names
-// nothing.
-func values(obj []byte, re *regexp.Regexp) []string {
-	var vs []string
+// namesOther reports whether obj names at least one value for re and none that
+// is the same. A value that is empty or cut off names nothing.
+func namesOther(obj []byte, re *regexp.Regexp, same func(string) bool) bool {
+	other := false
 	for _, m := range re.FindAllSubmatch(obj, -1) {
 		var v string
-		if json.Unmarshal(m[1], &v) == nil && v != "" {
-			vs = append(vs, v)
+		if json.Unmarshal(m[1], &v) != nil || v == "" {
+			continue
 		}
+		if same(v) {
+			return false
+		}
+		other = true
 	}
-	return vs
-}
-
-// namesOther reports whether obj names at least one value for re and none that
-// is the same.
-func namesOther(obj []byte, re *regexp.Regexp, same func(string) bool) bool {
-	vs := values(obj, re)
-	return len(vs) > 0 && !slices.ContainsFunc(vs, same)
-}
-
-func refused(ref, key string) error {
-	return fmt.Errorf("%s cannot be read and holds a link to %s; not linking it again", ref, key)
+	return other
 }
 
 // checkDamagedLink refuses the link want when a damaged log may hold it. Its
-// lines may not parse, so this is a text match, judged per log. An object with a
-// "key" of want.Key that names another kind, host or project (compared as
-// store.Linked does) does not refuse. One with no project, closed on its line
-// (as a report record), refuses only if the log has no such other object. Any
-// other refuses.
+// lines may not parse, so this is a text match, line by line: a "key" of
+// want.Key counts unless the text of its object names another kind, host or
+// project, compared as store.Linked does. What cannot be read refuses.
 func checkDamagedLink(want store.External, damaged []taskLog) error {
 	quoted, err := json.Marshal(want.Key)
 	if err != nil {
@@ -302,7 +293,6 @@ func checkDamagedLink(want store.External, damaged []taskLog) error {
 		return fmt.Errorf("link %s: %w", want.Key, err)
 	}
 	for _, l := range damaged {
-		bare, other := false, false
 		for _, line := range bytes.Split(l.raw, []byte("\n")) {
 			for _, at := range re.FindAllIndex(line, -1) {
 				// From the brace before the key to the next one after it, so
@@ -313,20 +303,13 @@ func checkDamagedLink(want store.External, damaged []taskLog) error {
 					end = at[1] + i
 				}
 				obj := line[start:end]
-				switch {
-				case namesOther(obj, kindName, func(v string) bool { return v == want.Kind }) ||
+				if namesOther(obj, kindName, func(v string) bool { return v == want.Kind }) ||
 					namesOther(obj, hostName, func(v string) bool { return strings.EqualFold(v, want.Host) }) ||
-					namesOther(obj, projectName, func(v string) bool { return strings.EqualFold(v, want.Project) }):
-					other = true
-				case len(values(obj, projectName)) == 0 && bytes.IndexByte(line[at[1]:], '}') >= 0:
-					bare = true
-				default:
-					return refused(l.ref, want.Key)
+					namesOther(obj, projectName, func(v string) bool { return strings.EqualFold(v, want.Project) }) {
+					continue
 				}
+				return fmt.Errorf("%s cannot be read and holds a link to %s; not linking it again", l.ref, want.Key)
 			}
-		}
-		if bare && !other {
-			return refused(l.ref, want.Key)
 		}
 	}
 	return nil

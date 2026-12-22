@@ -353,26 +353,3 @@ func TestAuditB3PushPastSameNumberInAnotherProject(t *testing.T) {
 		t.Fatalf("second push %+v, created %d", out, len(e.fk.Created))
 	}
 }
-
-// A report record names no project, so it does not stop a push past the same
-// number in another project.
-func TestAuditB3PushPastReportedIssueOfAnotherProject(t *testing.T) {
-	e := newPushEnv(t, pushCaps)
-	held := e.task("held", "")
-	e.runOK("tracker", "push", held)
-	key := e.linkOf(held).Key
-	ref := gitref.TasksPrefix + e.ids["held"]
-	log := gitc(t, e.repo, "cat-file", "blob", ref+":"+gitref.LogFile)
-	log = strings.ReplaceAll(log, `"project":"acme/rig"`, `"project":"acme/other"`)
-	report := `{"v":1,"kind":"tracker.report","data":{"kind":"github","key":"` + key + `"}}`
-	e.setLog(ref, "{broken "+log+"\n"+report+"\n")
-
-	e.fk = trackertest.New(pushCaps, nil, nil)
-	e.fk.Types = pushTypes
-	e.tr = e.fk
-	other := e.task("fresh", "")
-	e.runOK("tracker", "push", other)
-	if x := e.linkOf(other); x == nil || x.Key != key {
-		t.Fatalf("link %+v, want %s", x, key)
-	}
-}
