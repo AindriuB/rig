@@ -1968,3 +1968,162 @@ func TestTrackerPushAuditD1SnapshotMatchesOwned(t *testing.T) {
 		quiet(t, e, short)
 	})
 }
+
+// jiraMappedEnv is mappedEnv on a jira that takes acceptance.
+func jiraMappedEnv(t *testing.T) *pushEnv {
+	t.Helper()
+	e := &pushEnv{trkEnv: newTrkEnv(t, map[string]any{"kind": "jira", "url": "https://acme.example.com", "project": "RIG",
+		"jira": map[string]any{"acceptanceField": "customfield_10020"}})}
+	_ = e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "t"})
+	e.envVars["RIG_WORKFLOW"] = mappedWorkflow(t)
+	e.fk = trackertest.New(pushCaps, nil, nil)
+	e.fk.Types = pushTypes
+	e.tr = e.fk
+	return e
+}
+
+// foundAfterFailure fails a push after its intent, sets field on the task,
+// then retries against a tracker holding the issue the first push made.
+func (e *pushEnv) foundAfterFailure(t *testing.T, key, field string, holds func(*tracker.Issue)) string {
+	t.Helper()
+	short := e.task("epic", "")
+	e.fk.FailCreateN = 1
+	e.pushJSON(t, 2, short)
+	if code := e.run("task", "set", short, "--field", field); code != 0 {
+		t.Fatalf("set: %d %s", code, e.err.String())
+	}
+	made := issue(key, "Title epic")
+	made.Description, made.Type = "Body epic", "Epic"
+	made.Labels = []string{e.marker("epic")}
+	holds(&made)
+	e.fk = trackertest.New(pushCaps, []tracker.Issue{made}, nil)
+	e.fk.Types = pushTypes
+	e.tr = e.fk
+	if got := statusOf(t, e.pushJSON(t, 0, short)); got != "linked" {
+		t.Fatalf("status %q", got)
+	}
+	return short
+}
+
+// AC4: on the found-by-marker path, sent is what the found issue holds.
+func TestTrackerPushAuditD1FoundOwnsWhatTheIssueHolds(t *testing.T) {
+	check := func(t *testing.T, e *pushEnv, short, name string, owned bool, want string) {
+		t.Helper()
+		if got := e.linkOf(short).Owned; slices.Contains(got, name) != owned {
+			t.Fatalf("owned %v", got)
+		}
+		e.refreshRowOf(t, short)
+		if got, _ := json.Marshal(e.fieldsOf(short)[name]); string(got) != want {
+			t.Fatalf("%s = %s", name, got)
+		}
+	}
+	t.Run("acceptance the issue lacks", func(t *testing.T) {
+		e := jiraMappedEnv(t)
+		short := e.foundAfterFailure(t, "RIG-7", "ac=one", func(*tracker.Issue) {})
+		check(t, e, short, "ac", false, `["one"]`)
+	})
+	t.Run("acceptance the issue holds", func(t *testing.T) {
+		e := jiraMappedEnv(t)
+		short := e.foundAfterFailure(t, "RIG-7", "ac=one", func(is *tracker.Issue) { is.Acceptance = []string{"one"} })
+		check(t, e, short, "ac", true, `["one"]`)
+	})
+	t.Run("type the issue does not have", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.foundAfterFailure(t, "77", "type=Bug", func(*tracker.Issue) {})
+		check(t, e, short, "type", false, `"Bug"`)
+	})
+}
+
+// duringCreate runs do while the create is in flight.
+type duringCreate struct {
+	*trackertest.Tracker
+	do func()
+}
+
+func (d duringCreate) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
+	d.do()
+	return d.Tracker.Create(ctx, ni)
+}
+
+// AC1, AC4: owned is computed from the task as it is when the link is
+// recorded, and a type is sent only if the task still holds it.
+func TestTrackerPushAuditD1SetDuringCreate(t *testing.T) {
+	for _, c := range []struct{ name, field, value string }{
+		{"unsent field", "prio", "high"},
+		{"type changed", "type", "Bug"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := mappedEnv(t)
+			short := e.task("epic", "")
+			e.tr = duringCreate{e.fk, func() {
+				if code := e.run("task", "set", short, "--field", c.field+"="+c.value); code != 0 {
+					t.Errorf("set: %d %s", code, e.err.String())
+				}
+				e.out.Reset() // the hook's own output is not the push's
+			}}
+			e.pushJSON(t, 0, short)
+			if got := e.linkOf(short).Owned; slices.Contains(got, c.field) {
+				t.Fatalf("owned %v", got)
+			}
+			e.refreshRowOf(t, short)
+			if got := e.fieldsOf(short)[c.field]; got != c.value {
+				t.Fatalf("%s = %v", c.field, got)
+			}
+		})
+	}
+}
+
+// lowerTypes returns issue types in lower case, as GitLab does.
+type lowerTypes struct{ *trackertest.Tracker }
+
+func (l lowerTypes) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
+	is, err := l.Tracker.Create(ctx, ni)
+	is.Type = strings.ToLower(is.Type)
+	return is, err
+}
+
+func (l lowerTypes) Issue(ctx context.Context, key string) (tracker.Issue, error) {
+	is, err := l.Tracker.Issue(ctx, key)
+	is.Type = strings.ToLower(is.Type)
+	return is, err
+}
+
+func (l lowerTypes) Search(ctx context.Context, q tracker.Query) ([]tracker.IssueRef, error) {
+	refs, err := l.Tracker.Search(ctx, q)
+	for i := range refs {
+		refs[i].Type = strings.ToLower(refs[i].Type)
+	}
+	return refs, err
+}
+
+// AC9: a type push wrote from tracker.push.levels is accepted again, in any
+// letter case, and sent in the workflow's spelling.
+func TestTrackerPushAuditD1RepushesLevelType(t *testing.T) {
+	for _, c := range []struct {
+		name, written string
+		lower         bool
+	}{{"as sent", "Epic", false}, {"lower case", "epic", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := mappedEnv(t)
+			if c.lower {
+				e.tr = lowerTypes{e.fk}
+			}
+			short := e.task("epic", "")
+			e.pushJSON(t, 0, short)
+			if got := e.fieldsOf(short)["type"]; got != c.written {
+				t.Fatalf("type %v", got)
+			}
+			if code := e.run("task", "unlink", short); code != 0 {
+				t.Fatalf("unlink: %d %s", code, e.err.String())
+			}
+			var dry pushJSON
+			if code := e.json(&dry, "tracker", "push", short, "--dry-run"); code != 0 || len(dry.Pushed) != 1 || dry.Pushed[0].Payload["type"] != "Epic" {
+				t.Fatalf("dry run: %d %s %+v", code, e.err.String(), dry)
+			}
+			e.pushJSON(t, 0, short)
+			if !slices.Contains(e.linkOf(short).Owned, "type") {
+				t.Fatalf("owned %v", e.linkOf(short).Owned)
+			}
+		})
+	}
+}
