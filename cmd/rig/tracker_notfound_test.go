@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -75,5 +78,60 @@ func TestAuditD5RefreshWrongJiraPath(t *testing.T) {
 				t.Fatalf("wrong path: exit %d %v: %s", code, got, e.err.String())
 			}
 		})
+	}
+}
+
+// AC6: behind a proxy that answers a bare 404 every task fails; only GitLab's
+// own 404 for an issue is gone.
+func TestAuditD5RefreshGitLabBare404(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stub glab is a shell script")
+	}
+	bin := t.TempDir()
+	script := `#!/bin/sh
+dir=$(dirname "$0")
+if [ -f "$dir/proxy" ]; then echo 'glab: HTTP 404' >&2; exit 1; fi
+case "$*" in
+*graphql) cat >/dev/null; echo '{"data":{"project":{"workItemTypes":{"nodes":[]}}}}' ;;
+*/issues/2) if [ -f "$dir/deleted" ]; then echo '{"message":"404 Not found"}'; echo 'glab: 404 Not found (HTTP 404)' >&2; exit 1; fi
+  echo '{"iid":2,"title":"two","state":"opened"}' ;;
+*/issues/1) echo '{"iid":1,"title":"one","state":"opened"}' ;;
+*) echo "stub: unexpected: $*" >&2; exit 99 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "glab"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	e := newTrkEnv(t, map[string]any{"kind": "gitlab", "url": "https://gitlab.com", "project": "grp/proj"})
+	e.a.tracker = nil // the real adapter, over the stub glab
+	for _, key := range []string{"1", "2"} {
+		if code := e.run("tracker", "pull", key); code != 0 {
+			t.Fatalf("pull %s: exit %d: %s", key, code, e.err.String())
+		}
+	}
+	statuses := func() (int, []string) {
+		var out refreshed
+		code := e.json(&out, "tracker", "refresh", "--all")
+		var got []string
+		for _, r := range out.Tasks {
+			got = append(got, r.Status)
+		}
+		slices.Sort(got)
+		return code, got
+	}
+	flag := func(name string) {
+		if err := os.WriteFile(filepath.Join(bin, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	flag("deleted")
+	if code, got := statuses(); code != 0 || !slices.Equal(got, []string{"gone", "unchanged"}) {
+		t.Fatalf("one deleted issue: exit %d %v: %s", code, got, e.err.String())
+	}
+	flag("proxy")
+	if code, got := statuses(); code != 2 || !slices.Equal(got, []string{"error", "error"}) {
+		t.Fatalf("bare 404: exit %d %v: %s", code, got, e.err.String())
 	}
 }

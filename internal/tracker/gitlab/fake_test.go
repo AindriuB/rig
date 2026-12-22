@@ -57,6 +57,13 @@ type fakeState struct {
 	Foreign []fakeIssue `json:"foreign"`
 	// Stderr, when set, is what every call prints before it exits 1.
 	Stderr string `json:"stderr"`
+	// Fail maps an endpoint to the answer every call to it gets.
+	Fail map[string]fakeFailure `json:"fail"`
+}
+
+type fakeFailure struct {
+	Stdout string `json:"stdout"`
+	Stderr string `json:"stderr"`
 }
 
 type fakeCall struct {
@@ -146,8 +153,12 @@ func fakeGlab(dir string, args []string) int {
 	if st.Stderr != "" {
 		return fail(st.Stderr)
 	}
+	if a, ok := st.Fail[endpoint]; ok {
+		fmt.Println(a.Stdout)
+		return fail(a.Stderr)
+	}
 	if st.NoAuth {
-		return fail("glab: 401 Unauthorized")
+		return fail("glab: 401 Unauthorized (HTTP 401)")
 	}
 	base := "projects/" + url.PathEscape(fakeProject) + "/issues"
 	switch {
@@ -199,7 +210,8 @@ func fakeGlab(dir string, args []string) int {
 		iidStr, sub, _ := strings.Cut(rest, "/")
 		iid, err := strconv.ParseInt(iidStr, 10, 64)
 		if err != nil || find(iid) == nil {
-			return fail("glab: 404 Not Found")
+			fmt.Println(`{"message":"404 Not found"}`)
+			return fail("glab: 404 Not found (HTTP 404)")
 		}
 		is := find(iid)
 		switch {
