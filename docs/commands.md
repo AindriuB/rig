@@ -178,7 +178,7 @@ rig pr wait                               Wait for CI on a pull request or run t
 | `rig push <task\|branch>` | Pushes one branch to `origin`. A task resolves to its branch: a task in the store (by slug, short id or id) to `task/<slug>` when a task file `<slug>.md` exists, else to the branch recorded on the task, a task file named exactly `<task>.md` to `task/<task>`, and last the old prefix lookup, so `07` still resolves to `task/07-<slug>`. A literal branch name is pushed as it is. | 0 pushed; 1 the push failed; 2 refused, git never ran |
 | `rig pr view`, `checks`, `list` | Prints pull requests and their CI state in one neutral form. | 0; 2 on any error |
 | `rig pr open` | Opens a pull request for a branch that is already pushed. It never pushes. | 0; 2 on any error |
-| `rig pr wait` | Blocks until a pull request's checks, or one CI run, finish. | 0 green; 1 red; 2 error or timeout |
+| `rig pr wait` | Blocks until a pull request's checks, or one CI run, finish. A pull request with no checks yet is waited on for up to three minutes for them to appear. | 0 green; 1 red; 2 error or timeout |
 
 ## Tracker
 
