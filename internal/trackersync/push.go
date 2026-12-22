@@ -425,7 +425,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 				if caps.Parent {
 					attach = parentKey
 				}
-				if err := pushRecord(ctx, in, s, found, found.Rev != "", "", attach); err != nil {
+				if err := pushRecord(ctx, in, s, payloadOf(s, parentKey), found, found.Rev != "", "", attach); err != nil {
 					stop(i, s, "found %s but could not link it: %v", found.Key, err)
 					break
 				}
@@ -465,7 +465,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 				stop(i, s, "%v", err)
 				break
 			}
-			if err := pushRecord(ctx, in, s, issue, issue.Rev != "", "", parentKey); err != nil {
+			if err := pushRecord(ctx, in, s, ni, issue, issue.Rev != "", "", parentKey); err != nil {
 				stop(i, s, "created %s (%v) but could not link it: %v", issue.Key, cerr, err)
 				break
 			}
@@ -483,7 +483,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 			stop(i, s, "%v", err)
 			break
 		}
-		if err := pushRecord(ctx, in, s, issue, true, parentKey, ""); err != nil {
+		if err := pushRecord(ctx, in, s, ni, issue, true, parentKey, ""); err != nil {
 			stop(i, s, "created %s but could not link it: %v; a re-run finds it by %s", issue.Key, err, s.marker)
 			break
 		}

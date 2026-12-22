@@ -7,25 +7,85 @@ import (
 	"strings"
 
 	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/task"
 	"github.com/AindriuB/rig/internal/tracker"
+	"github.com/AindriuB/rig/internal/workflow"
 )
 
+// ownedAfterPush is the mapped fields the tracker owns on a new link: all but
+// those push did not send and the task has a value for, which a refresh would
+// otherwise overwrite.
+func ownedAfterPush(wf *workflow.Workflow, t store.Task, sent tracker.NewIssue) []string {
+	var owned []string
+	for _, name := range wf.OwnedFields() {
+		attr, _ := wf.AttributeFor(name)
+		v := task.CurrentValue(t, name)
+		var wasSent bool
+		switch attr {
+		case workflow.AttrTitle:
+			wasSent = name == "title"
+		case workflow.AttrDescription:
+			wasSent = name == "body"
+		case workflow.AttrAcceptance:
+			wasSent = len(sent.Acceptance) > 0
+		case workflow.AttrType:
+			wasSent = sent.Type != "" && task.SameValue(v, sent.Type)
+		}
+		if wasSent || isEmpty(v) {
+			owned = append(owned, name)
+		}
+	}
+	return owned
+}
+
+func isEmpty(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return x == ""
+	case []string:
+		return len(x) == 0
+	case []any:
+		return len(x) == 0
+	}
+	return false
+}
+
+// snapshotEvents is the tracker-sync snapshot of the owned fields, preceded by
+// a field event for each one the task has empty, so that a refresh of an
+// unchanged issue writes nothing.
+func snapshotEvents(in *Input, t store.Task, issue tracker.Issue, owned []string) ([]store.Event, error) {
+	values := in.OwnedValues(in.Workflow, issue, owned)
+	var events []store.Event
+	for _, name := range owned {
+		v, ok := values[name]
+		cur := task.CurrentValue(t, name)
+		if !ok || name == "title" || name == "body" || !isEmpty(cur) || task.SameValue(cur, v) {
+			continue
+		}
+		ev, err := store.NewEvent(store.KindField, store.FieldData{Name: name, Value: v})
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, ev)
+	}
+	sync, err := store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{Rev: issue.Rev, Values: values})
+	if err != nil {
+		return nil, err
+	}
+	return append(events, sync), nil
+}
+
 // pushRecord links the task to the issue and, with snapshot, records the
-// tracker-sync snapshot with the issue's revision, in one write. parentKey is
+// tracker-sync snapshot with the issue's revision, in one write. sent is what
+// push sends for the task. parentKey is
 // recorded only when the parent link is known complete; attach is the parent
 // a create tried and failed to attach to.
-func pushRecord(ctx context.Context, in *Input, s *pushStep, issue tracker.Issue, snapshot bool, parentKey, attach string) error {
-	owned := in.Workflow.OwnedFields()
+func pushRecord(ctx context.Context, in *Input, s *pushStep, sent tracker.NewIssue, issue tracker.Issue, snapshot bool, parentKey, attach string) error {
 	typ := issue.Type
 	if typ == "" {
 		typ = s.typ
-	}
-	link, err := store.NewEvent(store.KindExternal, store.ExternalData{
-		Kind: in.Link.Kind, Host: in.Link.Host, Project: in.Link.Project, Key: issue.Key,
-		URL: issue.URL, Type: typ, Owned: owned, ParentKey: parentKey,
-	})
-	if err != nil {
-		return err
 	}
 	// The keyed record follows the link in the same update: it marks the link
 	// as push's own, and with Parent sets ParentKey on fold.
@@ -36,17 +96,27 @@ func pushRecord(ctx context.Context, in *Input, s *pushStep, issue tracker.Issue
 	if err != nil {
 		return err
 	}
-	events := []store.Event{link, rec}
-	if snapshot {
-		sync, err := store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{Rev: issue.Rev, Values: in.OwnedValues(in.Workflow, issue, owned)})
-		if err != nil {
-			return err
-		}
-		events = append(events, sync)
-	}
 	_, err = in.Store.Update(ctx, s.task.ID, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
 		if cur.External != nil {
 			return nil, errors.New("the task was linked during the push")
+		}
+		// Owned comes from the current task: a value set during the create
+		// must not be given to the tracker.
+		owned := ownedAfterPush(in.Workflow, cur, sent)
+		link, err := store.NewEvent(store.KindExternal, store.ExternalData{
+			Kind: in.Link.Kind, Host: in.Link.Host, Project: in.Link.Project, Key: issue.Key,
+			URL: issue.URL, Type: typ, Owned: owned, ParentKey: parentKey,
+		})
+		if err != nil {
+			return nil, err
+		}
+		events := []store.Event{link, rec}
+		if snapshot {
+			more, err := snapshotEvents(in, cur, issue, owned)
+			if err != nil {
+				return nil, err
+			}
+			events = append(events, more...)
 		}
 		return events, nil
 	})
@@ -111,11 +181,11 @@ func pushResume(ctx context.Context, in *Input, s *pushStep, cur store.Task) (st
 		}
 		events := []store.Event{rec}
 		if c.External.SyncedAt.IsZero() && issue.Rev != "" {
-			sync, err := store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{Rev: issue.Rev, Values: in.OwnedValues(in.Workflow, issue, in.Workflow.OwnedFields())})
+			more, err := snapshotEvents(in, c, issue, c.External.Owned)
 			if err != nil {
 				return nil, err
 			}
-			events = append(events, sync)
+			events = append(events, more...)
 		}
 		return events, nil
 	})
