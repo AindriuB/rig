@@ -385,7 +385,8 @@ func (s *Store) CreateTaskEvent(ctx context.Context, n store.NewTask) (store.Tas
 		return store.Task{}, store.Event{}, err
 	}
 	if s.opts.Once != "" {
-		for _, l := range logs {
+		// Damaged logs too: a retried create must not make a second task.
+		for _, l := range slices.Concat(logs, damaged) {
 			if len(l.events) > 0 && store.HasOnce(l.events[:1], s.opts.Once) {
 				return store.Task{}, store.Event{}, store.ErrRepeat
 			}
