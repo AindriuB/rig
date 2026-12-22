@@ -2052,6 +2052,74 @@ func TestTrackerPushAuditD1FoundOwnsTitleAndBody(t *testing.T) {
 	}
 }
 
+// AC2: a mapped field holding an empty string or list counts as empty.
+func TestTrackerPushAuditD1OwnsBlankFields(t *testing.T) {
+	e := mappedEnv(t)
+	short := e.task("epic", "", "ac=", "prio=", "tags=")
+	e.pushJSON(t, 0, short)
+	if got := strings.Join(e.linkOf(short).Owned, ","); got != "ac,body,prio,tags,title,type,who" {
+		t.Fatalf("owned %s", got)
+	}
+}
+
+// reworded is a tracker that answers a create with acceptance in its own form.
+type reworded struct{ *trackertest.Tracker }
+
+func (r reworded) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
+	is, err := r.Tracker.Create(ctx, ni)
+	is.Acceptance = []string{"reworded"}
+	return is, err
+}
+
+// AC5: push leaves a task's acceptance alone when the tracker rewords it.
+func TestTrackerPushAuditD1KeepsSentAcceptance(t *testing.T) {
+	e := jiraMappedEnv(t)
+	e.tr = reworded{e.fk}
+	short := e.task("epic", "", "ac=one")
+	e.pushJSON(t, 0, short)
+	if got, _ := json.Marshal(e.fieldsOf(short)["ac"]); string(got) != `["one"]` {
+		t.Fatalf("ac = %s", got)
+	}
+}
+
+// AC7: with no map, linking a found issue writes no field event for an empty body.
+func TestTrackerPushAuditD1UnmappedWritesNoBody(t *testing.T) {
+	e := newPushEnv(t, pushCaps)
+	short := e.task("epic", "")
+	if code := e.run("task", "set", short, "--field", "body="); code != 0 {
+		t.Fatalf("set: %d %s", code, e.err.String())
+	}
+	e.fk.FailCreateN = 1
+	e.pushJSON(t, 2, short)
+	made := issue("77", "Title epic")
+	made.Description, made.Rev = "from the tracker", "r1"
+	made.Labels = []string{e.marker("epic")}
+	e.fk = trackertest.New(pushCaps, []tracker.Issue{made}, nil)
+	e.fk.Types = pushTypes
+	e.tr = e.fk
+	n := len(e.taskEvents(short))
+	e.pushJSON(t, 0, short)
+	for _, ev := range e.taskEvents(short)[n:] {
+		if ev.Kind == store.KindField {
+			t.Fatalf("field event %s", ev.Data)
+		}
+	}
+}
+
+// AC9: a type in neither list is refused, with or without a tracker section.
+func TestTrackerPushAuditD1RefusesUnlistedType(t *testing.T) {
+	for _, levels := range []string{`["Epic"]`, ""} {
+		e := newPushEnv(t, pushCaps)
+		e.envVars["RIG_WORKFLOW"] = pushWorkflow(t, levels)
+		short := e.task("epic", "", "type=Story")
+		e.err.Reset()
+		if code := e.run("tracker", "push", short); code != 1 || len(e.fk.Created) != 0 ||
+			!strings.Contains(e.err.String(), `type "Story" is not in tracker.push.types`) {
+			t.Fatalf("levels %q: exit %d, creates %d: %s", levels, code, len(e.fk.Created), e.err.String())
+		}
+	}
+}
+
 // duringCreate runs do while the create is in flight.
 type duringCreate struct {
 	*trackertest.Tracker
