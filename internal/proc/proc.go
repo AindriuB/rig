@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -28,7 +29,8 @@ var ErrTimeout = errors.New("timed out")
 // ErrNotFound reports that the program is not on PATH.
 var ErrNotFound = errors.New("not found on PATH")
 
-// maxOutput caps each captured stream. Output past the cap is dropped.
+// maxOutput caps each captured stream. Output past the cap is dropped and the
+// Result says so.
 const maxOutput = 64 << 20
 
 // waitDelay is how long Run waits for output pipes to close after the program
@@ -61,6 +63,9 @@ type Options struct {
 	// Stdout and Stderr redirect Interactive's output; Run ignores them.
 	Stdout io.Writer
 	Stderr io.Writer
+	// AllStdout makes Run keep all of stdout, however large, for a caller that
+	// cannot work from part of it.
+	AllStdout bool
 }
 
 // Result is what a finished program left behind.
@@ -68,6 +73,9 @@ type Result struct {
 	Stdout []byte
 	Stderr []byte
 	Code   int
+	// StdoutTruncated and StderrTruncated report output dropped past the cap.
+	StdoutTruncated bool
+	StderrTruncated bool
 }
 
 // ExitError reports a program that ran and exited non-zero.
@@ -82,9 +90,11 @@ func (e *ExitError) Error() string {
 }
 
 // Run starts name with args and waits for it. A non-zero exit returns the
-// captured output and an *ExitError; a passed deadline returns ErrTimeout.
+// captured output and an *ExitError; a deadline that passes while the program
+// is still running returns ErrTimeout. A program that had already exited is
+// judged by its exit status, even if something it started still holds a pipe.
 func Run(ctx context.Context, o Options, name string, args ...string) (Result, error) {
-	path, err := exec.LookPath(name)
+	path, err := lookPath(o.Dir, name)
 	if err != nil {
 		return Result{}, fmt.Errorf("%s %w", name, ErrNotFound)
 	}
@@ -97,24 +107,33 @@ func Run(ctx context.Context, o Options, name string, args ...string) (Result, e
 	cmd.Dir = o.Dir
 	cmd.Env = buildEnv(o, os.Environ())
 	cmd.Stdin = o.Stdin
-	stdout, stderr := &capped{}, &capped{}
+	stdout, stderr := &capped{unlimited: o.AllStdout}, &capped{}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = waitDelay + o.Grace
 	afterStart, done := killTree(cmd, o)
 	defer done()
+	// Cancel runs only while the program is still running.
+	cut, kill := false, cmd.Cancel
+	cmd.Cancel = func() error {
+		cut = true
+		return kill()
+	}
 
 	if err = cmd.Start(); err == nil {
 		afterStart()
 		err = cmd.Wait()
 	}
-	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes()}
+	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes(),
+		StdoutTruncated: stdout.dropped, StderrTruncated: stderr.dropped}
 	if cmd.ProcessState != nil {
 		res.Code = cmd.ProcessState.ExitCode()
 	}
+	// The context ended the run only if it stopped the program or its start.
+	ended := cut || cmd.ProcessState == nil
 	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case ended && errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return res, fmt.Errorf("%s %w", name, ErrTimeout)
-	case ctx.Err() != nil:
+	case ended && ctx.Err() != nil:
 		return res, ctx.Err()
 	case err == nil:
 		return res, nil
@@ -281,11 +300,35 @@ func isTokenVar(kv string) bool {
 	return len(name) > len("RIG__TOKEN") && strings.HasPrefix(name, "RIG_") && strings.HasSuffix(name, "_TOKEN")
 }
 
-type capped struct{ buf bytes.Buffer }
+// lookPath is exec.LookPath, except that a relative name with a separator is
+// looked up from dir, where the program will start, not from rig's folder.
+func lookPath(dir, name string) (string, error) {
+	// A rooted or volume-qualified name (Windows) is not relative to dir.
+	if dir != "" && filepath.Base(name) != name && !filepath.IsAbs(name) &&
+		filepath.VolumeName(name) == "" && !os.IsPathSeparator(name[0]) {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return "", err
+		}
+		name = filepath.Join(abs, name)
+	}
+	return exec.LookPath(name)
+}
+
+type capped struct {
+	buf       bytes.Buffer
+	unlimited bool
+	dropped   bool
+}
 
 func (c *capped) Write(p []byte) (int, error) {
-	if room := maxOutput - c.buf.Len(); room > 0 {
-		c.buf.Write(p[:min(room, len(p))])
+	keep := len(p)
+	if !c.unlimited {
+		keep = max(0, min(keep, maxOutput-c.buf.Len()))
+	}
+	c.buf.Write(p[:keep])
+	if keep < len(p) {
+		c.dropped = true
 	}
 	return len(p), nil
 }

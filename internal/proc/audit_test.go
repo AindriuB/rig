@@ -100,3 +100,15 @@ func TestAuditC2ExitCodeWithPipeHeldPastDeadline(t *testing.T) {
 		t.Fatalf("err = %v, want exit 3", err)
 	}
 }
+
+func TestRunReportsDroppedOutput(t *testing.T) {
+	over := strconv.Itoa(maxOutput + 1)
+	res, err := Run(context.Background(), Options{}, "head", "-c", over, "/dev/zero")
+	if err != nil || len(res.Stdout) != maxOutput || !res.StdoutTruncated || res.StderrTruncated {
+		t.Fatalf("stdout: %d bytes, truncated %v/%v, %v", len(res.Stdout), res.StdoutTruncated, res.StderrTruncated, err)
+	}
+	res, err = Run(context.Background(), Options{}, "sh", "-c", "head -c "+over+" /dev/zero >&2")
+	if err != nil || len(res.Stderr) != maxOutput || !res.StderrTruncated || res.StdoutTruncated {
+		t.Fatalf("stderr: %d bytes, truncated %v/%v, %v", len(res.Stderr), res.StdoutTruncated, res.StderrTruncated, err)
+	}
+}
