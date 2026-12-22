@@ -2127,3 +2127,87 @@ func TestTrackerPushAuditD1RepushesLevelType(t *testing.T) {
 		})
 	}
 }
+
+// quietRefresh fails unless a refresh reports unchanged and writes no event.
+func (e *pushEnv) quietRefresh(t *testing.T, short string) {
+	t.Helper()
+	n := len(e.taskEvents(short))
+	if r := e.refreshRowOf(t, short); r.Status != "unchanged" || len(e.taskEvents(short)) != n {
+		t.Fatalf("refresh wrote: %+v", r)
+	}
+}
+
+func (e *pushEnv) wantOwnedType(t *testing.T, short, want string) {
+	t.Helper()
+	if got := e.linkOf(short).Owned; !slices.Contains(got, "type") {
+		t.Fatalf("owned %v", got)
+	}
+	if got := e.fieldsOf(short)["type"]; got != want {
+		t.Fatalf("type %v", got)
+	}
+}
+
+// AC9: an untyped child is levelled from a parent type in any letter case,
+// whether the parent is pushed in the same run or already linked.
+func TestTrackerPushAuditD1LevelsChildOfRespelledParent(t *testing.T) {
+	e := mappedEnv(t)
+	e.tr = lowerTypes{e.fk}
+	epic := e.task("epic", "")
+	e.pushJSON(t, 0, epic)
+	e.task("story", epic)
+	if code := e.run("tracker", "push", epic, "--tree"); code != 0 || len(e.fk.Created) != 2 || e.fk.Created[1].Type != "Story" {
+		t.Fatalf("linked parent: %d %s %+v", code, e.err.String(), e.fk.Created)
+	}
+
+	e = mappedEnv(t)
+	e.tr = lowerTypes{e.fk}
+	epic = e.task("epic", "", "type=epic")
+	e.task("story", epic)
+	if code := e.run("tracker", "push", epic, "--tree"); code != 0 || len(e.fk.Created) != 2 || e.fk.Created[1].Type != "Story" {
+		t.Fatalf("own type: %d %s %+v", code, e.err.String(), e.fk.Created)
+	}
+}
+
+// AC9: a child is not created at or above its parent's level, however the
+// tracker spells the parent's type.
+func TestTrackerPushAuditD1RefusesChildAtRespelledParentLevel(t *testing.T) {
+	e := mappedEnv(t)
+	e.tr = lowerTypes{e.fk}
+	epic := e.task("epic", "")
+	e.pushJSON(t, 0, epic)
+	child := e.task("story", epic, "type=Epic")
+	e.err.Reset()
+	if code := e.run("tracker", "push", child); code != 1 || len(e.fk.Created) != 1 ||
+		!strings.Contains(e.err.String(), "is not below its parent's type") {
+		t.Fatalf("exit %d, creates %d: %s", code, len(e.fk.Created), e.err.String())
+	}
+}
+
+// AC4, AC5: a type set by hand and sent in the workflow's spelling is owned,
+// and the task takes the spelling the tracker answers with.
+func TestTrackerPushAuditD1OwnsTypeSentInWorkflowSpelling(t *testing.T) {
+	e := mappedEnv(t)
+	short := e.task("epic", "", "type=epic")
+	e.pushJSON(t, 0, short)
+	e.wantOwnedType(t, short, "Epic")
+	e.quietRefresh(t, short)
+}
+
+// AC4, AC5: the same when the tracker answers in lower case, on a create and
+// on an issue found by its marker.
+func TestTrackerPushAuditD1TakesTrackerTypeSpelling(t *testing.T) {
+	t.Run("created", func(t *testing.T) {
+		e := mappedEnv(t)
+		e.tr = lowerTypes{e.fk}
+		short := e.task("bug", "", "type=Bug")
+		e.pushJSON(t, 0, short)
+		e.wantOwnedType(t, short, "bug")
+		e.quietRefresh(t, short)
+	})
+	t.Run("found", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.foundAfterFailure(t, "77", "type=Epic", func(is *tracker.Issue) { is.Type = "epic" })
+		e.wantOwnedType(t, short, "epic")
+		e.quietRefresh(t, short)
+	})
+}
