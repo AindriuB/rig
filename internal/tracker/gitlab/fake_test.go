@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -62,6 +63,8 @@ type fakeState struct {
 }
 
 type fakeFailure struct {
+	// Status is what --include reports; 0 prints no status line, as an older glab might.
+	Status int    `json:"status"`
 	Stdout string `json:"stdout"`
 	Stderr string `json:"stderr"`
 }
@@ -95,10 +98,12 @@ func fakeGlab(dir string, args []string) int {
 	stdin := ""
 	var fields []string
 	var endpoint, method string
-	var usesInput bool
+	var usesInput, include bool
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
 		case "api":
+		case "--include":
+			include = true
 		case "--hostname", "--header":
 			i++
 		case "-X":
@@ -148,12 +153,19 @@ func fakeGlab(dir string, args []string) int {
 		}
 		return ""
 	}
-	out := func(v any) int { b, _ := json.Marshal(v); fmt.Println(string(b)); return 0 }
+	// head is what --include puts on stdout before the body.
+	head := func(status int) {
+		if include && status != 0 {
+			fmt.Printf("HTTP/2.0 %d %s\nContent-Type: application/json\r\n\r\n", status, http.StatusText(status))
+		}
+	}
+	out := func(v any) int { head(200); b, _ := json.Marshal(v); fmt.Println(string(b)); return 0 }
 
 	if st.Stderr != "" {
 		return fail(st.Stderr)
 	}
 	if a, ok := st.Fail[endpoint]; ok {
+		head(a.Status)
 		fmt.Println(a.Stdout)
 		return fail(a.Stderr)
 	}

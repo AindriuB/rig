@@ -58,6 +58,11 @@ func TestAuditD5GitLabStatus(t *testing.T) {
 	}
 }
 
+// errorsBody is what glab 1.133.0 prints for an answer of only {"errors":[...]}.
+func errorsBody(status int) fakeFailure {
+	return fakeFailure{Status: status, Stdout: `{"errors":[{"message":"no"}]}`, Stderr: "glab: no"}
+}
+
 // A 404 means a missing issue only on the request that reads the issue; 401 and
 // 403 mean a failed login on any request.
 func TestAuditD5GitLabOtherRequests(t *testing.T) {
@@ -74,8 +79,17 @@ func TestAuditD5GitLabOtherRequests(t *testing.T) {
 			func(tr *Tracker) error { return issue(tr, "1") }, nil},
 		{"graphql, GitLab's 404", "graphql", fakeFailure{Stderr: gone},
 			func(tr *Tracker) error { return issue(tr, "1") }, nil},
-		{"graphql errors body", "graphql", fakeFailure{Stdout: `{"errors":[{"message":"no"}]}`, Stderr: gone},
+		// glab reports no status for an errors-only body; --include does.
+		{"graphql errors body, 404", "graphql", errorsBody(404),
 			func(tr *Tracker) error { return issue(tr, "epic-1") }, nil},
+		{"graphql errors body, 401", "graphql", errorsBody(401),
+			func(tr *Tracker) error { return issue(tr, "epic-1") }, tracker.ErrAuth},
+		{"graphql errors body, 403", "graphql", errorsBody(403),
+			func(tr *Tracker) error { return issue(tr, "epic-1") }, tracker.ErrAuth},
+		{"graphql errors body, 200", "graphql", errorsBody(200),
+			func(tr *Tracker) error { return issue(tr, "epic-1") }, tracker.ErrNotFound},
+		{"issue errors body, 401", project + "/issues/1", errorsBody(401),
+			func(tr *Tracker) error { return issue(tr, "1") }, tracker.ErrAuth},
 		{"project lookup", project, fakeFailure{Stderr: gone},
 			func(tr *Tracker) error { return issue(tr, "1") }, nil},
 		{"note post", project + "/issues/1/notes", fakeFailure{Stderr: gone},
