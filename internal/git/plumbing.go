@@ -24,12 +24,18 @@ var plumbingEnv = []string{
 
 // runIn is run with data on stdin and extra environment.
 func (r Repo) runIn(ctx context.Context, stdin []byte, extraEnv []string, args ...string) (proc.Result, error) {
+	return r.runOpts(ctx, proc.Options{}, stdin, extraEnv, args...)
+}
+
+// runOpts is runIn starting from the given options.
+func (r Repo) runOpts(ctx context.Context, o proc.Options, stdin []byte, extraEnv []string, args ...string) (proc.Result, error) {
 	full := args
 	if r.Dir != "" {
 		full = append([]string{"-C", r.Dir}, args...)
 	}
-	e := append(append([]string{}, env...), extraEnv...)
-	return proc.Run(ctx, proc.Options{Env: e, Timeout: queryTimeout, Stdin: bytes.NewReader(stdin)}, "git", full...)
+	o.Env = append(append([]string{}, env...), extraEnv...)
+	o.Timeout, o.Stdin = queryTimeout, bytes.NewReader(stdin)
+	return proc.Run(ctx, o, "git", full...)
 }
 
 func (r Repo) outIn(ctx context.Context, stdin []byte, extraEnv []string, args ...string) (string, error) {
@@ -173,7 +179,8 @@ func (r Repo) ReadBlobs(ctx context.Context, specs []string) ([]Blob, error) {
 		}
 	}
 	args := []string{"cat-file", "--batch"}
-	res, err := r.runIn(ctx, []byte(strings.Join(specs, "\n")+"\n"), nil, args...)
+	// The store needs every log whole, so the output cap does not apply.
+	res, err := r.runOpts(ctx, proc.Options{AllStdout: true}, []byte(strings.Join(specs, "\n")+"\n"), nil, args...)
 	if err != nil {
 		return nil, wrap(args, res, err)
 	}
