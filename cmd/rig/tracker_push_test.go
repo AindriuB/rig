@@ -2032,6 +2032,11 @@ func TestTrackerPushAuditD1FoundOwnsWhatTheIssueHolds(t *testing.T) {
 		short := e.foundAfterFailure(t, "77", "type=Bug", func(*tracker.Issue) {})
 		check(t, e, short, "type", false, `"Bug"`)
 	})
+	t.Run("other attribute in another case", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.foundAfterFailure(t, "77", "prio=high", func(is *tracker.Issue) { is.Priority = "High" })
+		check(t, e, short, "prio", false, `"high"`)
+	})
 }
 
 // duringCreate runs do while the create is in flight.
