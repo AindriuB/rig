@@ -1782,3 +1782,189 @@ func TestTrackerPushResumeSurvivesRefreshDuringAttach(t *testing.T) {
 		t.Fatalf("link %+v", x)
 	}
 }
+
+// mappedWorkflow maps a field for every attribute beyond title and body.
+func mappedWorkflow(t *testing.T) string {
+	t.Helper()
+	wf := `{
+  "name": "pw", "version": 1, "initial": "todo",
+  "states": {"todo": {"action": "start"}, "done": {"final": true}},
+  "transitions": [{"from": "todo", "to": "done"}],
+  "fields": {"ac": {"type": "list"}, "tags": {"type": "list"}, "prio": {"type": "string"},
+    "who": {"type": "string"}, "type": {"type": "string"}},
+  "tracker": {"push": {"levels": ["Epic", "Story"], "types": ["Bug"]},
+    "map": {"title": "title", "body": "description", "ac": "acceptance", "tags": "labels",
+      "prio": "priority", "who": "assignee", "type": "type"}}
+}`
+	path := filepath.Join(t.TempDir(), "mapped.json")
+	if err := os.WriteFile(path, []byte(wf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func mappedEnv(t *testing.T) *pushEnv {
+	t.Helper()
+	e := newPushEnv(t, pushCaps)
+	e.envVars["RIG_WORKFLOW"] = mappedWorkflow(t)
+	return e
+}
+
+var unsentFields = []string{"ac=one,two", "prio=high", "tags=x,y"}
+
+// assigns is the fake tracker once a person has set the assignee on issues.
+type assigns struct {
+	*trackertest.Tracker
+	who string
+}
+
+func (a assigns) Issue(ctx context.Context, key string) (tracker.Issue, error) {
+	is, err := a.Tracker.Issue(ctx, key)
+	is.Assignee, is.Rev = a.who, is.Rev+"+assigned"
+	return is, err
+}
+
+func (e *pushEnv) refreshRowOf(t *testing.T, short string) refreshRow {
+	t.Helper()
+	var out refreshed
+	e.err.Reset()
+	if code := e.json(&out, "tracker", "refresh", short); code != 0 || len(out.Tasks) != 1 {
+		t.Fatalf("refresh: %d %s %+v", code, e.err.String(), out)
+	}
+	return out.Tasks[0]
+}
+
+func (e *pushEnv) fieldsOf(short string) map[string]any {
+	e.t.Helper()
+	tk, err := e.st().Task(ctx, short)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return tk.Fields
+}
+
+func wantUnsentKept(t *testing.T, f map[string]any) {
+	t.Helper()
+	got, _ := json.Marshal([]any{f["ac"], f["prio"], f["tags"]})
+	if string(got) != `[["one","two"],"high",["x","y"]]` {
+		t.Fatalf("ac, prio, tags = %s", got)
+	}
+}
+
+// AC1, AC2, AC3, AC6: fields push did not send survive a refresh and stay
+// the task's; fields the task had empty are the tracker's.
+func TestTrackerPushAuditD1KeepsUnsentFields(t *testing.T) {
+	e := mappedEnv(t)
+	epic := e.task("epic", "", unsentFields...)
+	e.pushJSON(t, 0, epic)
+	if r := e.refreshRowOf(t, epic); r.Status != "unchanged" {
+		t.Fatalf("%+v", r)
+	}
+	wantUnsentKept(t, e.fieldsOf(epic))
+	if got := strings.Join(e.linkOf(epic).Owned, ","); got != "body,title,type,who" {
+		t.Fatalf("owned %s", got)
+	}
+	if code := e.run("task", "set", epic, "--field", "prio=low"); code != 0 {
+		t.Fatalf("set prio: %d %s", code, e.err.String())
+	}
+	if code := e.run("task", "set", epic, "--field", "title=other"); code != 1 {
+		t.Fatalf("set title: %d %s", code, e.err.String())
+	}
+	e.tr = assigns{e.fk, "sam"}
+	if r := e.refreshRowOf(t, epic); strings.Join(r.Changed, ",") != "who" || e.fieldsOf(epic)["who"] != "sam" {
+		t.Fatalf("%+v %v", r, e.fieldsOf(epic))
+	}
+}
+
+// noTypes is a tracker that lists no issue types, so push sends none.
+type noTypes struct{ *trackertest.Tracker }
+
+func (noTypes) IssueTypes(context.Context) ([]tracker.IssueType, error) {
+	return nil, tracker.ErrUnsupported
+}
+
+// AC4: a sent type and sent acceptance are owned; an unsent type is not.
+func TestTrackerPushAuditD1OwnsSentFields(t *testing.T) {
+	e := mappedEnv(t)
+	short := e.task("bug", "", "type=Bug")
+	e.pushJSON(t, 0, short)
+	if got := strings.Join(e.linkOf(short).Owned, ","); got != "ac,body,prio,tags,title,type,who" {
+		t.Fatalf("owned %s", got)
+	}
+
+	e = mappedEnv(t)
+	e.tr = noTypes{e.fk}
+	short = e.task("bug", "", "type=Bug")
+	e.pushJSON(t, 0, short)
+	if r := e.refreshRowOf(t, short); r.Status != "unchanged" || e.fieldsOf(short)["type"] != "Bug" {
+		t.Fatalf("%+v %v", r, e.fieldsOf(short))
+	}
+
+	e = &pushEnv{trkEnv: newTrkEnv(t, map[string]any{"kind": "jira", "url": "https://acme.example.com", "project": "RIG",
+		"jira": map[string]any{"acceptanceField": "customfield_10020"}})}
+	_ = e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "t"})
+	e.envVars["RIG_WORKFLOW"] = mappedWorkflow(t)
+	e.fk = trackertest.New(pushCaps, nil, nil)
+	e.fk.Types = pushTypes
+	e.tr = e.fk
+	short = e.task("epic", "", "ac=one,two")
+	e.pushJSON(t, 0, short)
+	if !slices.Contains(e.linkOf(short).Owned, "ac") {
+		t.Fatalf("owned %v", e.linkOf(short).Owned)
+	}
+}
+
+// AC5: the snapshot of a create, a marker-found link and a resume holds the
+// link's owned fields, and the refresh after it writes nothing.
+func TestTrackerPushAuditD1SnapshotMatchesOwned(t *testing.T) {
+	quiet := func(t *testing.T, e *pushEnv, short string) {
+		t.Helper()
+		x := e.linkOf(short)
+		var snap []string
+		for name := range x.Snapshot {
+			snap = append(snap, name)
+		}
+		slices.Sort(snap)
+		if !slices.Equal(snap, x.Owned) || slices.Contains(x.Owned, "prio") {
+			t.Fatalf("snapshot %v, owned %v", snap, x.Owned)
+		}
+		n := len(e.taskEvents(short))
+		e.refreshRowOf(t, short)
+		if evs := e.taskEvents(short); len(evs) != n {
+			t.Fatalf("refresh wrote %v", evs[n:])
+		}
+		wantUnsentKept(t, e.fieldsOf(short))
+	}
+	t.Run("create", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.task("epic", "", unsentFields...)
+		e.pushJSON(t, 0, short)
+		quiet(t, e, short)
+	})
+	t.Run("found", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.task("epic", "", unsentFields...)
+		e.fk.FailCreateN = 1
+		e.pushJSON(t, 2, short)
+		made := issue("77", "Title epic")
+		made.Description, made.Type, made.Rev = "Body epic", "Epic", "r1"
+		made.Labels = []string{e.marker("epic")}
+		e.fk = trackertest.New(pushCaps, []tracker.Issue{made}, nil)
+		e.fk.Types = pushTypes
+		e.tr = e.fk
+		if got := statusOf(t, e.pushJSON(t, 0, short)); got != "linked" {
+			t.Fatalf("status %q", got)
+		}
+		quiet(t, e, short)
+	})
+	t.Run("resume", func(t *testing.T) {
+		e := mappedEnv(t)
+		epic := e.task("epic", "")
+		short := e.task("story", epic, unsentFields...)
+		e.pushJSON(t, 0, epic)
+		e.fk.FailCreateReadN = 2
+		e.pushJSON(t, 2, short)
+		e.pushJSON(t, 0, short)
+		quiet(t, e, short)
+	})
+}
