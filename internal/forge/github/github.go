@@ -250,7 +250,9 @@ func (c *Client) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.Wait
 	if werr != nil && !errors.As(werr, &ee) {
 		return forge.WaitResult{}, werr
 	}
-	q, qerr := c.gh(ctx, "pr", "checks", pr)
+	// An empty GH_FORCE_TTY keeps gh printing rows, not its terminal table.
+	q, qerr := proc.Run(ctx, proc.Options{Dir: c.Dir, Timeout: c.Timeout, ScrubTokens: true,
+		Env: []string{"GH_FORCE_TTY="}}, "gh", "pr", "checks", pr)
 	if qerr != nil && !errors.As(qerr, &ee) {
 		return forge.WaitResult{}, qerr
 	}

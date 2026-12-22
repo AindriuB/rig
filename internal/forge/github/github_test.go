@@ -191,6 +191,19 @@ func TestWaitChecksRedAfterGreenWatch(t *testing.T) {
 	}
 }
 
+// With GH_FORCE_TTY set, gh prints its terminal table, which has no rows to read.
+func TestWaitChecksRedWithForcedTTY(t *testing.T) {
+	t.Setenv("GH_FORCE_TTY", "120")
+	for watch, status := range map[string]string{"1": "fail", "0": "cancel"} {
+		stub(t, `"pr checks 12 --watch"*) exit `+watch+` ;;
+"pr checks 12") if [ -n "$GH_FORCE_TTY" ]; then printf 'X  lint  https://x/3\n'; else printf 'lint\t`+status+`\t0\thttps://x/3\t\n'; fi ;;`)
+		res, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12})
+		if err != nil || res.Green || len(res.Failed) != 1 || res.Failed[0].Name != "lint" {
+			t.Fatalf("watch exit %s: %+v, %v", watch, res, err)
+		}
+	}
+}
+
 func TestWaitChecksErrors(t *testing.T) {
 	// No checks yet: each case has only one call saying so.
 	for name, body := range map[string]string{
