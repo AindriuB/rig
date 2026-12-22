@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-22
+
 ### Fixed
 
-- `rig pr wait` on a GitHub pull request no longer prints `CI green` while more checks are coming: it needs two matching looks ten seconds apart with no check pending, so a green result takes about 10 s longer.
+- `rig pr wait` on a GitHub pull request no longer prints `CI green` while more checks are coming: it needs two matching looks ten seconds apart with no check pending, so a green result takes about 10 s longer. Keep `CI_WAIT_TIMEOUT` well above 10 seconds, for example 30, or a green pull request times out.
 
 ## [1.2.1] - 2026-12-22
 
@@ -259,7 +261,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/AindriuB/rig/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/AindriuB/rig/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/AindriuB/rig/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/AindriuB/rig/compare/v1.0.1...v1.1.0
