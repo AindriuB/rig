@@ -924,6 +924,8 @@ func TestAuditB3DamagedLinkMatch(t *testing.T) {
 		"field named project":   {line(`"fields":{"project":"web"},"external":{"key":"12"}`), true},
 		"name after the object": {line(`"external":{"key":"12"},"project":"web"`), true},
 		"other key":             {line(`"key":"123"`), false},
+		"project named twice":   {line(`"project":"acme/rig","Project":"acme/other","key":"12"`), true},
+		"cut line before names": {`{"data":{"key":"12"` + "\n" + `"project":"acme/other"`, true},
 		// Known limit (task 141): a report record names no project, so it refuses.
 		"report record": {line(other) + "\n" + line(`"kind":"github","key":"12","at":"2026-12-22T00:00:00Z"`), true},
 	} {
