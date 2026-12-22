@@ -931,3 +931,35 @@ func TestAuditB3DamagedLinkMatch(t *testing.T) {
 		}
 	}
 }
+
+// A record with no project, such as a report's, is judged with its whole log.
+func TestAuditB3DamagedLinkJudgesWholeLog(t *testing.T) {
+	want := store.External{Kind: "github", Host: "github.com", Project: "acme/rig", Key: "12"}
+	const (
+		same   = `{"v":9,"data":{"kind":"github","host":"github.com","project":"acme/rig","key":"12"}}`
+		other  = `{"v":9,"data":{"kind":"github","host":"github.com","project":"acme/other","key":"12"}}`
+		report = `{"v":1,"kind":"tracker.report","data":{"kind":"github","key":"12","at":"2026-01-01T00:00:00Z"}}`
+		empty  = `{"v":9,"data":{"project":"","key":"12"}}`
+		cut    = `{"v":1,"data":{"kind":"github","key":"12"`
+	)
+	for name, tc := range map[string]struct {
+		logs    []string
+		refused bool
+	}{
+		"report after another project":   {[]string{other + "\n" + report}, false},
+		"report before another project":  {[]string{report + "\n" + other}, false},
+		"empty project is none":          {[]string{other + "\n" + empty}, false},
+		"report alone":                   {[]string{report}, true},
+		"cut off beside another":         {[]string{other + "\n" + cut}, true},
+		"same beside the others":         {[]string{other + "\n" + report + "\n" + same}, true},
+		"another project in another log": {[]string{other, report}, true},
+	} {
+		var damaged []taskLog
+		for _, l := range tc.logs {
+			damaged = append(damaged, taskLog{ref: "r", raw: []byte(l + "\n")})
+		}
+		if err := checkDamagedLink(want, damaged); (err != nil) != tc.refused {
+			t.Errorf("%s: %v, want refused %v", name, err, tc.refused)
+		}
+	}
+}
