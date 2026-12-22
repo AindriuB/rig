@@ -112,13 +112,13 @@ func (e *trkEnv) runOK(args ...string) string {
 
 // damageCreated rewrites a task's created line so this rig cannot read it,
 // and returns the ref and its new object id.
-func (e *trkEnv) damageCreated(id, old, new string) (ref, oid string) {
+func (e *trkEnv) damageCreated(id, old, repl string) (ref, oid string) {
 	e.t.Helper()
 	repo := git.Repo{Dir: e.repo}
 	ref = gitref.TasksPrefix + id
 	log := gitc(e.t, e.repo, "cat-file", "blob", ref+":"+gitref.LogFile)
 	first, rest, _ := strings.Cut(log, "\n")
-	broken := strings.Replace(first, old, new, 1)
+	broken := strings.Replace(first, old, repl, 1)
 	if broken == first {
 		e.t.Fatalf("no %q in %s", old, first)
 	}
