@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-22
+
 ### Fixed
 
 - `rig pr wait` on a gh without `gh pr checks --json` (such as Ubuntu's 2.46) reports red CI with exit 1 and the failed checks, instead of exiting 2 with gh's help text.
@@ -253,7 +255,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/AindriuB/rig/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/AindriuB/rig/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/AindriuB/rig/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/AindriuB/rig/compare/v1.0.0...v1.0.1
