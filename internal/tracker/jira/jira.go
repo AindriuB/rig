@@ -190,6 +190,11 @@ func (a *Adapter) do(ctx context.Context, method, path string, query url.Values,
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("%w: HTTP %d from %s", tracker.ErrAuth, resp.StatusCode, u.Host)
 	case resp.StatusCode == http.StatusNotFound:
+		// Only Jira's own error document says that what was asked for is
+		// missing; any other 404 comes from something else at the address.
+		if jiraErrorText(data) == "" {
+			return a.wrongAddress(method, path)
+		}
 		return fmt.Errorf("%w: %s %s", tracker.ErrNotFound, method, path)
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
 		if why := jiraErrorText(data); why != "" {
@@ -210,6 +215,21 @@ func (a *Adapter) do(ctx context.Context, method, path string, query url.Values,
 	return nil
 }
 
+// wrongAddress is a 404 that says nothing about an issue. It never wraps
+// ErrNotFound, which a refresh reports as an issue that is gone.
+func (a *Adapter) wrongAddress(method, path string) error {
+	return fmt.Errorf("jira: %s %s%s: HTTP 404 from %s; check tracker.url", method, strings.TrimRight(a.base.EscapedPath(), "/"), path, a.base.Host)
+}
+
+// lookup GETs what every site has, so no 404 from it means a missing issue.
+func (a *Adapter) lookup(ctx context.Context, path string, out any) error {
+	err := a.do(ctx, http.MethodGet, path, nil, nil, out)
+	if errors.Is(err, tracker.ErrNotFound) {
+		return a.wrongAddress(http.MethodGet, path)
+	}
+	return err
+}
+
 // resolve returns the dialect, reading /rest/api/2/serverInfo once for "auto".
 func (a *Adapter) resolve(ctx context.Context) (dialect, error) {
 	switch a.cfg.API {
@@ -226,7 +246,7 @@ func (a *Adapter) resolve(ctx context.Context) (dialect, error) {
 	var info struct {
 		DeploymentType string `json:"deploymentType"`
 	}
-	if err := a.do(ctx, http.MethodGet, "/rest/api/2/serverInfo", nil, nil, &info); err != nil {
+	if err := a.lookup(ctx, "/rest/api/2/serverInfo", &info); err != nil {
 		return 0, err
 	}
 	a.dialect = v2
@@ -251,7 +271,7 @@ func (a *Adapter) epicFieldID(ctx context.Context) (string, error) {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	if err := a.do(ctx, http.MethodGet, "/rest/api/2/field", nil, nil, &fields); err != nil {
+	if err := a.lookup(ctx, "/rest/api/2/field", &fields); err != nil {
 		return "", err
 	}
 	for _, f := range fields {
