@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `rig pr wait` on a gh without `gh pr checks --json` (such as Ubuntu's 2.46) reports red CI with exit 1 and the failed checks, instead of exiting 2 with gh's help text.
 - `rig pr wait` on a pull request with no checks yet waits up to three minutes for them to appear, instead of exiting 2 at once.
+- `rig pr wait` on a pull request with a cancelled check and no failed one reports red CI with exit 1, instead of `CI green`.
 
 ## [1.2.0] - 2026-12-08
 

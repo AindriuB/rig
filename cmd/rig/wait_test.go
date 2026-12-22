@@ -80,7 +80,7 @@ func TestWaitErrorsExit2(t *testing.T) {
 }
 
 // waitWith runs `pr wait` with the no-checks grace and pause shortened.
-func waitWith(t *testing.T, f *forgetest.Forge, grace, pause time.Duration, env map[string]string, args ...string) result {
+func waitWith(t *testing.T, f forge.Forge, grace, pause time.Duration, env map[string]string, args ...string) result {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	a := &app{
@@ -139,6 +139,21 @@ func TestWaitTimeoutDuringGrace(t *testing.T) {
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Fatal("the timeout did not stop the pause")
+	}
+}
+
+// cutShort is a query the deadline kills: its error does not say so.
+type cutShort struct{ forgetest.Forge }
+
+func (*cutShort) WaitChecks(ctx context.Context, _ forge.WaitTarget) (forge.WaitResult, error) {
+	<-ctx.Done()
+	return forge.WaitResult{}, errors.New("gh failed: killed")
+}
+
+func TestWaitTimeoutDuringQuery(t *testing.T) {
+	r := waitWith(t, &cutShort{}, time.Minute, time.Millisecond, map[string]string{"CI_WAIT_TIMEOUT": "1"}, "12")
+	if r.code != 2 || r.errOut != "ci-wait: timed out after 1s waiting on PR #12\n" {
+		t.Fatalf("%+v", r)
 	}
 }
 

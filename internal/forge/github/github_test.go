@@ -135,48 +135,69 @@ func TestCreatePRNeverRunsWithoutHead(t *testing.T) {
 }
 
 func TestWaitChecksPR(t *testing.T) {
-	calls := stub(t, `"pr checks 12 --watch --fail-fast") exit 0 ;;`)
+	calls := stub(t, `"pr checks 12 --watch --fail-fast") exit 0 ;;
+"pr checks 12") printf 'build\tpass\t1m\thttps://x/1\t\ndocs\tskipping\t0\t\t\nslow\tpending\t0\thttps://x/2\t\n' ;;`)
 	res, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12})
 	if err != nil || !res.Green {
 		t.Fatalf("green: %+v, %v", res, err)
 	}
-	if got := calls(); len(got) != 1 {
+	if got := calls(); len(got) != 2 || got[1] != "pr|checks|12" {
 		t.Fatalf("calls = %q", got)
 	}
 
-}
-
-// Older gh has no --json on `pr checks`; the failed checks must not need it.
-func TestWaitChecksRedOnOldGh(t *testing.T) {
-	calls := stub(t, `"pr checks 12 --watch"*) exit 1 ;;
-"pr checks "*--json*) printf 'unknown flag: --json\n\nUsage:  gh pr checks [flags]\n' >&2; exit 1 ;;
-"pr view 12 "*) echo '{"number":12,"statusCheckRollup":[
- {"name":"build","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/7/job/1"},
- {"name":"test","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/1"},
- {"name":"lint","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/2"},
- {"context":"ci/ext","state":"ERROR","targetUrl":"https://ci.example/9"}]}' ;;`)
-	res, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12})
+	calls = stub(t, `"pr checks 12 --watch"*) exit 1 ;;
+"pr checks 12") printf 'build\tfail\t1m\thttps://github.com/o/r/actions/runs/7/job/1\t\nlint\tfail\t2s\thttps://ci.example/9\tboom\n'; exit 1 ;;`)
+	res, err = New("").WaitChecks(ctx, forge.WaitTarget{PR: 12})
 	want := []forge.Check{
 		{Name: "build", State: forge.CheckFail, URL: "https://github.com/o/r/actions/runs/7/job/1"},
-		{Name: "lint", State: forge.CheckCancel, URL: "https://x/2"},
-		{Name: "ci/ext", State: forge.CheckFail, URL: "https://ci.example/9"},
+		{Name: "lint", State: forge.CheckFail, URL: "https://ci.example/9"},
 	}
 	if err != nil || res.Green || !reflect.DeepEqual(res.Failed, want) {
 		t.Fatalf("red: %+v, %v", res, err)
 	}
-	if got := calls(); len(got) != 2 || got[1] != "pr|view|12|--json|"+prFields {
-		t.Fatalf("calls = %q", got)
+	if got := calls()[1]; got != "pr|checks|12" {
+		t.Fatalf("query = %q", got)
+	}
+}
+
+// Older gh has no --json on `pr checks`. gh exits 1 for failed and 8 for
+// pending checks, and may print hints, while still listing the rows.
+func TestWaitChecksRedOnOldGh(t *testing.T) {
+	for _, code := range []string{"1", "8"} {
+		stub(t, `"pr checks 12 --watch"*) exit 1 ;;
+"pr checks "*--json*) printf 'unknown flag: --json\n\nUsage:  gh pr checks [flags]\n' >&2; exit 1 ;;
+"pr checks 12") printf 'build\tfail\t1m\thttps://x/1\t\ntest\tpass\t1m\thttps://x/2\t\nlint\tcancel\t0\thttps://x/3\t\n'
+  echo "Some checks were not successful" >&2; exit `+code+` ;;`)
+		res, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12})
+		want := []forge.Check{
+			{Name: "build", State: forge.CheckFail, URL: "https://x/1"},
+			{Name: "lint", State: forge.CheckCancel, URL: "https://x/3"},
+		}
+		if err != nil || res.Green || !reflect.DeepEqual(res.Failed, want) {
+			t.Fatalf("exit %s: %+v, %v", code, res, err)
+		}
+	}
+}
+
+// gh exits 0 from the watch when a check was cancelled and none failed.
+func TestWaitChecksRedAfterGreenWatch(t *testing.T) {
+	for _, status := range []string{"fail", "cancel"} {
+		stub(t, `"pr checks 12 --watch"*) exit 0 ;;
+"pr checks 12") printf 'lint\t`+status+`\t0\thttps://x/3\t\n' ;;`)
+		res, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12})
+		if err != nil || res.Green || len(res.Failed) != 1 || res.Failed[0].Name != "lint" || res.Failed[0].URL != "https://x/3" {
+			t.Fatalf("%s row: %+v, %v", status, res, err)
+		}
 	}
 }
 
 func TestWaitChecksErrors(t *testing.T) {
-	// No checks yet: an empty rollup, whatever the watch said, or checks
-	// that appeared after the watch found none.
+	// No checks yet: each case has only one call saying so.
 	for name, body := range map[string]string{
-		"empty rollup": `"pr checks 12 --watch"*) echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
-"pr view 12 "*) echo '{"number":12,"statusCheckRollup":[]}' ;;`,
-		"appeared since": `"pr checks 12 --watch"*) echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
-"pr view 12 "*) echo '{"number":12,"statusCheckRollup":[{"name":"build","status":"QUEUED"}]}' ;;`,
+		"list says": `"pr checks 12 --watch"*) exit 1 ;;
+"pr checks 12") echo "no checks reported on the 'x' branch" >&2; exit 1 ;;`,
+		"watch says": `"pr checks 12 --watch"*) echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
+"pr checks 12") printf 'build\tpending\t0\thttps://x/1\t\n'; exit 8 ;;`,
 	} {
 		stub(t, body)
 		_, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12})
@@ -185,17 +206,20 @@ func TestWaitChecksErrors(t *testing.T) {
 		}
 	}
 
-	// Nothing failed and checks exist: the watch's own error.
+	// Nothing failed: the watch's own error, not red.
 	stub(t, `"pr checks 12 --watch"*) echo "HTTP 502" >&2; exit 1 ;;
-"pr view 12 "*) echo '{"number":12,"statusCheckRollup":[{"name":"build","status":"QUEUED"}]}' ;;`)
-	if _, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12}); errors.Is(err, forge.ErrNoChecks) || err == nil || err.Error() != "gh failed: HTTP 502" {
-		t.Fatalf("watch error: err = %v", err)
+"pr checks 12") printf 'build\tpass\t1m\thttps://x/1\t\n'; echo hint >&2 ;;`)
+	if res, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12}); err == nil || errors.Is(err, forge.ErrNoChecks) || err.Error() != "gh failed: HTTP 502" {
+		t.Fatalf("watch error: %+v, %v", res, err)
 	}
 
-	stub(t, `"pr checks 12 --watch"*) exit 1 ;;
-"pr view 12 "*) echo "HTTP 500" >&2; exit 1 ;;`)
-	if _, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12}); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
-		t.Fatalf("query error: err = %v", err)
+	// The list fails with no rows: never green.
+	for _, watch := range []string{"0", "1"} {
+		stub(t, `"pr checks 12 --watch"*) exit `+watch+` ;;
+"pr checks 12") echo "HTTP 500" >&2; exit 1 ;;`)
+		if res, err := New("").WaitChecks(ctx, forge.WaitTarget{PR: 12}); res.Green || err == nil || err.Error() != "gh failed: HTTP 500" {
+			t.Fatalf("list error after watch exit %s: %+v, %v", watch, res, err)
+		}
 	}
 
 	stub(t, `"pr checks 12 --watch"*) sleep 30 ;;`)
