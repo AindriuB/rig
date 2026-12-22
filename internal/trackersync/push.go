@@ -4,12 +4,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
+	"github.com/AindriuB/rig/internal/workflow"
 )
+
+// ownType is the workflow's spelling of a task's own type, when it is in
+// tracker.push.types or tracker.push.levels, ignoring case. Levels count
+// because push itself writes them to the task.
+func ownType(wf *workflow.Workflow, own string) (string, bool) {
+	var types []string
+	if wf.Tracker != nil {
+		types = wf.Tracker.Push.Types
+	}
+	names := slices.Concat(types, wf.PushLevels())
+	if slices.Contains(names, own) {
+		return own, true
+	}
+	for _, n := range names {
+		if strings.EqualFold(n, own) {
+			return n, true
+		}
+	}
+	return "", false
+}
 
 // Push is the algorithm behind `rig tracker push`: it selects the tasks,
 // types them, and creates their issues, parents first. It writes no output:
@@ -128,8 +150,8 @@ func Push(ctx context.Context, input Input) (Result, error) {
 		own, _ := t.Fields["type"].(string)
 		switch {
 		case own != "":
-			if in.Workflow.PushTypeAllowed(own) {
-				s.typ = own
+			if name, ok := ownType(in.Workflow, own); ok {
+				s.typ = name
 			} else {
 				refuse(t, "type %q is not in tracker.push.types", own)
 			}
@@ -425,7 +447,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 				if caps.Parent {
 					attach = parentKey
 				}
-				if err := pushRecord(ctx, in, s, payloadOf(s, parentKey), found, found.Rev != "", "", attach); err != nil {
+				if err := pushRecord(ctx, in, s, nil, found, found.Rev != "", "", attach); err != nil {
 					stop(i, s, "found %s but could not link it: %v", found.Key, err)
 					break
 				}
@@ -465,7 +487,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 				stop(i, s, "%v", err)
 				break
 			}
-			if err := pushRecord(ctx, in, s, ni, issue, issue.Rev != "", "", parentKey); err != nil {
+			if err := pushRecord(ctx, in, s, &ni, issue, issue.Rev != "", "", parentKey); err != nil {
 				stop(i, s, "created %s (%v) but could not link it: %v", issue.Key, cerr, err)
 				break
 			}
@@ -483,7 +505,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 			stop(i, s, "%v", err)
 			break
 		}
-		if err := pushRecord(ctx, in, s, ni, issue, true, parentKey, ""); err != nil {
+		if err := pushRecord(ctx, in, s, &ni, issue, true, parentKey, ""); err != nil {
 			stop(i, s, "created %s but could not link it: %v; a re-run finds it by %s", issue.Key, err, s.marker)
 			break
 		}

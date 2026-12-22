@@ -14,22 +14,30 @@ import (
 
 // ownedAfterPush is the mapped fields the tracker owns on a new link: all but
 // those push did not send and the task has a value for, which a refresh would
-// otherwise overwrite.
-func ownedAfterPush(wf *workflow.Workflow, t store.Task, sent tracker.NewIssue) []string {
+// otherwise overwrite. A nil sent means an earlier run made the issue, so only
+// what the issue holds counts as sent.
+func ownedAfterPush(in *Input, t store.Task, sent *tracker.NewIssue, issue tracker.Issue) []string {
+	wf := in.Workflow
+	var held map[string]any
+	if sent == nil {
+		held = in.OwnedValues(wf, issue, wf.OwnedFields())
+	}
 	var owned []string
 	for _, name := range wf.OwnedFields() {
 		attr, _ := wf.AttributeFor(name)
 		v := task.CurrentValue(t, name)
 		var wasSent bool
-		switch attr {
-		case workflow.AttrTitle:
-			wasSent = name == "title"
-		case workflow.AttrDescription:
-			wasSent = name == "body"
-		case workflow.AttrAcceptance:
+		switch {
+		case name == "title" && attr == workflow.AttrTitle, name == "body" && attr == workflow.AttrDescription:
+			wasSent = true
+		case sent == nil:
+			wasSent = task.SameValue(v, held[name])
+		case attr == workflow.AttrAcceptance:
 			wasSent = len(sent.Acceptance) > 0
-		case workflow.AttrType:
-			wasSent = sent.Type != "" && task.SameValue(v, sent.Type)
+		case attr == workflow.AttrType:
+			// Type names match ignoring case: GitLab answers in lower case.
+			s, _ := v.(string)
+			wasSent = sent.Type != "" && strings.EqualFold(s, sent.Type)
 		}
 		if wasSent || isEmpty(v) {
 			owned = append(owned, name)
@@ -79,10 +87,10 @@ func snapshotEvents(in *Input, t store.Task, issue tracker.Issue, owned []string
 
 // pushRecord links the task to the issue and, with snapshot, records the
 // tracker-sync snapshot with the issue's revision, in one write. sent is what
-// push sends for the task. parentKey is
-// recorded only when the parent link is known complete; attach is the parent
+// this run created the issue with, or nil when the issue was found by its
+// marker. parentKey is recorded only when the parent link is known complete; attach is the parent
 // a create tried and failed to attach to.
-func pushRecord(ctx context.Context, in *Input, s *pushStep, sent tracker.NewIssue, issue tracker.Issue, snapshot bool, parentKey, attach string) error {
+func pushRecord(ctx context.Context, in *Input, s *pushStep, sent *tracker.NewIssue, issue tracker.Issue, snapshot bool, parentKey, attach string) error {
 	typ := issue.Type
 	if typ == "" {
 		typ = s.typ
@@ -102,7 +110,7 @@ func pushRecord(ctx context.Context, in *Input, s *pushStep, sent tracker.NewIss
 		}
 		// Owned comes from the current task: a value set during the create
 		// must not be given to the tracker.
-		owned := ownedAfterPush(in.Workflow, cur, sent)
+		owned := ownedAfterPush(in, cur, sent, issue)
 		link, err := store.NewEvent(store.KindExternal, store.ExternalData{
 			Kind: in.Link.Kind, Host: in.Link.Host, Project: in.Link.Project, Key: issue.Key,
 			URL: issue.URL, Type: typ, Owned: owned, ParentKey: parentKey,
