@@ -129,8 +129,38 @@ func checkIID(n string) error {
 	return nil
 }
 
-var statusRe = regexp.MustCompile(`\b(401|403|404)\b`)
 var secretRe = regexp.MustCompile(`(glpat-|gloas-|glptt-)[A-Za-z0-9_\-]+`)
+
+// The accepted forms of a status, each on a stderr line that starts "glab: ".
+// Seen in glab's source, internal/commands/api/api.go (commands/api/api.go at
+// tag v1.22.0 of github.com/profclems/glab), not in a run of glab:
+//
+//	<message> (HTTP <n>)  the answer is JSON with a message
+//	HTTP <n>              the answer has no message to print
+//
+// "<n> <text>" with no "(HTTP <n>)" is printed only by the tests' fake glab.
+var (
+	statusSuffixRe = regexp.MustCompile(`\(HTTP ([0-9]{3})\)$`)
+	statusLeadRe   = regexp.MustCompile(`^(?:HTTP ([0-9]{3})$|([0-9]{3}) [A-Za-z])`)
+)
+
+// glabStatus is the HTTP status glab reports in stderr, or "". A number
+// anywhere else, such as in the URL of a network error, is not one.
+func glabStatus(stderr string) string {
+	for _, l := range strings.Split(stderr, "\n") {
+		msg, ok := strings.CutPrefix(strings.TrimSpace(l), "glab: ")
+		if !ok {
+			continue
+		}
+		if m := statusSuffixRe.FindStringSubmatch(msg); m != nil {
+			return m[1]
+		}
+		if m := statusLeadRe.FindStringSubmatch(msg); m != nil {
+			return m[1] + m[2]
+		}
+	}
+	return ""
+}
 
 // run starts glab api with args. input, when non-nil, is the stdin JSON.
 func (t *Tracker) run(ctx context.Context, input []byte, args ...string) ([]byte, error) {
@@ -151,11 +181,7 @@ func (t *Tracker) run(ctx context.Context, input []byte, args ...string) ([]byte
 	if !errors.As(err, &ee) {
 		return nil, fmt.Errorf("gitlab tracker: %w", err)
 	}
-	text := string(res.Stderr)
-	if len(res.Stdout) > 0 {
-		text += " " + string(res.Stdout[:min(len(res.Stdout), 300)])
-	}
-	switch m := statusRe.FindString(text); m {
+	switch m := glabStatus(string(res.Stderr)); m {
 	case "404":
 		return res.Stdout, fmt.Errorf("gitlab tracker: %w", tracker.ErrNotFound)
 	case "401", "403":
