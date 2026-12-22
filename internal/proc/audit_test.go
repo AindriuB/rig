@@ -74,6 +74,24 @@ func TestAuditC1DotDotAfterSymlinkedDir(t *testing.T) {
 	}
 }
 
+func TestAuditC1DotDotDirFromSymlinkedCwd(t *testing.T) {
+	root := t.TempDir()
+	script(t, root, "a/c/h.sh", "real")
+	script(t, root, "c/h.sh", "lexical")
+	if err := os.Mkdir(filepath.Join(root, "a/b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "x")
+	if err := os.Symlink(filepath.Join(root, "a/b"), link); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(link)
+	res, err := Run(context.Background(), Options{Dir: "../c"}, "./h.sh")
+	if err != nil || string(res.Stdout) != "real\n" {
+		t.Fatalf("got %q, %v", res.Stdout, err)
+	}
+}
+
 func TestRunRelativeProgramWithoutDir(t *testing.T) {
 	rigDir := t.TempDir()
 	script(t, rigDir, "scripts/h.sh", "rig")
