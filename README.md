@@ -371,56 +371,10 @@ change them, and `rig tracker refresh` copies the tracker's values back.
 Details, and what happens when a push stops part way, are in
 [docs/phase-3.5.md](docs/phase-3.5.md).
 
-## Development
+## Contributing
 
-```bash
-go vet ./...
-```
-
-```bash
-go test ./...
-```
-
-The tests use throwaway git repositories and stub `gh` and `glab` programs, so
-they need no network and no login. The code is in three layers: commands in
-`cmd/rig`, the forge interface in `internal/forge`, and one adapter per forge
-below it. [docs/design.md](docs/design.md) has the full design and the phases
-planned next.
-
-## Releasing
-
-1. Set `version` in `cmd/rig/version.go`. Which part of the version a change
-   raises is set out in [docs/release.md](docs/release.md#compatibility).
-2. Tag the commit `v<version>` and push the tag.
-3. The release workflow builds the binaries and drafts a GitHub release.
-4. When the tag is pushed, `release.yml` checks that the tag matches
-   `rig version` and runs `go test`. It then builds the binaries, writes the
-   checksums and signs them, and drafts a GitHub release. A failing step stops
-   the flow and no draft is made.
-5. Publish the draft by hand with `gh release edit <tag> --draft=false`.
-6. Publishing triggers `site-dispatch.yml`, which sends `rig-release` to
-   rig-site, and rig-site rebuilds. Without the `RIG_SITE_DISPATCH_TOKEN`
-   secret the dispatch is skipped with a notice and rig-site does not rebuild.
-
-```mermaid
-%% alt: A tag push runs release.yml, which stops on any failing step or drafts a release, and publishing the draft sends rig-release to rig-site, which rebuilds unless the secret is absent.
-flowchart TD
-  tag["Tag v-version pushed"] --> rel["release.yml starts"]
-  rel --> match{"Tag matches rig version?"}
-  match -- no --> stop["Flow stops, no draft"]
-  match -- yes --> test{"go test passes?"}
-  test -- no --> stop
-  test -- yes --> build["Build binaries"]
-  build --> sums["Write checksums and sign them"]
-  sums -- fails --> stop
-  sums --> draft["Draft GitHub release"]
-  draft --> pub["Manual publish: gh release edit --draft=false"]
-  pub --> sd["site-dispatch.yml starts"]
-  sd --> sec{"RIG_SITE_DISPATCH_TOKEN set?"}
-  sec -- no --> skip["Skip with a notice"]
-  sec -- yes --> send["Send rig-release to rig-site"]
-  send --> site["rig-site rebuilds"]
-```
+[CONTRIBUTING.md](CONTRIBUTING.md) covers building and testing rig, and how
+releases are made.
 
 ## License
 
