@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/store"
@@ -17,7 +18,7 @@ func (a *app) openStore(ctx context.Context, dir string) (store.Store, error) {
 	if _, err := repo.CommonDir(ctx); err != nil {
 		return nil, fmt.Errorf("open store: %s is not in a git repository: %w", dir, err)
 	}
-	opts := store.Options{Now: a.now, Actor: a.actor(ctx, dir), Once: a.onceKey}
+	opts := store.Options{Now: a.now, Actor: a.actor(ctx, dir), Once: a.onceKey, Damaged: a.reportDamaged}
 	st, err := gitref.Open(repo, opts)
 	if err != nil {
 		return nil, err
@@ -26,6 +27,21 @@ func (a *app) openStore(ctx context.Context, dir string) (store.Store, error) {
 		return st, nil
 	}
 	return gitref.Open(repo, opts)
+}
+
+// reported holds the damaged refs already named. One app is one command, so a
+// command that reads or opens the store many times names each ref once.
+var reported sync.Map
+
+type reportedRef struct {
+	a   *app
+	ref string
+}
+
+func (a *app) reportDamaged(ref string) {
+	if _, done := reported.LoadOrStore(reportedRef{a, ref}, true); !done && a.stderr != nil {
+		_, _ = fmt.Fprintf(a.stderr, "rig: %s cannot be read; it is left out\n", ref)
+	}
 }
 
 // actor is who events record: --actor or --role, else $RIG_ACTOR, else git's user.name for the

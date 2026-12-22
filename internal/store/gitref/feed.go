@@ -20,7 +20,8 @@ var _ store.Feeder = (*Store)(nil)
 // name (notes before tasks, tasks by id). The order is the same on every call
 // over the same refs and cursor. Outside the baseline a log with lines that
 // did not parse is held: it delivers nothing past its cursor, and its cursor
-// entry stays as it was.
+// entry stays as it was. A ref with no log.jsonl is held the same way, as one
+// unreadable line.
 func (s *Store) Feed(ctx context.Context, cur *store.Cursor) (store.FeedResult, error) {
 	if err := ctx.Err(); err != nil {
 		return store.FeedResult{}, err
@@ -61,10 +62,13 @@ func (s *Store) Feed(ctx context.Context, cur *store.Cursor) (store.FeedResult, 
 	}
 	var runs []store.FeedRun
 	for i, name := range changed {
-		if blobs[i].Missing {
-			return store.FeedResult{}, fmt.Errorf("read store: %s has no %s", name, LogFile)
-		}
 		events, skipped := parseLog(blobs[i].Data)
+		if blobs[i].Missing {
+			skipped = 1
+		}
+		if t, _, _, _ := store.Fold(events); blobs[i].Missing || name != NotesRef && t.ID == "" {
+			s.opts.Damaged(name)
+		}
 		old, seen := cur.Logs[name]
 		if baseline && skipped == 0 {
 			next.Logs[name] = store.LogPos{Tip: tips[name], Count: len(events)}
@@ -120,9 +124,9 @@ func (s *Store) Feed(ctx context.Context, cur *store.Cursor) (store.FeedResult, 
 // Ancestors are read in chunks of <tip>~k specs, the chunk doubling each time,
 // so a long walk costs a few git calls. A chunk is also capped so that its
 // blobs, each about tipSize bytes (the tip's log length), stay within
-// chunkBytes, well under the output limit of one git call; a log too large for
-// that is read one ancestor per call. A spec that does not resolve (past the
-// root commit) is reported Missing and ends the walk.
+// chunkBytes, which bounds the memory one call takes; a log too large for that
+// is read one ancestor per call. A spec that does not resolve (past the root
+// commit) is reported Missing and ends the walk.
 func (s *Store) lastReadable(ctx context.Context, tip string, tipSize int) (store.LogPos, bool, error) {
 	const maxChunk = 256
 	const chunkBytes = 8 << 20

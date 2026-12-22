@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -96,6 +97,11 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// A log is damaged when its ref has no readable log.jsonl or, for a task,
+// when the lines this rig can read hold no created event. It is left out of
+// every read, reported to Options.Damaged and never written to. A link to the
+// issue it may hold, in that project, is refused; see checkDamagedLink.
+
 // taskLog is one log as read: its ref, the commit it was read at ("" when the
 // ref does not exist), the blob's bytes, the events they hold and how many
 // lines were skipped.
@@ -105,6 +111,7 @@ type taskLog struct {
 	raw     []byte
 	events  []store.Event
 	skipped int
+	task    store.Task // the fold of events, for a task ref
 }
 
 // parseLog decodes log.jsonl. A line whose v this rig does not know, or that
@@ -136,11 +143,12 @@ func parseLog(raw []byte) (events []store.Event, skipped int) {
 }
 
 // readAll reads every log under prefix whose ref keep accepts (nil keeps
-// all): one for-each-ref and one cat-file.
-func (s *Store) readAll(ctx context.Context, prefix string, keep func(string) bool) ([]taskLog, error) {
+// all): one for-each-ref and one cat-file. Damaged logs are returned apart,
+// with the bytes they hold, after being reported.
+func (s *Store) readAll(ctx context.Context, prefix string, keep func(string) bool) (logs, damaged []taskLog, err error) {
 	all, err := s.git.ReadRefs(ctx, prefix)
 	if err != nil {
-		return nil, fmt.Errorf("read store: %w", err)
+		return nil, nil, fmt.Errorf("read store: %w", err)
 	}
 	refs := all
 	if keep != nil {
@@ -152,7 +160,7 @@ func (s *Store) readAll(ctx context.Context, prefix string, keep func(string) bo
 		}
 	}
 	if len(refs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	specs := make([]string, len(refs))
 	for i, r := range refs {
@@ -160,17 +168,24 @@ func (s *Store) readAll(ctx context.Context, prefix string, keep func(string) bo
 	}
 	blobs, err := s.git.ReadBlobs(ctx, specs)
 	if err != nil {
-		return nil, fmt.Errorf("read store: %w", err)
+		return nil, nil, fmt.Errorf("read store: %w", err)
 	}
-	logs := make([]taskLog, 0, len(refs))
+	logs = make([]taskLog, 0, len(refs))
 	for i, r := range refs {
-		if blobs[i].Missing {
-			return nil, fmt.Errorf("read store: %s has no %s", r.Name, LogFile)
+		l := taskLog{ref: r.Name, tip: r.OID, raw: blobs[i].Data}
+		l.events, l.skipped = parseLog(l.raw)
+		isTask := strings.HasPrefix(r.Name, TasksPrefix)
+		if isTask {
+			l.task, _, _, _ = store.Fold(l.events)
 		}
-		evs, skipped := parseLog(blobs[i].Data)
-		logs = append(logs, taskLog{ref: r.Name, tip: r.OID, raw: blobs[i].Data, events: evs, skipped: skipped})
+		if blobs[i].Missing || isTask && l.task.ID == "" {
+			s.opts.Damaged(r.Name)
+			damaged = append(damaged, l)
+			continue
+		}
+		logs = append(logs, l)
 	}
-	return logs, nil
+	return logs, damaged, nil
 }
 
 // readOne reads one ref's log; a ref that does not exist is an empty log.
@@ -193,15 +208,12 @@ func (s *Store) readOne(ctx context.Context, ref string) (taskLog, error) {
 	return taskLog{ref: ref, tip: tip, raw: blobs[0].Data, events: evs, skipped: skipped}, nil
 }
 
-// fold folds every task log, newest first, and maps task id to its log.
+// fold lists the tasks of the logs, newest first, and maps task id to its log.
 func fold(logs []taskLog) ([]store.Task, map[string]taskLog) {
 	tasks := make([]store.Task, 0, len(logs))
 	byID := make(map[string]taskLog, len(logs))
 	for _, l := range logs {
-		t, _, _, _ := store.Fold(l.events)
-		if t.ID == "" {
-			continue
-		}
+		t := l.task
 		t.Skipped += l.skipped
 		tasks = append(tasks, t)
 		byID[t.ID] = l
@@ -210,18 +222,97 @@ func fold(logs []taskLog) ([]store.Task, map[string]taskLog) {
 	return tasks, byID
 }
 
-// resolve reads every task and returns the log of the one ref names.
-func (s *Store) resolve(ctx context.Context, ref string) (taskLog, error) {
-	logs, err := s.readAll(ctx, TasksPrefix, nil)
+// find reads every task and returns the one ref names, with its log. The id of
+// a damaged log is an error saying so, not ErrNotFound.
+func (s *Store) find(ctx context.Context, ref string) (store.Task, taskLog, error) {
+	logs, damaged, err := s.readAll(ctx, TasksPrefix, nil)
 	if err != nil {
-		return taskLog{}, err
+		return store.Task{}, taskLog{}, err
 	}
 	tasks, byID := fold(logs)
 	t, err := store.Resolve(ref, tasks)
-	if err != nil {
-		return taskLog{}, err
+	if errors.Is(err, store.ErrNotFound) {
+		for _, l := range damaged {
+			if strings.EqualFold(l.ref, TasksPrefix+ref) {
+				return store.Task{}, taskLog{}, fmt.Errorf("%s cannot be read", l.ref)
+			}
+		}
 	}
-	return byID[t.ID], nil
+	if err != nil {
+		return store.Task{}, taskLog{}, err
+	}
+	return t, byID[t.ID], nil
+}
+
+// resolve returns the log of the task ref names.
+func (s *Store) resolve(ctx context.Context, ref string) (taskLog, error) {
+	_, l, err := s.find(ctx, ref)
+	return l, err
+}
+
+// The names a damaged log can be read to give an issue. Field names match in
+// any case, as encoding/json reads them.
+var (
+	kindName    = nameRE("kind")
+	hostName    = nameRE("host")
+	projectName = nameRE("project")
+)
+
+func nameRE(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)"` + name + `"\s*:\s*("(?:[^"\\]|\\.)*")`)
+}
+
+// namesOther reports whether obj names at least one value for re and none that
+// is the same. A value that is empty or cut off names nothing.
+func namesOther(obj []byte, re *regexp.Regexp, same func(string) bool) bool {
+	other := false
+	for _, m := range re.FindAllSubmatch(obj, -1) {
+		var v string
+		if json.Unmarshal(m[1], &v) != nil || v == "" {
+			continue
+		}
+		if same(v) {
+			return false
+		}
+		other = true
+	}
+	return other
+}
+
+// checkDamagedLink refuses the link want when a damaged log may hold it. Its
+// lines may not parse, so this is a text match, line by line: a "key" of
+// want.Key counts unless the text of its object names another kind, host or
+// project, compared as store.Linked does. What cannot be read refuses.
+func checkDamagedLink(want store.External, damaged []taskLog) error {
+	quoted, err := json.Marshal(want.Key)
+	if err != nil {
+		return fmt.Errorf("link %s: %w", want.Key, err)
+	}
+	re, err := regexp.Compile(`(?i)"key"\s*:\s*` + regexp.QuoteMeta(string(quoted)))
+	if err != nil {
+		return fmt.Errorf("link %s: %w", want.Key, err)
+	}
+	for _, l := range damaged {
+		for _, line := range bytes.Split(l.raw, []byte("\n")) {
+			for _, at := range re.FindAllIndex(line, -1) {
+				// From the brace before the key to the next one after it, so
+				// the event's kind and a task's fields are not read.
+				start := bytes.LastIndexAny(line[:at[0]], "{}") + 1
+				end := len(line)
+				if i := bytes.IndexAny(line[at[1]:], "{}"); i >= 0 {
+					end = at[1] + i
+				}
+				obj := line[start:end]
+				if namesOther(obj, kindName, func(v string) bool { return v == want.Kind }) ||
+					namesOther(obj, hostName, func(v string) bool { return strings.EqualFold(v, want.Host) }) ||
+					namesOther(obj, projectName, func(v string) bool { return strings.EqualFold(v, want.Project) }) {
+					continue
+				}
+				return fmt.Errorf("%s cannot be read and holds a link to %s; not linking it again", l.ref, want.Key)
+			}
+		}
+	}
+	return nil
 }
 
 // encode appends events to raw as JSON lines. Existing lines are kept byte
@@ -334,12 +425,13 @@ func (s *Store) CreateTaskEvent(ctx context.Context, n store.NewTask) (store.Tas
 		return store.Task{}, store.Event{}, err
 	}
 	defer unlock()
-	logs, err := s.readAll(ctx, TasksPrefix, nil)
+	logs, damaged, err := s.readAll(ctx, TasksPrefix, nil)
 	if err != nil {
 		return store.Task{}, store.Event{}, err
 	}
 	if s.opts.Once != "" {
-		for _, l := range logs {
+		// Damaged logs too: a retried create must not make a second task.
+		for _, l := range slices.Concat(logs, damaged) {
 			if len(l.events) > 0 && store.HasOnce(l.events[:1], s.opts.Once) {
 				return store.Task{}, store.Event{}, store.ErrRepeat
 			}
@@ -348,6 +440,11 @@ func (s *Store) CreateTaskEvent(ctx context.Context, n store.NewTask) (store.Tas
 	tasks, _ := fold(logs)
 	if existing, err := store.PrepareCreate(&n, tasks); err != nil {
 		return existing, store.Event{}, err
+	}
+	if n.External != nil {
+		if err := checkDamagedLink(*n.External, damaged); err != nil {
+			return store.Task{}, store.Event{}, err
+		}
 	}
 	shorts := make(map[string]bool, len(tasks))
 	for _, t := range tasks {
@@ -377,12 +474,8 @@ func (s *Store) Task(ctx context.Context, ref string) (store.Task, error) {
 	if err := ctx.Err(); err != nil {
 		return store.Task{}, err
 	}
-	logs, err := s.readAll(ctx, TasksPrefix, nil)
-	if err != nil {
-		return store.Task{}, err
-	}
-	tasks, _ := fold(logs)
-	return store.Resolve(ref, tasks)
+	t, _, err := s.find(ctx, ref)
+	return t, err
 }
 
 // Tasks lists tasks in the filter's states, newest first. It starts two git
@@ -391,7 +484,7 @@ func (s *Store) Tasks(ctx context.Context, f store.TaskFilter) ([]store.Task, er
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	logs, err := s.readAll(ctx, TasksPrefix, nil)
+	logs, _, err := s.readAll(ctx, TasksPrefix, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -465,7 +558,7 @@ func (s *Store) UpdateLog(ctx context.Context, ref string, next func(store.Task,
 			return nil, "", fmt.Errorf("update %s: %w", task.Short, err)
 		}
 		if slices.ContainsFunc(stamped, func(e store.Event) bool { return e.Kind == store.KindExternal || e.Kind == store.KindParent }) {
-			logs, err := s.readAll(ctx, TasksPrefix, nil)
+			logs, damaged, err := s.readAll(ctx, TasksPrefix, nil)
 			if err != nil {
 				return nil, "", err
 			}
@@ -474,6 +567,17 @@ func (s *Store) UpdateLog(ctx context.Context, ref string, next func(store.Task,
 				return nil, "", fmt.Errorf("update %s: %w", task.Short, err)
 			}
 			for _, e := range stamped {
+				if e.Kind == store.KindExternal {
+					var d store.ExternalData
+					if err := json.Unmarshal(e.Data, &d); err != nil {
+						return nil, "", fmt.Errorf("update %s: %w", task.Short, err)
+					}
+					if d.Key != "" { // an empty key clears the link
+						if err := checkDamagedLink(store.External{Kind: d.Kind, Host: d.Host, Project: d.Project, Key: d.Key}, damaged); err != nil {
+							return nil, "", fmt.Errorf("update %s: %w", task.Short, err)
+						}
+					}
+				}
 				if e.Kind != store.KindParent {
 					continue
 				}
@@ -608,7 +712,7 @@ func (s *Store) Notes(ctx context.Context, f store.NoteFilter) ([]store.Note, er
 		}
 		_, _, all, _ = store.Fold(log.events)
 	} else {
-		logs, err := s.readAll(ctx, "refs/rig/", func(name string) bool {
+		logs, _, err := s.readAll(ctx, "refs/rig/", func(name string) bool {
 			return name == NotesRef || strings.HasPrefix(name, TasksPrefix)
 		})
 		if err != nil {

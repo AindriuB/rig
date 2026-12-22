@@ -185,6 +185,9 @@ type Options struct {
 	Actor string           // "": "unknown"
 	Cause *Cause           // nil: events carry no cause
 	Once  string           // "": events carry no once key; else a write whose log has it is a repeat (ErrRepeat)
+	// Damaged, when set, is told the ref of each log that cannot be read and
+	// so is left out. It may be told of one ref more than once.
+	Damaged func(ref string)
 }
 
 // WithDefaults fills the zero fields of o.
@@ -194,6 +197,9 @@ func (o Options) WithDefaults() Options {
 	}
 	if o.Actor == "" {
 		o.Actor = "unknown"
+	}
+	if o.Damaged == nil {
+		o.Damaged = func(string) {}
 	}
 	return o
 }

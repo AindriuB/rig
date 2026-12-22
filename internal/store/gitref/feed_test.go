@@ -216,8 +216,7 @@ func TestFeedBaselineWalkIsBatched(t *testing.T) {
 	}
 }
 
-// A log so large that 16 ancestors together pass the output cap of one git
-// call must still be walked, one smaller chunk at a time.
+// A log over half of chunkBytes is walked one ancestor per call.
 func TestFeedBaselineWalkBoundsChunkBytes(t *testing.T) {
 	repo := newRepo(t)
 	s := newStore(repo, store.Options{Actor: "tester"})
@@ -236,7 +235,8 @@ func TestFeedBaselineWalkBoundsChunkBytes(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		appendRaw(t, repo, ref, func([]byte) []byte { return junked })
 	}
-	res, err := s.Feed(ctx, nil)
+	sl := &specLog{Repo: repo}
+	res, err := newStore(sl, store.Options{Actor: "tester"}).Feed(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +245,15 @@ func TestFeedBaselineWalkBoundsChunkBytes(t *testing.T) {
 	}
 	if len(res.Held) != 1 {
 		t.Fatalf("held = %+v", res.Held)
+	}
+	// The scan's tip read, then one call for each of the 20 ancestors.
+	if len(sl.calls) != 21 {
+		t.Fatalf("ReadBlobs calls = %d, want 21", len(sl.calls))
+	}
+	for i, specs := range sl.calls {
+		if len(specs) != 1 {
+			t.Fatalf("call %d read %d specs, want 1", i, len(specs))
+		}
 	}
 }
 
@@ -326,5 +335,86 @@ func TestFeedInterleavesTasksByTime(t *testing.T) {
 	}
 	if got := order(); got != want {
 		t.Fatalf("second call: got %q", got)
+	}
+}
+
+// A ref with no log.jsonl is held like a log with unreadable lines.
+func TestAuditB1FeedHoldsRefWithNoLogFile(t *testing.T) {
+	repo := newRepo(t)
+	s := newStore(repo, store.Options{Actor: "tester"})
+	bad, _ := s.CreateTask(ctx, store.NewTask{Slug: "bad", Initial: "todo"})
+	good, _ := s.CreateTask(ctx, store.NewTask{Slug: "good", Initial: "todo"})
+	res, err := s.Feed(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := res.Next
+	ref := TasksPrefix + bad.ID
+	head, _, _ := repo.ResolveRef(ctx, "HEAD")
+	tip, _, _ := repo.ResolveRef(ctx, ref)
+	if err := repo.UpdateRef(ctx, ref, head, tip); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddNote(ctx, store.Note{Task: good.ID, Kind: "n", Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = s.Feed(ctx, cur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 1 || res.Items[0].Task.ID != good.ID {
+		t.Fatalf("items = %+v", res.Items)
+	}
+	if len(res.Held) != 1 || res.Held[0].Name != bad.ID || res.Held[0].Skipped != 1 {
+		t.Fatalf("held = %+v", res.Held)
+	}
+	if res.Next.Logs[ref] != cur.Logs[ref] {
+		t.Fatalf("held cursor entry moved: %+v -> %+v", cur.Logs[ref], res.Next.Logs[ref])
+	}
+	if base, err := s.Feed(ctx, nil); err != nil || len(base.Held) != 1 {
+		t.Fatalf("baseline: %+v, %v", base.Held, err)
+	}
+}
+
+// A log whose lines all parse but whose created data does not decode is
+// delivered without a task id or slug, and is not held.
+func TestAuditB3FeedDeliversUndecodableCreatedInPart(t *testing.T) {
+	repo := newRepo(t)
+	var named []string
+	s := newStore(repo, store.Options{Actor: "tester", Damaged: func(ref string) { named = append(named, ref) }})
+	bad, err := s.CreateTask(ctx, store.NewTask{Slug: "bad", Initial: "todo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddNote(ctx, store.Note{Task: bad.ID, Kind: "n", Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	ref := TasksPrefix + bad.ID
+	appendRaw(t, repo, ref, func(old []byte) []byte {
+		return []byte(strings.Replace(string(old), `"slug":"bad"`, `"slug":7`, 1))
+	})
+	tip, _, _ := repo.ResolveRef(ctx, ref)
+
+	res, err := s.Feed(ctx, store.NewCursor())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 2 || len(res.Held) != 0 {
+		t.Fatalf("items %+v, held %+v", res.Items, res.Held)
+	}
+	for _, it := range res.Items {
+		if it.Task == nil || it.Task.ID != "" || it.Task.Slug != "" {
+			t.Fatalf("task = %+v", it.Task)
+		}
+	}
+	if got := res.Next.Logs[ref].Tip; got != tip {
+		t.Fatalf("cursor at %s, want the tip %s", got, tip)
+	}
+	if len(named) != 1 || named[0] != ref {
+		t.Fatalf("named = %v", named)
+	}
+	res, err = s.Feed(ctx, res.Next)
+	if err != nil || len(res.Items) != 0 {
+		t.Fatalf("second call: %+v, %v", res.Items, err)
 	}
 }

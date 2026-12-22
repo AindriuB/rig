@@ -754,3 +754,259 @@ func TestAddNoteKeepsSha(t *testing.T) {
 		t.Fatalf("Notes = %+v, %v", got, err)
 	}
 }
+
+// A ref with no log.jsonl does not fail reads or writes of the other tasks.
+func TestAuditB1NoLogFileIsLeftOut(t *testing.T) {
+	repo := newRepo(t)
+	s := open(t, repo)
+	good := newTask(t, s, "good")
+	stray := TasksPrefix + "01ZZZZZZZZZZZZZZZZZZZZZZZZ"
+	head := gitc(t, repo.Dir, "rev-parse", "HEAD")
+	gitc(t, repo.Dir, "update-ref", stray, head)
+
+	if tasks, err := s.Tasks(ctx, store.TaskFilter{}); err != nil || len(tasks) != 1 {
+		t.Fatalf("Tasks = %d, %v", len(tasks), err)
+	}
+	if err := addCount(s, good.ID); err != nil {
+		t.Fatal(err)
+	}
+	newTask(t, s, "later")
+	if _, err := s.Notes(ctx, store.NoteFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Task(ctx, "01zzzzzzzzzzzzzzzzzzzzzzzz")
+	if err == nil || errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), stray+" cannot be read") {
+		t.Fatalf("Task(damaged) = %v", err)
+	}
+	if got := gitc(t, repo.Dir, "rev-parse", stray); got != head {
+		t.Fatalf("damaged ref moved to %s", got)
+	}
+}
+
+// A damaged log that holds an issue's link stops a second link to that issue,
+// and to no other: a number inside its dates is not the key.
+func TestAuditB3DamagedLogKeepsItsIssue(t *testing.T) {
+	repo := newRepo(t)
+	clock := time.Date(2026, 12, 12, 12, 12, 12, 0, time.UTC)
+	s, err := Open(repo, store.Options{Actor: "tester", Now: func() time.Time { return clock }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := func(key string) *store.External {
+		return &store.External{Kind: "jira", Host: "h", Project: "P", Key: key}
+	}
+	held, err := s.CreateTask(ctx, store.NewTask{Slug: "held", Initial: "todo", External: link("ABC-9")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := newTask(t, s, "other")
+	ref := TasksPrefix + held.ID
+	writeLog(t, repo, ref, "{broken "+gitc(t, repo.Dir, "cat-file", "blob", ref+":"+LogFile)+"\n")
+	before := gitc(t, repo.Dir, "for-each-ref", "refs/rig/")
+
+	relink := func(key string) error {
+		_, err := s.Update(ctx, other.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+			e, err := store.NewEvent(store.KindExternal, store.ExternalData{Kind: "jira", Host: "h", Project: "P", Key: key})
+			return []store.Event{e}, err
+		})
+		return err
+	}
+	_, cerr := s.CreateTask(ctx, store.NewTask{Slug: "dup", Initial: "todo", External: link("abc-9")})
+	for what, err := range map[string]error{"CreateTask": cerr, "Update": relink("ABC-9")} {
+		if err == nil || errors.Is(err, store.ErrLinked) || !strings.Contains(err.Error(), ref) {
+			t.Fatalf("%s = %v, want a refusal naming %s", what, err, ref)
+		}
+	}
+	if got := gitc(t, repo.Dir, "for-each-ref", "refs/rig/"); got != before {
+		t.Fatalf("a refused link wrote:\n%s", got)
+	}
+	// 12 is in every date of the damaged log, and is nobody's key.
+	if _, err := s.CreateTask(ctx, store.NewTask{Slug: "twelve", Initial: "todo", External: link("12")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := relink("ABC-10"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The empty key that an unlink leaves in a damaged log is no link, so it does
+// not stop another task from being unlinked.
+func TestAuditB3UnlinkPastDamagedUnlinkedLog(t *testing.T) {
+	repo := newRepo(t)
+	s := open(t, repo)
+	ext := func(key string) *store.External {
+		return &store.External{Kind: "jira", Host: "h", Project: "P", Key: key}
+	}
+	unlink := func(id string) error {
+		_, err := s.Update(ctx, id, func(store.Task, []store.Finding) ([]store.Event, error) {
+			e, err := store.NewEvent(store.KindExternal, store.ExternalData{})
+			return []store.Event{e}, err
+		})
+		return err
+	}
+	create := func(slug, key string) store.Task {
+		task, err := s.CreateTask(ctx, store.NewTask{Slug: slug, Initial: "todo", External: ext(key)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	held, other := create("held", "ABC-1"), create("other", "ABC-2")
+	if err := unlink(held.ID); err != nil {
+		t.Fatal(err)
+	}
+	ref := TasksPrefix + held.ID
+	log := gitc(t, repo.Dir, "cat-file", "blob", ref+":"+LogFile)
+	if !strings.Contains(log, `"key":""`) {
+		t.Fatalf("no empty key in %s", log)
+	}
+	writeLog(t, repo, ref, "{broken "+log+"\n")
+
+	if err := unlink(other.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A create retried after its log was damaged is still a repeat.
+func TestAuditB1OnceHeldByDamagedLogIsRepeat(t *testing.T) {
+	repo := newRepo(t)
+	s, err := Open(repo, store.Options{Actor: "tester", Once: "k1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := newTask(t, s, "held")
+	ref := TasksPrefix + held.ID
+	log := gitc(t, repo.Dir, "cat-file", "blob", ref+":"+LogFile)
+	broken := strings.Replace(log, `"slug":"held"`, `"slug":7`, 1)
+	if broken == log {
+		t.Fatalf("no slug in %s", log)
+	}
+	writeLog(t, repo, ref, broken+"\n")
+	before := gitc(t, repo.Dir, "for-each-ref", "refs/rig/")
+
+	_, err = s.CreateTask(ctx, store.NewTask{Slug: "held", Initial: "todo"})
+	if !errors.Is(err, store.ErrRepeat) {
+		t.Fatalf("CreateTask = %v, want ErrRepeat", err)
+	}
+	if got := gitc(t, repo.Dir, "for-each-ref", "refs/rig/"); got != before {
+		t.Fatalf("a repeat wrote:\n%s", got)
+	}
+}
+
+// The text match on a damaged log: a line with the key is no match only when
+// it names another kind, host or project.
+func TestAuditB3DamagedLinkMatch(t *testing.T) {
+	want := store.External{Kind: "github", Host: "github.com", Project: "acme/rig", Key: "12"}
+	line := func(data string) string {
+		return `{"v":9,"kind":"external","data":{` + data + `}}`
+	}
+	const (
+		same  = `"kind":"github","host":"github.com","project":"acme/rig","key":"12"`
+		other = `"kind":"github","host":"github.com","project":"acme/other","key":"12"`
+	)
+	for name, tc := range map[string]struct {
+		log     string
+		refused bool
+	}{
+		"same issue":            {line(same), true},
+		"letter case":           {line(`"kind":"github","host":"GitHub.com","project":"ACME/Rig","key":"12"`), true},
+		"another project":       {line(other), false},
+		"another host":          {line(`"kind":"github","host":"git.example","project":"acme/rig","key":"12"`), false},
+		"another kind":          {line(`"kind":"gitlab","host":"github.com","project":"acme/rig","key":"12"`), false},
+		"kind in another case":  {line(`"kind":"GitHub","host":"github.com","project":"acme/rig","key":"12"`), false},
+		"key only":              {line(`"key":"12"`), true},
+		"empty project":         {line(`"project":"","key":"12"`), true},
+		"truncated project":     {`{"data":{"key":"12","project":"acme/oth`, true},
+		"truncated after key":   {`{"data":{"project":"acme/other","key":"12"`, false},
+		"second line same":      {line(other) + "\n" + line(same), true},
+		"second line bare":      {line(other) + "\n" + line(`"key":"12"`), true},
+		"second object bare":    {line(`"external":{` + other + `},"x":{"key":"12"}`), true},
+		"field named project":   {line(`"fields":{"project":"web"},"external":{"key":"12"}`), true},
+		"name after the object": {line(`"external":{"key":"12"},"project":"web"`), true},
+		"other key":             {line(`"key":"123"`), false},
+		"project named twice":   {line(`"project":"acme/rig","Project":"acme/other","key":"12"`), true},
+		"cut line before names": {`{"data":{"key":"12"` + "\n" + `"project":"acme/other"`, true},
+		// Known limit (task 141): a report record names no project, so it refuses.
+		"report record": {line(other) + "\n" + line(`"kind":"github","key":"12","at":"2026-12-22T00:00:00Z"`), true},
+	} {
+		err := checkDamagedLink(want, []taskLog{{ref: "r", raw: []byte(tc.log + "\n")}})
+		if (err != nil) != tc.refused {
+			t.Errorf("%s: %v, want refused %v", name, err, tc.refused)
+		}
+	}
+}
+
+// A damaged log that was relinked holds both links, and the old one does not
+// excuse the new one.
+func TestAuditB3DamagedRelinkedLink(t *testing.T) {
+	line := func(data string) string {
+		return `{"v":9,"kind":"external","data":{` + data + `}}` + "\n"
+	}
+	for name, tc := range map[string]struct {
+		old, link string
+		want      store.External
+	}{
+		"jira site move": {
+			`"kind":"jira","host":"jira.old.example","key":"ABC-1"`,
+			`"kind":"jira","host":"acme.atlassian.net","key":"ABC-1"`,
+			store.External{Kind: "jira", Host: "acme.atlassian.net", Key: "ABC-1"},
+		},
+		"github to exec": {
+			`"kind":"github","host":"github.com","project":"acme/rig","key":"12"`,
+			`"kind":"exec","key":"12"`,
+			store.External{Kind: "exec", Key: "12"},
+		},
+	} {
+		err := checkDamagedLink(tc.want, []taskLog{{ref: "r", raw: []byte(line(tc.old) + line(tc.link))}})
+		if err == nil {
+			t.Errorf("%s: linked again", name)
+		}
+	}
+}
+
+// The same through CreateTask, on a log rig wrote and relinked before its
+// created line was damaged.
+func TestAuditB3RelinkedDamagedLogKeepsItsIssue(t *testing.T) {
+	for name, tc := range map[string]struct{ old, link store.External }{
+		"jira site move": {
+			store.External{Kind: "jira", Host: "jira.old.example", Key: "ABC-1"},
+			store.External{Kind: "jira", Host: "acme.atlassian.net", Key: "ABC-1"},
+		},
+		"github to exec": {
+			store.External{Kind: "github", Host: "github.com", Project: "acme/rig", Key: "12"},
+			store.External{Kind: "exec", Key: "12"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newRepo(t)
+			s := open(t, repo)
+			held, err := s.CreateTask(ctx, store.NewTask{Slug: "held", Initial: "todo", External: &tc.old})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.Update(ctx, held.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+				e, err := store.NewEvent(store.KindExternal, store.ExternalData{Kind: tc.link.Kind, Host: tc.link.Host, Project: tc.link.Project, Key: tc.link.Key})
+				return []store.Event{e}, err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := TasksPrefix + held.ID
+			log := gitc(t, repo.Dir, "cat-file", "blob", ref+":"+LogFile)
+			broken := strings.Replace(log, `"v":1`, `"v":9`, 1)
+			if broken == log {
+				t.Fatalf("no version in %s", log)
+			}
+			writeLog(t, repo, ref, broken+"\n")
+			before := gitc(t, repo.Dir, "for-each-ref", "refs/rig/")
+
+			_, err = s.CreateTask(ctx, store.NewTask{Slug: "dup", Initial: "todo", External: &tc.link})
+			if err == nil || !strings.Contains(err.Error(), ref) {
+				t.Fatalf("CreateTask = %v, want a refusal naming %s", err, ref)
+			}
+			if got := gitc(t, repo.Dir, "for-each-ref", "refs/rig/"); got != before {
+				t.Fatalf("a refused link wrote:\n%s", got)
+			}
+		})
+	}
+}
