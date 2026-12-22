@@ -100,7 +100,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // A log is damaged when its ref has no readable log.jsonl or, for a task,
 // when the lines this rig can read hold no created event. It is left out of
 // every read, reported to Options.Damaged and never written to. A link to the
-// issue it may hold is refused; see checkDamagedLink.
+// issue it may hold, in that project, is refused; see checkDamagedLink.
 
 // taskLog is one log as read: its ref, the commit it was read at ("" when the
 // ref does not exist), the blob's bytes, the events they hold and how many
@@ -250,7 +250,39 @@ func (s *Store) resolve(ctx context.Context, ref string) (taskLog, error) {
 	return l, err
 }
 
-// checkDamagedLink still matches on the key alone.
+// The names a damaged log can be read to give an issue. Field names match in
+// any case, as encoding/json reads them.
+var (
+	kindName    = nameRE("kind")
+	hostName    = nameRE("host")
+	projectName = nameRE("project")
+)
+
+func nameRE(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)"` + name + `"\s*:\s*("(?:[^"\\]|\\.)*")`)
+}
+
+// namesOther reports whether obj names at least one value for re and none that
+// is the same. A value that is empty or cut off names nothing.
+func namesOther(obj []byte, re *regexp.Regexp, same func(string) bool) bool {
+	other := false
+	for _, m := range re.FindAllSubmatch(obj, -1) {
+		var v string
+		if json.Unmarshal(m[1], &v) != nil || v == "" {
+			continue
+		}
+		if same(v) {
+			return false
+		}
+		other = true
+	}
+	return other
+}
+
+// checkDamagedLink refuses the link want when a damaged log may hold it. Its
+// lines may not parse, so this is a text match, line by line: a "key" of
+// want.Key counts unless the text of its object names another kind, host or
+// project, compared as store.Linked does. What cannot be read refuses.
 func checkDamagedLink(want store.External, damaged []taskLog) error {
 	quoted, err := json.Marshal(want.Key)
 	if err != nil {
@@ -261,8 +293,23 @@ func checkDamagedLink(want store.External, damaged []taskLog) error {
 		return fmt.Errorf("link %s: %w", want.Key, err)
 	}
 	for _, l := range damaged {
-		if re.Match(l.raw) {
-			return fmt.Errorf("%s cannot be read and holds a link to %s; not linking it again", l.ref, want.Key)
+		for _, line := range bytes.Split(l.raw, []byte("\n")) {
+			for _, at := range re.FindAllIndex(line, -1) {
+				// From the brace before the key to the next one after it, so
+				// the event's kind and a task's fields are not read.
+				start := bytes.LastIndexAny(line[:at[0]], "{}") + 1
+				end := len(line)
+				if i := bytes.IndexAny(line[at[1]:], "{}"); i >= 0 {
+					end = at[1] + i
+				}
+				obj := line[start:end]
+				if namesOther(obj, kindName, func(v string) bool { return v == want.Kind }) ||
+					namesOther(obj, hostName, func(v string) bool { return strings.EqualFold(v, want.Host) }) ||
+					namesOther(obj, projectName, func(v string) bool { return strings.EqualFold(v, want.Project) }) {
+					continue
+				}
+				return fmt.Errorf("%s cannot be read and holds a link to %s; not linking it again", l.ref, want.Key)
+			}
 		}
 	}
 	return nil
