@@ -250,21 +250,19 @@ func (s *Store) resolve(ctx context.Context, ref string) (taskLog, error) {
 	return l, err
 }
 
-// checkDamagedLink refuses a link to the issue key when a damaged log has key
-// as a "key" value anywhere in its bytes. Its lines may not parse, so this is
-// a text match, and it ignores the tracker and project.
-func checkDamagedLink(key string, damaged []taskLog) error {
-	quoted, err := json.Marshal(key)
+// checkDamagedLink still matches on the key alone.
+func checkDamagedLink(want store.External, damaged []taskLog) error {
+	quoted, err := json.Marshal(want.Key)
 	if err != nil {
-		return fmt.Errorf("link %s: %w", key, err)
+		return fmt.Errorf("link %s: %w", want.Key, err)
 	}
 	re, err := regexp.Compile(`(?i)"key"\s*:\s*` + regexp.QuoteMeta(string(quoted)))
 	if err != nil {
-		return fmt.Errorf("link %s: %w", key, err)
+		return fmt.Errorf("link %s: %w", want.Key, err)
 	}
 	for _, l := range damaged {
 		if re.Match(l.raw) {
-			return fmt.Errorf("%s cannot be read and holds a link to %s; not linking it again", l.ref, key)
+			return fmt.Errorf("%s cannot be read and holds a link to %s; not linking it again", l.ref, want.Key)
 		}
 	}
 	return nil
@@ -397,7 +395,7 @@ func (s *Store) CreateTaskEvent(ctx context.Context, n store.NewTask) (store.Tas
 		return existing, store.Event{}, err
 	}
 	if n.External != nil {
-		if err := checkDamagedLink(n.External.Key, damaged); err != nil {
+		if err := checkDamagedLink(*n.External, damaged); err != nil {
 			return store.Task{}, store.Event{}, err
 		}
 	}
@@ -528,7 +526,7 @@ func (s *Store) UpdateLog(ctx context.Context, ref string, next func(store.Task,
 						return nil, "", fmt.Errorf("update %s: %w", task.Short, err)
 					}
 					if d.Key != "" { // an empty key clears the link
-						if err := checkDamagedLink(d.Key, damaged); err != nil {
+						if err := checkDamagedLink(store.External{Kind: d.Kind, Host: d.Host, Project: d.Project, Key: d.Key}, damaged); err != nil {
 							return nil, "", fmt.Errorf("update %s: %w", task.Short, err)
 						}
 					}

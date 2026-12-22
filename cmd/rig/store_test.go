@@ -114,7 +114,6 @@ func (e *trkEnv) runOK(args ...string) string {
 // and returns the ref and its new object id.
 func (e *trkEnv) damageCreated(id, old, repl string) (ref, oid string) {
 	e.t.Helper()
-	repo := git.Repo{Dir: e.repo}
 	ref = gitref.TasksPrefix + id
 	log := gitc(e.t, e.repo, "cat-file", "blob", ref+":"+gitref.LogFile)
 	first, rest, _ := strings.Cut(log, "\n")
@@ -122,7 +121,14 @@ func (e *trkEnv) damageCreated(id, old, repl string) (ref, oid string) {
 	if broken == first {
 		e.t.Fatalf("no %q in %s", old, first)
 	}
-	blob, err := repo.WriteBlob(ctx, []byte(broken+"\n"+rest+"\n"))
+	return ref, e.setLog(ref, broken+"\n"+rest+"\n")
+}
+
+// setLog commits log as ref's log.jsonl and returns the ref's new object id.
+func (e *trkEnv) setLog(ref, log string) string {
+	e.t.Helper()
+	repo := git.Repo{Dir: e.repo}
+	blob, err := repo.WriteBlob(ctx, []byte(log))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -131,14 +137,14 @@ func (e *trkEnv) damageCreated(id, old, repl string) (ref, oid string) {
 		e.t.Fatal(err)
 	}
 	tip := gitc(e.t, e.repo, "rev-parse", ref)
-	oid, err = repo.CommitTree(ctx, tree, []string{tip}, "damage\n")
+	oid, err := repo.CommitTree(ctx, tree, []string{tip}, "damage\n")
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	if err := repo.UpdateRef(ctx, ref, oid, tip); err != nil {
 		e.t.Fatal(err)
 	}
-	return ref, oid
+	return oid
 }
 
 func (e *trkEnv) reportedOnce(ref string) {
@@ -267,4 +273,83 @@ func TestAuditB1WriteNamesDamagedRefOnce(t *testing.T) {
 	e := strayEnv(t)
 	e.runOK("task", "move", "other", "active")
 	e.reportedOnce(strayRef)
+}
+
+// linkCommands link issue 12, unlinking it between, so each has work to do.
+func (e *trkEnv) linkCommands(ref string, refused bool) {
+	e.t.Helper()
+	for _, args := range [][]string{
+		{"task", "new", "--from", "github:12"}, {"tracker", "pull", "12"}, {"task", "link", "other", "12"},
+	} {
+		if !refused {
+			e.runOK(args...)
+			e.runOK("task", "unlink", "12")
+			continue
+		}
+		before := gitc(e.t, e.repo, "for-each-ref", "refs/rig/")
+		if code := e.command(args...); code != 2 || !strings.Contains(e.err.String(), ref+" cannot be read and holds a link") {
+			e.t.Fatalf("rig %v: exit %d, stderr %q", args, code, e.err.String())
+		}
+		if got := gitc(e.t, e.repo, "for-each-ref", "refs/rig/"); got != before {
+			e.t.Fatalf("rig %v wrote:\n%s", args, got)
+		}
+	}
+}
+
+// A damaged log stops a link to its own issue only, not to the same number in
+// another project or on another host.
+func TestAuditB3DamagedLinkComparesProjectAndHost(t *testing.T) {
+	for name, tc := range map[string]struct {
+		old, repl string
+		refused   bool
+	}{
+		"another project": {`"project":"acme/rig"`, `"project":"acme/other"`, false},
+		"another host":    {`"host":"github.com"`, `"host":"git.example"`, false},
+		"same project":    {`"project":"acme/rig"`, `"project":"Acme/Rig"`, true},
+		"no project":      {`"project":"acme/rig",`, ``, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTrkEnv(t, ghCfg())
+			e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Twelve")}, nil)
+			e.mkTask("other")
+			var v struct {
+				ID string `json:"id"`
+			}
+			if code := e.json(&v, "task", "new", "--from", "github:12"); code != 0 {
+				t.Fatalf("exit %d: %s", code, e.err.String())
+			}
+			e.damageCreated(v.ID, tc.old, tc.repl)
+			ref, _ := e.damageCreated(v.ID, `"v":1,`, `"v":9,`)
+			e.linkCommands(ref, tc.refused)
+		})
+	}
+}
+
+// Push creates the issue before it links it, so a damaged log that holds the
+// new number in another project must not stop the link.
+func TestAuditB3PushPastSameNumberInAnotherProject(t *testing.T) {
+	e := newPushEnv(t, pushCaps)
+	held := e.task("held", "")
+	e.runOK("tracker", "push", held)
+	key := e.linkOf(held).Key
+	ref := gitref.TasksPrefix + e.ids["held"]
+	log := gitc(t, e.repo, "cat-file", "blob", ref+":"+gitref.LogFile)
+	log = strings.ReplaceAll(log, `"project":"acme/rig"`, `"project":"acme/other"`)
+	e.setLog(ref, "{broken "+log+"\n")
+
+	e.fk = trackertest.New(pushCaps, nil, nil)
+	e.fk.Types = pushTypes
+	e.tr = e.fk
+	other := e.task("fresh", "")
+	e.runOK("tracker", "push", other)
+	if x := e.linkOf(other); x == nil || x.Key != key {
+		t.Fatalf("link %+v, want %s", x, key)
+	}
+	var out pushJSON
+	if code := e.json(&out, "tracker", "push", other); code != 0 {
+		t.Fatalf("second push: exit %d: %s", code, e.err.String())
+	}
+	if len(out.Pushed) != 0 || len(out.Skipped) != 1 || out.Skipped[0].Key != key || len(e.fk.Created) != 1 {
+		t.Fatalf("second push %+v, created %d", out, len(e.fk.Created))
+	}
 }

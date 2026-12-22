@@ -892,3 +892,42 @@ func TestAuditB1OnceHeldByDamagedLogIsRepeat(t *testing.T) {
 		t.Fatalf("a repeat wrote:\n%s", got)
 	}
 }
+
+// The text match on a damaged log: a line with the key is no match only when
+// it names another kind, host or project.
+func TestAuditB3DamagedLinkMatch(t *testing.T) {
+	want := store.External{Kind: "github", Host: "github.com", Project: "acme/rig", Key: "12"}
+	line := func(data string) string {
+		return `{"v":9,"kind":"external","data":{` + data + `}}`
+	}
+	const (
+		same  = `"kind":"github","host":"github.com","project":"acme/rig","key":"12"`
+		other = `"kind":"github","host":"github.com","project":"acme/other","key":"12"`
+	)
+	for name, tc := range map[string]struct {
+		log     string
+		refused bool
+	}{
+		"same issue":            {line(same), true},
+		"letter case":           {line(`"kind":"github","host":"GitHub.com","project":"ACME/Rig","key":"12"`), true},
+		"another project":       {line(other), false},
+		"another host":          {line(`"kind":"github","host":"git.example","project":"acme/rig","key":"12"`), false},
+		"another kind":          {line(`"kind":"gitlab","host":"github.com","project":"acme/rig","key":"12"`), false},
+		"kind in another case":  {line(`"kind":"GitHub","host":"github.com","project":"acme/rig","key":"12"`), false},
+		"key only":              {line(`"key":"12"`), true},
+		"empty project":         {line(`"project":"","key":"12"`), true},
+		"truncated project":     {`{"data":{"key":"12","project":"acme/oth`, true},
+		"truncated after key":   {`{"data":{"project":"acme/other","key":"12"`, false},
+		"second line same":      {line(other) + "\n" + line(same), true},
+		"second line bare":      {line(other) + "\n" + line(`"key":"12"`), true},
+		"second object bare":    {line(`"external":{` + other + `},"x":{"key":"12"}`), true},
+		"field named project":   {line(`"fields":{"project":"web"},"external":{"key":"12"}`), true},
+		"name after the object": {line(`"external":{"key":"12"},"project":"web"`), true},
+		"other key":             {line(`"key":"123"`), false},
+	} {
+		err := checkDamagedLink(want, []taskLog{{ref: "r", raw: []byte(tc.log + "\n")}})
+		if (err != nil) != tc.refused {
+			t.Errorf("%s: %v, want refused %v", name, err, tc.refused)
+		}
+	}
+}
