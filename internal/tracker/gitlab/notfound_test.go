@@ -50,7 +50,7 @@ func TestAuditD5GitLabStatus(t *testing.T) {
 				t.Fatal("no error")
 			}
 			for _, sentinel := range []error{tracker.ErrNotFound, tracker.ErrAuth} {
-				if got := errors.Is(err, sentinel); got != (sentinel == c.want) {
+				if got := errors.Is(err, sentinel); got != errors.Is(c.want, sentinel) {
 					t.Errorf("errors.Is(%v, %v) = %v", err, sentinel, got)
 				}
 			}
@@ -107,7 +107,7 @@ func TestAuditD5GitLabOtherRequests(t *testing.T) {
 				t.Fatal("no error")
 			}
 			for _, sentinel := range []error{tracker.ErrNotFound, tracker.ErrAuth} {
-				if got := errors.Is(err, sentinel); got != (sentinel == c.want) {
+				if got := errors.Is(err, sentinel); got != errors.Is(c.want, sentinel) {
 					t.Errorf("errors.Is(%v, %v) = %v", err, sentinel, got)
 				}
 			}

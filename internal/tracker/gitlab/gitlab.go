@@ -131,35 +131,36 @@ func checkIID(n string) error {
 
 var secretRe = regexp.MustCompile(`(glpat-|gloas-|glptt-)[A-Za-z0-9_\-]+`)
 
-// The accepted forms of a status, each on a stderr line that starts "glab: ".
-// Seen in glab's source, internal/commands/api/api.go (commands/api/api.go at
-// tag v1.22.0 of github.com/profclems/glab), not in a run of glab:
+// The accepted forms of a status, each on a stderr line that starts "glab: ",
+// as printed by glab 1.133.0 in a run on 2026-12-22:
 //
 //	<message> (HTTP <n>)  the answer is JSON with a message
-//	HTTP <n>              the answer has no message to print
-//
-// "<n> <text>" with no "(HTTP <n>)" is printed only by the tests' fake glab.
-var (
-	statusSuffixRe = regexp.MustCompile(`\(HTTP ([0-9]{3})\)$`)
-	statusLeadRe   = regexp.MustCompile(`^(?:HTTP ([0-9]{3})$|([0-9]{3}) [A-Za-z])`)
-)
+//	HTTP <n>              any other answer
+var statusRe = regexp.MustCompile(`(?:^HTTP ([0-9]{3})|\(HTTP ([0-9]{3})\))$`)
 
-// glabStatus is the HTTP status glab reports in stderr, or "". A number
-// anywhere else, such as in the URL of a network error, is not one.
-func glabStatus(stderr string) string {
+// issueMissing is GitLab's answer for an issue that does not exist. Only on the
+// request that reads the issue does it mean that (see fetch).
+const issueMissing = "404 Not found (HTTP 404)"
+
+// statusError is a failed call for which glab reported an HTTP status.
+type statusError struct {
+	status, answer string // answer is the stderr line without "glab: "
+	error
+}
+
+// glabStatus is the HTTP status glab reports in stderr, and the line that
+// reports it. A number elsewhere, such as in a network error's URL, is not one.
+func glabStatus(stderr string) (status, answer string) {
 	for _, l := range strings.Split(stderr, "\n") {
 		msg, ok := strings.CutPrefix(strings.TrimSpace(l), "glab: ")
 		if !ok {
 			continue
 		}
-		if m := statusSuffixRe.FindStringSubmatch(msg); m != nil {
-			return m[1]
-		}
-		if m := statusLeadRe.FindStringSubmatch(msg); m != nil {
-			return m[1] + m[2]
+		if m := statusRe.FindStringSubmatch(msg); m != nil {
+			return m[1] + m[2], msg
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // run starts glab api with args. input, when non-nil, is the stdin JSON.
@@ -181,11 +182,9 @@ func (t *Tracker) run(ctx context.Context, input []byte, args ...string) ([]byte
 	if !errors.As(err, &ee) {
 		return nil, fmt.Errorf("gitlab tracker: %w", err)
 	}
-	switch m := glabStatus(string(res.Stderr)); m {
-	case "404":
-		return res.Stdout, fmt.Errorf("gitlab tracker: %w", tracker.ErrNotFound)
-	case "401", "403":
-		return res.Stdout, fmt.Errorf("gitlab tracker: %w (HTTP %s)", tracker.ErrAuth, m)
+	status, answer := glabStatus(string(res.Stderr))
+	if status == "401" || status == "403" {
+		return res.Stdout, fmt.Errorf("gitlab tracker: %w (HTTP %s)", tracker.ErrAuth, status)
 	}
 	var lines []string
 	for _, l := range strings.Split(strings.TrimSpace(string(res.Stderr)), "\n") {
@@ -196,7 +195,11 @@ func (t *Tracker) run(ctx context.Context, input []byte, args ...string) ([]byte
 	if len(lines) > 5 {
 		lines = lines[len(lines)-5:]
 	}
-	return res.Stdout, fmt.Errorf("gitlab tracker: glab failed: %s", strings.Join(lines, " "))
+	err = fmt.Errorf("gitlab tracker: glab failed: %s", strings.Join(lines, " "))
+	if status != "" {
+		err = &statusError{status: status, answer: answer, error: err}
+	}
+	return res.Stdout, err
 }
 
 func (t *Tracker) get(ctx context.Context, v any, endpoint string, fields ...string) error {
@@ -229,8 +232,10 @@ func (t *Tracker) graphql(ctx context.Context, query string, vars map[string]any
 		Errors []struct{ Message string }
 	}
 	if err != nil {
-		// glab exits 1 on a GraphQL errors body; auth failures stay auth failures.
-		if !errors.Is(err, tracker.ErrAuth) && json.Unmarshal(out, &resp) == nil && len(resp.Errors) > 0 {
+		// glab exits 1 on a GraphQL errors body; auth failures and a 404 stay errors.
+		var se *statusError
+		notFound := errors.As(err, &se) && se.status == "404"
+		if !notFound && !errors.Is(err, tracker.ErrAuth) && json.Unmarshal(out, &resp) == nil && len(resp.Errors) > 0 {
 			return fmt.Errorf("%w: %s", errGraphQL, resp.Errors[0].Message)
 		}
 		return err
@@ -273,6 +278,10 @@ func (t *Tracker) fetch(ctx context.Context, key string) (issueJSON, error) {
 		return is, fmt.Errorf("gitlab tracker: issue key %q: %w", key, err)
 	}
 	err := t.get(ctx, &is, t.rest(key))
+	var se *statusError
+	if errors.As(err, &se) && se.answer == issueMissing {
+		err = fmt.Errorf("gitlab tracker: issue %s: %w", key, tracker.ErrNotFound)
+	}
 	return is, err
 }
 
