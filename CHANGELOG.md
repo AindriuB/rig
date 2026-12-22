@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `rig pr wait` on a GitHub pull request no longer prints `CI green` while more checks are coming: it needs two matching looks ten seconds apart with no check pending, so a green result takes about 10 s longer.
+
 ## [1.2.1] - 2026-12-22
 
 ### Fixed
