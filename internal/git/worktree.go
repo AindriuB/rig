@@ -93,12 +93,27 @@ func (r Repo) CommitOf(ctx context.Context, rev string) (oid string, ok bool, er
 	return r.ResolveRef(ctx, rev+"^{commit}")
 }
 
-// Checkout switches the working tree to an existing branch.
+// HeadBranch is the checked-out branch, or "" on a detached HEAD. Unlike
+// `symbolic-ref --short`, it never says "heads/x" when a tag is also named x.
+func (r Repo) HeadBranch(ctx context.Context) (string, error) {
+	res, err := r.run(ctx, queryTimeout, "symbolic-ref", "--quiet", "HEAD")
+	var ee *proc.ExitError
+	if errors.As(err, &ee) && ee.Code == 1 {
+		return "", nil
+	}
+	if err != nil {
+		return "", wrap([]string{"symbolic-ref"}, res, err)
+	}
+	return strings.TrimPrefix(strings.TrimSpace(string(res.Stdout)), "refs/heads/"), nil
+}
+
+// Checkout switches the working tree to a branch. It uses `git switch`, which
+// refuses a tag or commit where `git checkout` would detach HEAD on it.
 func (r Repo) Checkout(ctx context.Context, branch string) error {
 	if strings.HasPrefix(branch, "-") {
-		return fmt.Errorf("git checkout: invalid branch %q", branch)
+		return fmt.Errorf("git switch: invalid branch %q", branch)
 	}
-	_, err := r.out(ctx, "checkout", "--quiet", branch, "--")
+	_, err := r.out(ctx, "switch", "--quiet", branch)
 	return err
 }
 
@@ -169,4 +184,14 @@ func tail(b []byte, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "; ")
+}
+
+// RemoveBranchConfig drops the branch.<branch>.* config, as `git branch -d`
+// does. Having none is not an error.
+func (r Repo) RemoveBranchConfig(ctx context.Context, branch string) error {
+	_, err := r.out(ctx, "config", "--remove-section", "branch."+branch)
+	if err != nil && strings.Contains(err.Error(), "no such section") {
+		return nil
+	}
+	return err
 }

@@ -163,3 +163,20 @@ func TestMergeNoFFOtherFailureIsAbortedAndReported(t *testing.T) {
 		t.Fatalf("tree left dirty: %q", out)
 	}
 }
+
+func TestRemoveBranchConfig(t *testing.T) {
+	repo, _ := newRepo(t)
+	r := Repo{Dir: repo}
+	sh(t, repo, "config", "branch.task/08.bar.remote", "origin")
+	sh(t, repo, "config", "branch.task/08.bar.merge", "refs/heads/task/08.bar")
+	sh(t, repo, "config", "branch.other.remote", "origin")
+
+	for _, what := range []string{"a configured branch", "one with no section"} {
+		if err := r.RemoveBranchConfig(ctx, "task/08.bar"); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	if got := sh(t, repo, "config", "--name-only", "--get-regexp", `^branch\.`); got != "branch.other.remote" {
+		t.Fatalf("branch config = %q", got)
+	}
+}
