@@ -866,3 +866,29 @@ func TestAuditB3UnlinkPastDamagedUnlinkedLog(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A create retried after its log was damaged is still a repeat.
+func TestAuditB1OnceHeldByDamagedLogIsRepeat(t *testing.T) {
+	repo := newRepo(t)
+	s, err := Open(repo, store.Options{Actor: "tester", Once: "k1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := newTask(t, s, "held")
+	ref := TasksPrefix + held.ID
+	log := gitc(t, repo.Dir, "cat-file", "blob", ref+":"+LogFile)
+	broken := strings.Replace(log, `"slug":"held"`, `"slug":7`, 1)
+	if broken == log {
+		t.Fatalf("no slug in %s", log)
+	}
+	writeLog(t, repo, ref, broken+"\n")
+	before := gitc(t, repo.Dir, "for-each-ref", "refs/rig/")
+
+	_, err = s.CreateTask(ctx, store.NewTask{Slug: "held", Initial: "todo"})
+	if !errors.Is(err, store.ErrRepeat) {
+		t.Fatalf("CreateTask = %v, want ErrRepeat", err)
+	}
+	if got := gitc(t, repo.Dir, "for-each-ref", "refs/rig/"); got != before {
+		t.Fatalf("a repeat wrote:\n%s", got)
+	}
+}
