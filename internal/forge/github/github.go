@@ -234,16 +234,12 @@ func (c *Client) watch(ctx context.Context, args ...string) (proc.Result, error)
 	return res, err
 }
 
-// failedJQ selects a pull request's failed and cancelled checks as
-// name<TAB>link lines.
-const failedJQ = `.[] | select(.bucket == "fail" or .bucket == "cancel") | [.name, .link] | @tsv`
-
 // failedJobsJQ selects a run's failed job names.
 const failedJobsJQ = `.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name`
 
 // WaitChecks blocks on `gh pr checks --watch --fail-fast` or `gh run watch`.
-// A watch that exits non-zero is either red CI or a gh error; a second query
-// tells them apart, and a gh error is returned as an error.
+// A watch that exits non-zero is red CI, no checks yet or a gh error; the
+// rollup tells them apart, since older gh has no `pr checks --json`.
 func (c *Client) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.WaitResult, error) {
 	if t.Run != 0 {
 		return c.waitRun(ctx, strconv.FormatInt(t.Run, 10))
@@ -257,19 +253,24 @@ func (c *Client) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.Wait
 	if !errors.As(err, &ee) {
 		return forge.WaitResult{}, err
 	}
-	q, qerr := c.gh(ctx, "pr", "checks", pr, "--json", "name,bucket,link", "--jq", failedJQ)
+	checks, qerr := c.Checks(ctx, t.PR)
 	if qerr != nil {
-		return forge.WaitResult{}, fail(qerr, w.Stderr, q.Stderr)
+		return forge.WaitResult{}, qerr
 	}
 	var failed []forge.Check
-	for _, line := range lines(q.Stdout) {
-		name, link, _ := strings.Cut(line, "\t")
-		failed = append(failed, forge.Check{Name: name, URL: link, State: forge.CheckFail})
+	for _, ch := range checks {
+		if ch.State.Failed() {
+			failed = append(failed, ch)
+		}
 	}
-	if len(failed) == 0 {
-		return forge.WaitResult{}, fail(err, w.Stderr, q.Stderr)
+	if len(failed) > 0 {
+		return forge.WaitResult{Failed: failed}, nil
 	}
-	return forge.WaitResult{Failed: failed}, nil
+	// Checks can appear between the watch and the query.
+	if len(checks) == 0 || strings.Contains(string(w.Stderr), "no checks reported") {
+		return forge.WaitResult{}, fmt.Errorf("gh failed: %w on pull request #%s", forge.ErrNoChecks, pr)
+	}
+	return forge.WaitResult{}, fail(err, w.Stderr)
 }
 
 func (c *Client) waitRun(ctx context.Context, run string) (forge.WaitResult, error) {

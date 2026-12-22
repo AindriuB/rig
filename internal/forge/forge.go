@@ -33,6 +33,8 @@ var (
 	// ErrNoLogs reports that the failed checks have no log on the forge,
 	// for example checks posted by an outside CI provider.
 	ErrNoLogs = errors.New("no logs for these checks")
+	// ErrNoChecks reports that the pull request has no checks yet.
+	ErrNoChecks = errors.New("no checks reported")
 )
 
 // PRState is where a pull request is in its life.
