@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AindriuB/rig/internal/hookstate"
+	"github.com/AindriuB/rig/internal/proc"
 )
 
 // parkedEnv is a repository with two tasks, each with one parked event (its
@@ -775,5 +776,48 @@ func TestHooksSkipFromNowPassDeliversWhatStatusCounted(t *testing.T) {
 	got := e.fake.events()
 	if len(got) != counted.Hooks[0].Pending.Count || !eq(sorted(got), sorted(e.ids(a)[1:])) {
 		t.Fatalf("delivered %v, status counted %d, want %v", got, counted.Hooks[0].Pending.Count, e.ids(a)[1:])
+	}
+}
+
+// AC5
+func TestAuditC4StatusAndWarningJudgeAnotherMachineByBeat(t *testing.T) {
+	for _, tc := range []struct {
+		age   time.Duration
+		start uint64
+		live  bool
+	}{{10 * time.Second, 1, true}, {3 * time.Minute, 0, false}} {
+		e := newDeliverEnv(t, fromStart(queuedHook))
+		a := e.newTask("a")
+		if tc.start == 0 { // a stale beat, on a pid that does run here
+			s, _, err := proc.StartTime(os.Getpid())
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.start = s
+		}
+		e.foreignLease(t, tc.age, tc.start)
+		status := e.mustRig("hooks", "status").out
+		if got := strings.Contains(status, "runner running"); got != tc.live {
+			t.Errorf("beat %v old: status %q", tc.age, status)
+		}
+		r := e.mustRig("task", "move", a, "stopped", "--reason", "r")
+		if got := !strings.Contains(r.errOut, "no runner"); got != tc.live {
+			t.Errorf("beat %v old: stderr %q", tc.age, r.errOut)
+		}
+	}
+}
+
+// AC7
+func TestAuditC5WriteToAnotherWorkflowsTaskSaysWhy(t *testing.T) {
+	for name, hook := range map[string]string{"from start": fromStart(queuedHook), "not started": queuedHook} {
+		t.Run(name, func(t *testing.T) {
+			e := newDeliverEnv(t, hook)
+			e.otherWorkflowTask(t)
+			r := e.mustRig("note", "add", "o", "--kind", "decision", "--text", "t")
+			const line = "rig note add: warning: queued hook q does not deliver this task, because the task was created under workflow old\n"
+			if strings.Count(r.errOut, line) != 1 || strings.Contains(r.errOut, "no runner") {
+				t.Fatalf("stderr = %q", r.errOut)
+			}
+		})
 	}
 }

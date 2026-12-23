@@ -8,16 +8,21 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/AindriuB/rig/internal/claim"
+	"github.com/AindriuB/rig/internal/config"
 	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/hookstate"
+	"github.com/AindriuB/rig/internal/proc"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/gitref"
 	"github.com/AindriuB/rig/internal/workflow"
@@ -1274,5 +1279,222 @@ func TestDeliverFollowWithNoQueuedHooksWaits(t *testing.T) {
 	}
 	if r := e.deliver(context.Background()); r.code != 0 {
 		t.Fatalf("one-shot exit %d: %+v", r.code, r)
+	}
+}
+
+// startFollow builds rig and starts hooks deliver --follow through wrap (a
+// command prefix) on a hook that records its pid and its child's, then hangs.
+func startFollow(t *testing.T, wrap ...string) (e *hookEnv, cmd *exec.Cmd, done chan error, lease string, pids []int) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGHUP")
+	}
+	// A caught signal is reset to its default in a child, so rig does not
+	// inherit an ignored SIGHUP from whatever runs the tests.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGHUP)
+	t.Cleanup(func() { signal.Stop(sig) })
+	out := filepath.Join(t.TempDir(), "pids")
+	argv, _ := json.Marshal([]string{"sh", "-c", `sleep 60 & echo "$$ $!" > "$1.tmp"; mv "$1.tmp" "$1"; wait`, "sh", out})
+	hook := `{"name":"q","mode":"queued","from":"start","on":"kind:*","run":` + string(argv) + `}`
+	e = newHookEnv(t, func(string, string) string { return hook })
+	e.newTask("a")
+	bin := filepath.Join(t.TempDir(), "rig")
+	if b, err := exec.CommandContext(context.Background(), "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, b)
+	}
+	args := append(append([]string{}, wrap...), bin, "hooks", "deliver", "--follow", "--repo", e.repo)
+	cmd = exec.CommandContext(context.Background(), args[0], args[1:]...)
+	cmd.Env = append(os.Environ(), "RIG_WORKFLOW="+e.env["RIG_WORKFLOW"], "RIG_ACTOR=tester", "HOME="+e.env["HOME"])
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done = make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		for _, pid := range pids {
+			if running(pid) {
+				if p, err := os.FindProcess(pid); err == nil {
+					_ = p.Kill()
+				}
+			}
+		}
+	})
+	waitFor(t, 20*time.Second, func() bool {
+		b, err := os.ReadFile(out)
+		if err != nil {
+			return false
+		}
+		for _, f := range strings.Fields(string(b)) {
+			n, err := strconv.Atoi(f)
+			if err != nil {
+				return false
+			}
+			pids = append(pids, n)
+		}
+		return true
+	}, "the hook to start")
+	lease = filepath.Join(e.repo, ".git", "rig", "hooks", "hk", "q.lease")
+	return e, cmd, done, lease, pids
+}
+
+func running(pid int) bool {
+	_, alive, err := proc.StartTime(pid)
+	return err == nil && alive
+}
+
+func TestAuditC3SighupEndsHookAndReleasesLease(t *testing.T) {
+	e, cmd, done, lease, pids := startFollow(t)
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("runner exit: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("did not exit on SIGHUP")
+	}
+	for _, pid := range pids {
+		waitFor(t, 5*time.Second, func() bool { return !running(pid) }, "the hook and its child to end")
+	}
+	if _, err := os.Stat(lease); !os.IsNotExist(err) {
+		t.Errorf("lease file remains: %v", err)
+	}
+	if st, err := hookstate.Load(hookstate.Path(filepath.Join(e.repo, ".git"), "hk", "q")); err != nil || (st != nil && st.Cursor != nil && len(st.Cursor.Logs) != 0) {
+		t.Errorf("event was marked delivered: %+v %v", st, err)
+	}
+}
+
+func TestAuditC3IgnoredSighupKeepsRunning(t *testing.T) {
+	_, cmd, done, lease, pids := startFollow(t, "sh", "-c", `trap "" HUP; exec "$@"`, "sh")
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("runner ended: %v", err)
+	case <-time.After(2 * time.Second):
+	}
+	if _, err := os.Stat(lease); err != nil || !running(pids[0]) {
+		t.Fatalf("lease %v, hook running %v", err, running(pids[0]))
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("did not exit on SIGTERM")
+	}
+}
+
+// foreignLease writes hook q's lease as another machine would: its pid is this
+// process's, so it means nothing to the table but the machine and the beat.
+func (e *deliverEnv) foreignLease(t *testing.T, age time.Duration, start uint64) {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"pid": os.Getpid(), "start": start, "token": "x",
+		"beat": time.Now().UTC().Add(-age), "machine": "elsewhere"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(e.statePath())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "q.lease"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuditC4RunnerRespectsAnotherMachinesLease(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	e.foreignLease(t, 10*time.Second, 1) // its pid and start match nothing here
+	r := e.pass()
+	if got := e.fake.events(); len(got) != 0 || !strings.Contains(r.errOut, "q: skipped:") {
+		t.Fatalf("delivered %v beside a fresh foreign lease: %+v", got, r)
+	}
+	e.foreignLease(t, 2*time.Minute, 1)
+	e.pass()
+	if got := e.fake.events(); len(got) != 1 {
+		t.Fatalf("stale foreign lease not taken over: %v", got)
+	}
+}
+
+func (e *deliverEnv) leaseMachine(t *testing.T) string {
+	t.Helper()
+	var mine string
+	old := onLease
+	defer func() { onLease = old }()
+	onLease = func(string, *hookstate.Lease) {
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(e.statePath()), "q.lease"))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var h struct{ Machine string }
+		if err := json.Unmarshal(b, &h); err != nil {
+			t.Error(err)
+		}
+		mine = h.Machine
+	}
+	e.pass()
+	return mine
+}
+
+func TestAuditC4NewLeaseRecordsMachine(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	got := e.leaseMachine(t)
+	want, err := claim.MachineID(filepath.Join(e.env["HOME"], config.Dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && got != want {
+		t.Fatalf("lease machine = %q, want %q", got, want)
+	}
+}
+
+// AC6
+func TestAuditC4NoMachineIDWorksAsBefore(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.env["HOME"], e.env["USERPROFILE"] = file, file
+	e.foreignLease(t, 10*time.Second, 1)
+	if got := e.leaseMachine(t); got != "" || len(e.fake.events()) != 1 {
+		t.Fatalf("machine %q, delivered %v", got, e.fake.events())
+	}
+}
+
+// otherWorkflowTask creates task "o" under the workflow name "old".
+func (e *deliverEnv) otherWorkflowTask(t *testing.T) store.Task {
+	t.Helper()
+	st, err := gitref.Open(git.Repo{Dir: e.repo}, store.Options{Actor: "tester", Now: tick()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := st.CreateTask(context.Background(), store.NewTask{Slug: "o", Initial: "open", Workflow: store.WorkflowRef{Name: "old", Version: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+func TestAuditC5DeliverSaysItPassedOverAnotherWorkflow(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.otherWorkflowTask(t)
+	e.mustRig("note", "add", "o", "--kind", "decision", "--text", "t")
+	r := e.deliver(context.Background(), "--json")
+	const line = "rig hooks deliver: q: passed over 2 matching events of tasks created under another workflow: old\n"
+	if r.code != 0 || r.out != `{"parked":[],"skipped":[]}`+"\n" || strings.Count(r.errOut, line) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if r = e.pass(); strings.Contains(r.errOut, "passed over") {
+		t.Fatalf("said it again for consumed events: %q", r.errOut)
 	}
 }
