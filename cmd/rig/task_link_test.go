@@ -745,3 +745,124 @@ func TestTaskLinkStoredOwned(t *testing.T) {
 		t.Fatalf("new link: fields %v owned %v", gy.Fields, gy.External.Owned)
 	}
 }
+
+// linked is `rig task link --json`.
+type linked struct {
+	workflow.TaskView
+	Replaced []struct {
+		Field string
+		Lost  any
+	} `json:"replaced"`
+}
+
+// D2: a link says which of the task's own values it replaced.
+func TestAuditD2LinkReportsReplaced(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Remote"), issue("13", "Other")}, nil)
+	x := e.mkTask("x", "--body", "my own body")
+
+	if code := e.run("task", "link", x.Short, "12"); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.err.String())
+	}
+	lines := strings.Split(strings.TrimSpace(e.err.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "body") || !strings.Contains(lines[1], "title") {
+		t.Fatalf("stderr %q, want one line for body and one for title", e.err.String())
+	}
+	if out := strings.TrimSpace(e.out.String()); strings.Contains(out, "\n") || !strings.Contains(out, "Remote") || strings.Contains(out, "replaced") {
+		t.Fatalf("stdout %q", e.out.String())
+	}
+
+	y := e.mkTask("y", "--body", "another body")
+	var v linked
+	if code := e.json(&v, "task", "link", y.Short, "13"); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.err.String())
+	}
+	if v.ID != y.ID || v.Title != "Other" || v.External == nil || v.External.Key != "13" {
+		t.Fatalf("task keys changed: %+v", v.TaskView)
+	}
+	if len(v.Replaced) != 2 || v.Replaced[0].Field != "body" || v.Replaced[0].Lost != "another body" ||
+		v.Replaced[1].Field != "title" || v.Replaced[1].Lost != "Title y" {
+		t.Fatalf("replaced %+v", v.Replaced)
+	}
+}
+
+// D2: an empty or equal field, and a repeated link, lose nothing.
+func TestAuditD2LinkNothingLost(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	s := &scripted{issues: map[string]tracker.Issue{"12": issue("12", "Title x")}}
+	e.tr = s
+	x := e.mkTask("x")
+	check := func(when string) {
+		t.Helper()
+		var v linked
+		e.out.Reset()
+		if code := e.json(&v, "task", "link", x.Short, "12"); code != 0 {
+			t.Fatalf("%s: exit %d: %s", when, code, e.err.String())
+		}
+		if v.Replaced == nil || len(v.Replaced) != 0 || e.err.Len() != 0 {
+			t.Fatalf("%s: replaced %#v, stderr %q", when, v.Replaced, e.err.String())
+		}
+	}
+	check("equal title, empty body")
+	// The tracker's own change, taken by a repeated link, is no local loss.
+	s.issues["12"] = issue("12", "Renamed")
+	check("repeated link")
+}
+
+// AC10: a repeated link sets the parent the issue has now.
+func TestAuditD3RelinkUsesCurrentParent(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	two, five := issue("2", "Two"), issue("5", "Five")
+	two.Parent = &tracker.IssueRef{Key: "9"}
+	s := &scripted{issues: map[string]tracker.Issue{"1": issue("1", "One"), "2": two, "5": five, "9": issue("9", "Nine")}}
+	e.tr = s
+	pull := func(key string) string {
+		var out pulled
+		e.out.Reset()
+		if code := e.json(&out, "tracker", "pull", key); code != 0 {
+			t.Fatalf("pull %s: exit %d: %s", key, code, e.err.String())
+		}
+		return out.Items[0].Task.ID
+	}
+	// 2 has a stored parent key, 5 has none.
+	moved, gained := pull("2"), pull("5")
+	one := pull("1")
+	pull("9")
+	for key, task := range map[string]string{"2": moved, "5": gained} {
+		is := s.issues[key]
+		is.Parent = &tracker.IssueRef{Key: "1"}
+		s.issues[key] = is
+		if code := e.run("task", "link", task, key); code != 0 {
+			t.Fatalf("link %s: exit %d: %s", key, code, e.err.String())
+		}
+		if got := e.parentOf(task); got != one {
+			t.Errorf("issue %s: parent %q, want the task for 1 (%s)", key, got, one)
+		}
+	}
+}
+
+// AC1: a repeated link reports a local edit it replaced.
+func TestAuditD2RelinkReportsReplaced(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	s := &scripted{issues: map[string]tracker.Issue{"12": issue("12", "Remote")}}
+	e.tr = s
+	x := e.mkTask("x")
+	if code := e.run("task", "link", x.Short, "12"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	if _, err := e.st().Update(ctx, x.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+		ev, err := store.NewEvent(store.KindField, store.FieldData{Name: "title", Value: "my own title"})
+		return []store.Event{ev}, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.issues["12"] = issue("12", "Renamed")
+	var v linked
+	e.out.Reset()
+	if code := e.json(&v, "task", "link", x.Short, "12"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	if len(v.Replaced) != 1 || v.Replaced[0].Field != "title" || v.Replaced[0].Lost != "my own title" || !strings.Contains(e.err.String(), "title") {
+		t.Fatalf("replaced %+v, stderr %q", v.Replaced, e.err.String())
+	}
+}
