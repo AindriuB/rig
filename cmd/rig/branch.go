@@ -127,9 +127,10 @@ func findTaskFile(ctx context.Context, repo git.Repo, match func(name string) bo
 	if len(wts) == 0 {
 		return "", false, false, nil
 	}
-	// A failed lookup must not stop rig push; task start has reported it
-	// before it gets here.
-	main, _, _ := task.MainWorktree(ctx, wts)
+	main, _, err := task.MainWorktree(ctx, repo, wts)
+	if err != nil {
+		return "", false, false, err
+	}
 	first := filepath.FromSlash(wts[0].Path)
 	if main == "" {
 		main = first // bare, with no main worktree

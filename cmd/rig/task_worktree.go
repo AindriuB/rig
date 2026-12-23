@@ -55,14 +55,15 @@ func (a *app) mainWorktree(ctx context.Context, cmd, repoFlag string) (git.Repo,
 	if err != nil {
 		return git.Repo{}, a.fail(cmd, "%v", err)
 	}
-	wts, err := git.Repo{Dir: dir}.Worktrees(ctx)
+	from := git.Repo{Dir: dir}
+	wts, err := from.Worktrees(ctx)
 	if err != nil {
 		return git.Repo{}, a.fail(cmd, "%v", err)
 	}
 	if len(wts) == 0 {
 		return git.Repo{}, a.fail(cmd, "not a git working tree: %s", dir)
 	}
-	main, branch, err := task.MainWorktree(ctx, wts)
+	main, branch, err := task.MainWorktree(ctx, from, wts)
 	switch {
 	case err != nil:
 		return git.Repo{}, a.fail(cmd, "%v", err)

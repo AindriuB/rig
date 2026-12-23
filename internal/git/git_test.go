@@ -226,3 +226,17 @@ func TestUserName(t *testing.T) {
 		t.Fatalf("UserName = %q, %v", got, err)
 	}
 }
+
+// GitDir names a bare repository to git, which explicit then accepts.
+func TestGitDirNamesABareRepository(t *testing.T) {
+	_, remote := newRepo(t)
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[safe]\n\tbareRepository = explicit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+
+	if b, err := (Repo{GitDir: remote}).HeadBranch(ctx); err != nil || b != "main" {
+		t.Fatalf("HeadBranch = %q, %v", b, err)
+	}
+}

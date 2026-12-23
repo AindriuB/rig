@@ -33,32 +33,26 @@ func BaseBranch(ctx context.Context, repo git.Repo) (string, error) {
 }
 
 // MainWorktree is the checkout that task start and finish work from, among wts
-// as git lists them: the first one or, in a bare layout, the linked worktree
+// as from lists them: the first one or, in a bare layout, the linked worktree
 // that has the default branch checked out. dir is "" when a bare layout has
 // none; branch is then the one that needs a worktree, or "" when the bare
 // repository has no default branch either.
-func MainWorktree(ctx context.Context, wts []git.Worktree) (dir, branch string, err error) {
+func MainWorktree(ctx context.Context, from git.Repo, wts []git.Worktree) (dir, branch string, err error) {
 	if len(wts) == 0 {
 		return "", "", nil
 	}
-	first := filepath.FromSlash(wts[0].Path)
 	if !wts[0].Bare {
-		return first, "", nil
+		return filepath.FromSlash(wts[0].Path), "", nil
 	}
-	// git refuses to work from a bare directory under
-	// safe.bareRepository=explicit, so ask from a linked worktree.
-	at := first
-	for _, w := range wts[1:] {
-		p := filepath.FromSlash(w.Path)
-		if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
-			at = p
-			break
-		}
+	// Not wts[0].Path: for a bare proj/.git git lists proj.
+	common, err := from.CommonDir(ctx)
+	if err != nil {
+		return "", "", err
 	}
-	branch, err = git.Repo{Dir: at}.DefaultBranch(ctx)
+	bare := git.Repo{GitDir: common}
+	branch, err = bare.DefaultBranch(ctx)
 	if err == nil && branch == "" {
-		// Only the bare HEAD answers this: a linked worktree has its own.
-		branch, err = git.Repo{Dir: first}.HeadBranch(ctx)
+		branch, err = bare.HeadBranch(ctx)
 	}
 	if err != nil || branch == "" {
 		return "", "", err

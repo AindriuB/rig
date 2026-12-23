@@ -104,11 +104,12 @@ func TestMainWorktreeInABareLayout(t *testing.T) {
 	sh(t, bare, "worktree", "add", "-q", "--detach", filepath.Join(root, "detached"), "main")
 	find := func() (string, string) {
 		t.Helper()
-		wts, err := git.Repo{Dir: bare}.Worktrees(ctx)
+		from := git.Repo{Dir: bare}
+		wts, err := from.Worktrees(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		dir, branch, err := MainWorktree(ctx, wts)
+		dir, branch, err := MainWorktree(ctx, from, wts)
 		if err != nil {
 			t.Fatal(err)
 		}
