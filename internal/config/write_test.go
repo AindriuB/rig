@@ -425,3 +425,73 @@ func TestCheckLocalFileRefusesLinks(t *testing.T) {
 		t.Error("symlinked subdirectory accepted")
 	}
 }
+
+func TestAuditE1WritesGoToTheMatchedSection(t *testing.T) {
+	e := newEnv(t)
+	path := filepath.Join(e.home, ".rig", "config.json")
+	e.global(t, `{"repos":{"github.com/acme/rig":{"forge":{"host":"old.example"}}}}`)
+	l := openRemote(t, e, mixedRemote)
+	if err := l.Set(ScopeRepo, KeyForgeHost, "new.example"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"repos": map[string]any{"github.com/acme/rig": map[string]any{"forge": map[string]any{"host": "new.example"}}}}
+	if got := readJSON(t, path); !reflect.DeepEqual(got, want) {
+		t.Errorf("after Set = %v", got)
+	}
+	if err := l.Unset(ScopeRepo, KeyForgeHost); err != nil {
+		t.Fatal(err)
+	}
+	if got := readJSON(t, path); !reflect.DeepEqual(got, map[string]any{}) {
+		t.Errorf("after Unset = %v", got)
+	}
+}
+
+// Every spelling of tracker.jira.api beside an unrelated key, in each file a
+// write can reach.
+func TestAuditE2WritesLeaveNoFlatSpelling(t *testing.T) {
+	const twice = `"tracker.jira.api":"v2","tracker.jira":{"api":"v2"},"tracker":{"jira.api":"v2","jira":{"api":"v2"}},"forge":{"host":"h.example"}`
+	const flatOnly = `"tracker.jira.api":"v2","forge":{"host":"h.example"}`
+	nested := map[string]any{"jira": map[string]any{"api": "v3"}}
+	for _, scope := range []string{ScopeGlobal, ScopeRepo, ScopeLocal} {
+		for name, body := range map[string]string{"twice": twice, "flat": flatOnly} {
+			for _, op := range []string{"set", "unset"} {
+				t.Run(scope+"/"+name+"/"+op, func(t *testing.T) {
+					e := repoEnv(t)
+					path := filepath.Join(e.home, ".rig", "config.json")
+					switch scope {
+					case ScopeGlobal:
+						e.global(t, "{"+body+"}")
+					case ScopeRepo:
+						e.global(t, `{"repos":{"github.com/acme/rig":{`+body+`}}}`)
+					case ScopeLocal:
+						path = filepath.Join(e.root, ".rig", "config.json")
+						e.local(t, "{"+body+"}")
+					}
+					l := open(t, e)
+					want := map[string]any{"forge": map[string]any{"host": "h.example"}}
+					var err error
+					if op == "set" {
+						want["tracker"] = nested
+						err = l.Set(scope, KeyTrackerJiraAPI, "v3")
+					} else {
+						err = l.Unset(scope, KeyTrackerJiraAPI)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					got := readJSON(t, path)
+					if scope == ScopeRepo {
+						got = got["repos"].(map[string]any)["github.com/acme/rig"].(map[string]any)
+					}
+					if !reflect.DeepEqual(got, want) {
+						t.Errorf("file = %v, want %v", got, want)
+					}
+					v, ok := open(t, e).GetIn(scope, KeyTrackerJiraAPI)
+					if op == "set" && v.Value != "v3" || op == "unset" && ok {
+						t.Errorf("after %s: %+v, %v", op, v, ok)
+					}
+				})
+			}
+		}
+	}
+}
