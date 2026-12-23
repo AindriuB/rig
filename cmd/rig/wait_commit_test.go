@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AindriuB/rig/internal/forge/forgetest"
 )
 
 // The stubs log every call. Look n is answered by runs.n, else by runs.
@@ -216,6 +218,19 @@ func TestWaitCommitEndsEarly(t *testing.T) {
 	r = e.wait(time.Minute, nil, "--commit", e.sha, "--workflow", "ci.yml")
 	if r != (result{2, "", "ci-wait: gh failed: gh: Server Error (HTTP 502)\n"}) || e.looks() != 1 {
 		t.Fatalf("forge error: %+v, %d looks", r, e.looks())
+	}
+}
+
+func TestWaitCommitTimeoutDuringPause(t *testing.T) {
+	sha := strings.Repeat("ab12", 10)
+	start := time.Now()
+	r := waitWith(t, &forgetest.Forge{}, time.Minute, time.Minute, map[string]string{"CI_WAIT_TIMEOUT": "1"},
+		"--commit", sha, "--workflow", "ci.yml")
+	if r != (result{2, "", "ci-wait: timed out after 1s waiting on ci.yml on " + sha[:7] + "\n"}) {
+		t.Fatalf("%+v", r)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("the timeout did not stop the pause")
 	}
 }
 
