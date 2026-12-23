@@ -52,6 +52,7 @@ func TestBlockedStderrFollowStateWriteExitsTwo(t *testing.T) {
 	a := e.newTask("a")
 	e.pass()
 	e.note(a)
+	e.env["USERPROFILE"] = e.env["HOME"] // homeDir reads it first on Windows
 	cfg := filepath.Join(e.env["HOME"], config.Dir)
 	if err := os.MkdirAll(cfg, 0o700); err != nil {
 		t.Fatal(err)
