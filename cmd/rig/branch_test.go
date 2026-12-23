@@ -122,3 +122,14 @@ func TestTaskBranchIgnoresAWorkspaceTaskWithNoLocalBranch(t *testing.T) {
 		t.Fatalf("taskBranch = %q, %v; want task/07-bar", got, err)
 	}
 }
+
+// In a bare layout the shared task-file lookup reads the main worktree, so rig
+// push finds the branch from a task id too.
+func TestAuditF5TaskBranchInABareLayout(t *testing.T) {
+	_, main, other := bareLayout(t)
+	writeTask(t, main, "11-qux.md")
+	got, err := taskBranch(ctx, git.Repo{Dir: other}, "11")
+	if err != nil || got != "task/11-qux" {
+		t.Fatalf("taskBranch = %q, %v; want task/11-qux", got, err)
+	}
+}

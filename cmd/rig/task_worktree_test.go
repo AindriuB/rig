@@ -1315,3 +1315,139 @@ func TestTaskFinishRefusesATagWhereTheBaseBranchIsMissing(t *testing.T) {
 		t.Fatalf("finish changed the repository:\n%s\nwas:\n%s", got, before)
 	}
 }
+
+// bareLayout makes a bare repository with two linked worktrees: main, on the
+// default branch and holding the task file 08-bar.md, and other.
+func bareLayout(t *testing.T) (bare, main, other string) {
+	t.Helper()
+	isolate(t)
+	src, _ := newRepo(t)
+	root := filepath.Dir(src)
+	bare, main, other = filepath.Join(root, "bare.git"), filepath.Join(root, "main"), filepath.Join(root, "other")
+	gitc(t, root, "clone", "-q", "--bare", src, bare)
+	gitc(t, bare, "worktree", "add", "-q", main, "main")
+	gitc(t, bare, "worktree", "add", "-q", "-b", "other", other)
+	writeTask(t, main, "08-bar.md")
+	return bare, main, other
+}
+
+// bareTask adds task 08-bar's worktree by hand and commits in it.
+func bareTask(t *testing.T, bare, main string) (wt, sha string) {
+	t.Helper()
+	wt = filepath.Join(main, ".worktrees", "main", "08-bar")
+	gitc(t, bare, "worktree", "add", "-q", "-b", "task/08-bar", wt, "main")
+	return wt, commitIn(t, wt, "new.txt", "x\n")
+}
+
+// bareState is everything a refusal must leave alone.
+func bareState(t *testing.T, bare string) string {
+	t.Helper()
+	return gitc(t, bare, "for-each-ref") + "\n" + gitc(t, bare, "worktree", "list", "--porcelain")
+}
+
+func TestAuditF5StartInABareLayout(t *testing.T) {
+	bare, main, other := bareLayout(t)
+	// The config is read from the main worktree.
+	mustMkdir(t, filepath.Join(main, ".claude"))
+	mustWrite(t, filepath.Join(main, ".claude", "rig.json"), `{"worktrees":{"root":"trees"}}`)
+	before, err := os.ReadDir(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := rig(t, other, nil, nil, "task", "start", "08-bar")
+	wt := filepath.Join(main, "trees", "main", "08-bar")
+	tf := filepath.ToSlash(taskPath(main, "08-bar"))
+	if r.code != 0 || !strings.Contains(r.out, "WORKTREE: "+wt+"\n") || !strings.Contains(r.out, "enforced from "+tf+"\n") {
+		t.Fatalf("start: %+v\nwant worktree %s", r, wt)
+	}
+	if got := gitc(t, wt, "rev-parse", "--abbrev-ref", "HEAD"); got != "task/08-bar" {
+		t.Fatalf("worktree branch = %q", got)
+	}
+	after, err := os.ReadDir(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := map[string]bool{"FETCH_HEAD": true, "worktrees": true}
+	for _, e := range before {
+		own[e.Name()] = true
+	}
+	for _, e := range after {
+		if !own[e.Name()] {
+			t.Errorf("written inside the bare directory: %s", e.Name())
+		}
+	}
+}
+
+func TestAuditF5FinishInABareLayout(t *testing.T) {
+	bare, main, other := bareLayout(t)
+	wt, sha := bareTask(t, bare, main)
+
+	r := rig(t, other, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+	want := "MERGED: task/08-bar @ " + sha[:7] + " -> main\nREMOVED: " + wt + "\n"
+	if r.code != 0 || r.out != want {
+		t.Fatalf("finish: %+v\nwant out %q", r, want)
+	}
+	if got := gitc(t, main, "rev-parse", "HEAD^2"); got != sha {
+		t.Fatalf("main HEAD^2 = %s, want %s", got, sha)
+	}
+	if exists(wt) || gitc(t, bare, "branch", "--list", "task/08-bar") != "" {
+		t.Fatal("the worktree or branch is still there")
+	}
+}
+
+func TestAuditF5FinishRefusesABusyMainWorktree(t *testing.T) {
+	bare, main, other := bareLayout(t)
+	_, sha := bareTask(t, bare, main)
+	mustWrite(t, filepath.Join(main, "docs", "plan", "tasks", "07-foo.md"), "changed\n")
+	before := bareState(t, bare)
+
+	r := rig(t, other, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+	if r.code != 1 || !strings.Contains(r.errOut, "main has uncommitted changes") {
+		t.Fatalf("dirty: %+v", r)
+	}
+	gitc(t, main, "checkout", "-q", "docs/plan/tasks/07-foo.md")
+	gitc(t, main, "merge", "-q", "--no-ff", "--no-commit", "task/08-bar")
+	r = rig(t, other, nil, nil, "task", "finish", "08-bar", "--sha", sha)
+	if r.code != 1 || !strings.Contains(r.errOut, "main has a merge in progress") {
+		t.Fatalf("mid-merge: %+v", r)
+	}
+	if got := bareState(t, bare); got != before {
+		t.Fatalf("a refusal changed the repository:\n%s", got)
+	}
+}
+
+func TestAuditF5NoWorktreeHasTheDefaultBranch(t *testing.T) {
+	bare, main, other := bareLayout(t)
+	wt, sha := bareTask(t, bare, main)
+	gitc(t, main, "switch", "-q", "-c", "elsewhere")
+	writeTask(t, other, "09-baz.md")
+	before := bareState(t, bare)
+
+	for _, args := range [][]string{
+		{"task", "start", "09-baz"},
+		{"task", "finish", "08-bar", "--sha", sha},
+	} {
+		r := rig(t, other, nil, nil, args...)
+		if r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "no worktree has main checked out") {
+			t.Fatalf("%v: %+v", args, r)
+		}
+	}
+	if got := bareState(t, bare); got != before || !exists(wt) || exists(filepath.Join(bare, ".worktrees")) {
+		t.Fatalf("a refusal changed the repository:\n%s", got)
+	}
+}
+
+func TestAuditF5FinishNeverTakesTheMainWorktree(t *testing.T) {
+	bare, main, other := bareLayout(t)
+	sha := gitc(t, main, "rev-parse", "HEAD")
+	before := bareState(t, bare)
+
+	r := rig(t, other, nil, nil, "task", "finish", "main", "--sha", sha)
+	if r.code != 1 || !strings.Contains(r.errOut, "no worktree for task main") {
+		t.Fatalf("finish: %+v", r)
+	}
+	if got := bareState(t, bare); got != before || !exists(main) {
+		t.Fatalf("a refusal changed the repository:\n%s", got)
+	}
+}
