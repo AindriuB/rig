@@ -693,9 +693,9 @@ func (a *app) taskLog(ctx context.Context, args []string) int {
 	return 0
 }
 
-// renderValue is a field value as the edit file and the show page write it:
-// a list as comma-separated items, or as JSON when an item would not survive
-// that.
+// renderValue is a field value as the show page writes it, and the edit file
+// for types other than list and paths: a list as comma-separated items, or as
+// JSON when an item would not survive that.
 func renderValue(v any) string {
 	switch x := v.(type) {
 	case nil:
