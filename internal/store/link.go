@@ -70,9 +70,8 @@ func Linked(ext *External, tasks []Task) (Task, bool) {
 // backend's CreateTask must before it writes. If n's issue is already linked
 // it returns that task and an error satisfying errors.Is(err, ErrLinked). A
 // Slug that already names a task is a usage error, or, when DerivedSlug is
-// set, is replaced by a free one with a suffix. A
-// Parent that does not resolve is an error; otherwise n.Parent becomes the
-// parent's id.
+// set, is replaced by a free one with a suffix. A Parent that does not resolve
+// is an error; otherwise n.Parent becomes the parent's id.
 func PrepareCreate(n *NewTask, tasks []Task) (Task, error) {
 	if t, ok := Linked(n.External, tasks); ok {
 		return t, fmt.Errorf("%s %s is task %s: %w", n.External.Kind, n.External.Key, t.Short, ErrLinked)
