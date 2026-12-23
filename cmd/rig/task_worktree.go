@@ -47,6 +47,33 @@ func (a *app) mainCheckout(ctx context.Context, repoFlag string) (git.Repo, erro
 	return git.Repo{Dir: filepath.FromSlash(wts[0].Path)}, nil
 }
 
+// mainWorktree is mainCheckout for task start and finish, which also work in a
+// bare layout: there the linked worktree on the default branch plays the main
+// checkout's part. A non-zero code is the exit code, already printed.
+func (a *app) mainWorktree(ctx context.Context, cmd, repoFlag string) (git.Repo, int) {
+	dir, err := a.repoDir(repoFlag)
+	if err != nil {
+		return git.Repo{}, a.fail(cmd, "%v", err)
+	}
+	wts, err := git.Repo{Dir: dir}.Worktrees(ctx)
+	if err != nil {
+		return git.Repo{}, a.fail(cmd, "%v", err)
+	}
+	if len(wts) == 0 {
+		return git.Repo{}, a.fail(cmd, "not a git working tree: %s", dir)
+	}
+	main, branch, err := task.MainWorktree(ctx, wts)
+	switch {
+	case err != nil:
+		return git.Repo{}, a.fail(cmd, "%v", err)
+	case main != "":
+		return git.Repo{Dir: main}, 0
+	case branch == "":
+		return git.Repo{}, a.refuse(cmd, "the bare repository has no default branch: nothing changed. Point its HEAD at a branch, then run again.")
+	}
+	return git.Repo{}, a.refuse(cmd, "no worktree has %s checked out: nothing changed. Add one (git worktree add <dir> %s), then run again.", branch, branch)
+}
+
 // taskStart implements `rig task start`: it makes the task's worktree and
 // branch and ties the worktree to its task file.
 //
@@ -66,9 +93,9 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 	if !task.ValidTaskName(slug) {
 		return a.failUsage(cmd, "%q is not a task id", slug)
 	}
-	repo, err := a.mainCheckout(ctx, *repoFlag)
-	if err != nil {
-		return a.fail(cmd, "%v", err)
+	repo, code := a.mainWorktree(ctx, cmd, *repoFlag)
+	if code != 0 {
+		return code
 	}
 	main := repo.Dir
 
@@ -322,9 +349,9 @@ func (a *app) taskFinish(ctx context.Context, args []string) int {
 	if !task.ValidTaskName(taskName) {
 		return a.failUsage(cmd, "%q is not a task id", pos[0])
 	}
-	repo, err := a.mainCheckout(ctx, *repoFlag)
-	if err != nil {
-		return a.fail(cmd, "%v", err)
+	repo, code := a.mainWorktree(ctx, cmd, *repoFlag)
+	if code != 0 {
+		return code
 	}
 
 	wt, branch, code := a.finishWorktree(ctx, cmd, repo, taskName)
@@ -425,8 +452,8 @@ func (a *app) finishWorktree(ctx context.Context, cmd string, repo git.Repo, tas
 	var exact *git.Worktree
 	var matches []git.Worktree
 	for i, w := range wts {
-		if i == 0 {
-			continue // the main checkout
+		if i == 0 || filepath.FromSlash(w.Path) == repo.Dir {
+			continue // the main checkout, and a bare layout's main worktree
 		}
 		name := filepath.Base(filepath.FromSlash(w.Path))
 		switch {

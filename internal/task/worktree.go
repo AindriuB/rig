@@ -32,6 +32,33 @@ func BaseBranch(ctx context.Context, repo git.Repo) (string, error) {
 	return b, err
 }
 
+// MainWorktree is the checkout that task start and finish work from, among wts
+// as git lists them: the first one or, in a bare layout, the linked worktree
+// that has the default branch checked out. dir is "" when a bare layout has
+// none; branch is then the one that needs a worktree, or "" when the bare
+// repository has no default branch either.
+func MainWorktree(ctx context.Context, wts []git.Worktree) (dir, branch string, err error) {
+	if len(wts) == 0 {
+		return "", "", nil
+	}
+	first := filepath.FromSlash(wts[0].Path)
+	if !wts[0].Bare {
+		return first, "", nil
+	}
+	branch, err = MergeBase(ctx, git.Repo{Dir: first})
+	if err != nil || branch == "" {
+		return "", "", err
+	}
+	for _, w := range wts[1:] {
+		p := filepath.FromSlash(w.Path)
+		// git still lists a worktree whose folder is gone.
+		if fi, err := os.Stat(p); w.Branch == branch && err == nil && fi.IsDir() {
+			return p, branch, nil
+		}
+	}
+	return "", branch, nil
+}
+
 // UnderRealPath refuses a target whose nearest existing ancestor, with
 // symlinks resolved, is not under the real path of the main checkout.
 func UnderRealPath(main, target string) error {

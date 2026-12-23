@@ -1348,8 +1348,9 @@ func bareState(t *testing.T, bare string) string {
 func TestAuditF5StartInABareLayout(t *testing.T) {
 	bare, main, other := bareLayout(t)
 	// The config is read from the main worktree.
-	mustMkdir(t, filepath.Join(main, ".claude"))
-	mustWrite(t, filepath.Join(main, ".claude", "rig.json"), `{"worktrees":{"root":"trees"}}`)
+	if r := rig(t, main, nil, nil, "config", "set", "worktrees.root", "trees", "--local"); r.code != 0 {
+		t.Fatalf("config set: %+v", r)
+	}
 	before, err := os.ReadDir(bare)
 	if err != nil {
 		t.Fatal(err)
@@ -1368,7 +1369,7 @@ func TestAuditF5StartInABareLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := map[string]bool{"FETCH_HEAD": true, "worktrees": true}
+	own := map[string]bool{"FETCH_HEAD": true, "logs": true, "worktrees": true} // git's data
 	for _, e := range before {
 		own[e.Name()] = true
 	}
@@ -1384,7 +1385,7 @@ func TestAuditF5FinishInABareLayout(t *testing.T) {
 	wt, sha := bareTask(t, bare, main)
 
 	r := rig(t, other, nil, nil, "task", "finish", "08-bar", "--sha", sha)
-	want := "MERGED: task/08-bar @ " + sha[:7] + " -> main\nREMOVED: " + wt + "\n"
+	want := "MERGED: task/08-bar @ " + short(sha) + " -> main\nREMOVED: " + wt + "\n"
 	if r.code != 0 || r.out != want {
 		t.Fatalf("finish: %+v\nwant out %q", r, want)
 	}

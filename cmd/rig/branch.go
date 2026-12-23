@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/AindriuB/rig/internal/git"
+	"github.com/AindriuB/rig/internal/task"
 )
 
 var (
@@ -112,7 +113,8 @@ func taskBranch(ctx context.Context, repo git.Repo, id string) (string, error) {
 }
 
 // findTaskFile is the one task-file lookup `rig push` and `rig task start`
-// share. It looks in docs/plan/tasks of the code repository's main checkout,
+// share. It looks in docs/plan/tasks of the code repository's main checkout
+// (in a bare layout, the main worktree),
 // then in the enclosing workspace repository's, and returns the first ".md"
 // file, by name, that match accepts (match gets the file name with its
 // extension). inWorkspace says which of the two it came from. The path is
@@ -125,7 +127,13 @@ func findTaskFile(ctx context.Context, repo git.Repo, match func(name string) bo
 	if len(wts) == 0 {
 		return "", false, false, nil
 	}
-	main := filepath.FromSlash(wts[0].Path)
+	main, _, err := task.MainWorktree(ctx, wts)
+	if err != nil {
+		return "", false, false, err
+	}
+	if main == "" {
+		main = filepath.FromSlash(wts[0].Path) // bare, with no main worktree
+	}
 	if p, ok := taskFileIn(main, match); ok {
 		return p, false, true, nil
 	}
