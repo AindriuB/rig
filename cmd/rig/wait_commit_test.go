@@ -16,13 +16,16 @@ import (
 const ghStub = `#!/bin/sh
 echo "$*" >> "$STUB/calls"
 case "$*" in
-"api repos/{owner}/{repo}/actions/runs?head_sha="*)
+"repo view "*)
+  [ -f "$STUB/norepo" ] && { echo 'no git remotes found' >&2; exit 1; }
+  if [ -f "$STUB/repo" ]; then cat "$STUB/repo"; else echo '{"url":"https://github.com/o/r"}'; fi ;;
+"api --hostname "*" repos/"*"/actions/runs?head_sha="*)
   echo x >> "$STUB/looks"
   n=$(wc -l < "$STUB/looks" | tr -d ' ')
   [ -f "$STUB/broken" ] && { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
   if [ -f "$STUB/runs.$n" ]; then cat "$STUB/runs.$n"; else cat "$STUB/runs"; fi ;;
-"api repos/{owner}/{repo}/actions/workflows?per_page=100&page="*)
-  cat "$STUB/workflows.${2##*page=}" ;;
+"api --hostname "*" repos/"*"/actions/workflows?per_page=100&page="*)
+  cat "$STUB/workflows.${4##*page=}" ;;
 "run watch "*) [ -f "$STUB/red" ] && exit 1; exit 0 ;;
 "run view "*" --json conclusion "*) echo failure ;;
 "run view "*" --json jobs "*) echo build ;;
@@ -61,6 +64,7 @@ func newCommitEnv(t *testing.T, host string) *commitEnv {
 	e := &commitEnv{t: t, repo: repo, sha: gitc(t, repo, "rev-parse", "HEAD"), stub: t.TempDir()}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("STUB", e.stub)
+	t.Setenv("GH_REPO", "") // the caller's must not reach the adapter
 	return e
 }
 
@@ -180,7 +184,7 @@ func TestWaitCommitSendsFullID(t *testing.T) {
 	e.runs("runs", ghRun(4, ".github/workflows/ci.yml", "push", "main", 1))
 	gitc(t, e.repo, "tag", "-a", "v1", "-m", "v1")
 	sent := func(sha string) string {
-		return "api repos/{owner}/{repo}/actions/runs?head_sha=" + sha + "&per_page=100\n"
+		return "repo view --json url\napi --hostname github.com repos/o/r/actions/runs?head_sha=" + sha + "&per_page=100\n"
 	}
 	unknown := strings.Repeat("AB12", 10)
 	for rev, sha := range map[string]string{
@@ -270,6 +274,62 @@ func TestWaitCommitWorkflowName(t *testing.T) {
 	r := e.wait(30*time.Millisecond, nil, "--commit", e.sha, "--workflow", "a run-name")
 	if r.code != 2 || !strings.HasPrefix(r.errOut, "ci-wait: no run of a run-name appeared on ") {
 		t.Errorf("run-name: %+v", r)
+	}
+}
+
+func TestWaitCommitUsesRepositoryHost(t *testing.T) {
+	// The second origin's host is an SSH alias: only gh knows the real one.
+	for _, origin := range []string{"ghe.example.com", "github-work"} {
+		e := newCommitEnv(t, origin)
+		e.put("repo", `{"url":"https://ghe.example.com/team/app"}`)
+		e.runs("runs", ghRun(5, ".github/workflows/release.yml", "push", "v1", 2))
+		e.put("workflows.1", `{"workflows":[{"id":2,"name":"Release it"}]}`)
+		r := e.wait(time.Minute, nil, "--commit", e.sha, "--workflow", "Release it")
+		want := "repo view --json url\n" +
+			"api --hostname ghe.example.com repos/team/app/actions/runs?head_sha=" + e.sha + "&per_page=100\n" +
+			"api --hostname ghe.example.com repos/team/app/actions/workflows?per_page=100&page=1\n"
+		if r != (result{0, "CI green: run 5\n", ""}) || !strings.HasPrefix(e.calls(), want) {
+			t.Errorf("origin %s: %+v, calls %q", origin, r, e.calls())
+		}
+	}
+}
+
+func TestWaitCommitPassesGHRepo(t *testing.T) {
+	e := newCommitEnv(t, "github.com")
+	t.Setenv("GH_REPO", "ghe.example.com/team/app")
+	e.put("repo", `{"url":"https://ghe.example.com/team/app"}`)
+	e.runs("runs", ghRun(5, ".github/workflows/ci.yml", "push", "main", 1))
+	r := e.wait(time.Minute, nil, "--commit", e.sha, "--workflow", "ci.yml")
+	want := "repo view ghe.example.com/team/app --json url\napi --hostname ghe.example.com repos/team/app/"
+	if r != (result{0, "CI green: run 5\n", ""}) || !strings.HasPrefix(e.calls(), want) {
+		t.Fatalf("%+v, calls %q", r, e.calls())
+	}
+}
+
+func TestWaitCommitResolvesRepositoryOnce(t *testing.T) {
+	e := newCommitEnv(t, "github.com")
+	e.runs("runs.1")
+	e.runs("runs.2")
+	e.runs("runs", ghRun(5, ".github/workflows/ci.yml", "push", "main", 1))
+	r := e.wait(time.Minute, nil, "--commit", e.sha, "--workflow", "ci.yml")
+	if r.code != 0 || e.looks() != 3 || strings.Count(e.calls(), "repo view ") != 1 {
+		t.Fatalf("%+v, %d looks, calls %q", r, e.looks(), e.calls())
+	}
+}
+
+func TestWaitCommitRepositoryUnresolved(t *testing.T) {
+	e := newCommitEnv(t, "github.com")
+	for _, tc := range []struct{ file, body, want string }{
+		{"norepo", "", "ci-wait: gh failed: no git remotes found\n"},
+		{"repo", `{"url":""}`, "ci-wait: gh repo view: unreadable repository URL \"\"\n"},
+	} {
+		e.reset()
+		_ = os.Remove(filepath.Join(e.stub, "norepo"))
+		e.put(tc.file, tc.body)
+		r := e.wait(time.Minute, nil, "--commit", e.sha, "--workflow", "ci.yml")
+		if r != (result{2, "", tc.want}) || e.calls() != "repo view --json url\n" {
+			t.Errorf("%s: %+v, calls %q", tc.file, r, e.calls())
+		}
 	}
 }
 
