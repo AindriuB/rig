@@ -934,3 +934,21 @@ func TestReportAuditD4NoNeedlessRead(t *testing.T) {
 		t.Fatalf("cannot set a status: %d reads", n.d4.reads)
 	}
 }
+
+// AC11: a skip after a move records the check, so a later change by a person
+// is the newest one.
+func TestReportAuditD4PersonAfterCheck(t *testing.T) {
+	e := newD4Env(t, reportCaps)
+	e.reported()
+	e.move("b")
+	if out := e.report("--status"); !out.Skipped || len(e.rec.log) != 0 {
+		t.Fatalf("same status: %+v calls %v", out, e.rec.log)
+	}
+	e.person("Blocked")
+	e.wantLeftAlone(e.report("--status"), 2)
+	if is, err := e.fk.Issue(context.Background(), "12"); err != nil || is.Status != "Blocked" {
+		t.Fatalf("tracker shows %q, %v", is.Status, err)
+	}
+	e.move("a")
+	e.wantSent(e.report("--status"), 3)
+}
