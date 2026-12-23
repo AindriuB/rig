@@ -43,7 +43,7 @@ type queuedOutput struct {
 func newOutputQueue(stderr io.Writer, limit int, onGone func()) *outputQueue {
 	q := &outputQueue{stderr: stderr, limit: limit, onGone: onGone, done: make(chan struct{})}
 	q.more = sync.NewCond(&q.mu)
-	go q.run()
+	go q.passOn()
 	return q
 }
 
@@ -58,7 +58,7 @@ func (q *outputQueue) Write(p []byte) (int, error) {
 		q.dropped++
 		q.more.Signal()
 	default:
-		q.push(queuedOutput{b: append([]byte(nil), p...)})
+		q.enqueue(queuedOutput{b: append([]byte(nil), p...)})
 	}
 	return len(p), nil
 }
@@ -67,16 +67,16 @@ func (q *outputQueue) Write(p []byte) (int, error) {
 func (q *outputQueue) print(to io.Writer, b []byte) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.push(queuedOutput{to: to, b: b})
+	q.enqueue(queuedOutput{to: to, b: b})
 }
 
-func (q *outputQueue) push(it queuedOutput) {
+func (q *outputQueue) enqueue(it queuedOutput) {
 	q.items = append(q.items, it)
 	q.size += len(it.b)
 	q.more.Signal()
 }
 
-func (q *outputQueue) run() {
+func (q *outputQueue) passOn() {
 	defer close(q.done)
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -89,7 +89,7 @@ func (q *outputQueue) run() {
 		}
 		if len(q.items) == 0 {
 			// The gap: all before it is written, all after it queues behind.
-			q.push(queuedOutput{b: fmt.Appendf(nil,
+			q.enqueue(queuedOutput{b: fmt.Appendf(nil,
 				"rig hooks deliver: %d messages were dropped because standard error was not being read\n", q.dropped)})
 			q.dropped = 0
 		}
