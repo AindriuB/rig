@@ -513,6 +513,7 @@ func TestParentWarnIntakeRecordsParent(t *testing.T) {
 
 func TestParentWarnOlderLog(t *testing.T) {
 	older := func(t *testing.T, parentKey string) (*trkEnv, string, string) {
+		t.Helper()
 		e, _, child, one, _ := handEnv(t)
 		e.must("task", "unlink", child)
 		child = olderTask(t, e, one, parentKey)

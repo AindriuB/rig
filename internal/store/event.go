@@ -56,6 +56,13 @@ type ExternalData = eventlog.ExternalData
 // them, and the tracker's revision.
 type TrackerSyncData = eventlog.TrackerSyncData
 
+// TrackerParent is the parent a tracker showed for the issue Child: Issue when
+// it is an issue of the same tracker and project, else Foreign.
+type TrackerParent = eventlog.TrackerParent
+
+// ValidTrackerParent reports whether d may be written.
+func ValidTrackerParent(d TrackerParent) bool { return eventlog.ValidTrackerParent(d) }
+
 // TrackerReportData records what `rig tracker report` sent to the issue Key of
 // a tracker of Kind. Status and Comment are set only for a part that was sent;
 // the comment is recorded by a digest of its body, never the body itself.
