@@ -12,9 +12,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1758,5 +1760,482 @@ func TestAuditC3SighupSkipsAutoUpdate(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("did not return on SIGHUP")
+	}
+}
+
+// blockedWriter is a stderr that takes nothing until free is called; what it
+// then takes goes to out.
+type blockedWriter struct {
+	entered, released chan struct{}
+	enterOnce, once   sync.Once
+	out               syncWriter
+
+	mu   sync.Mutex
+	seen []string // every write begun
+}
+
+func newBlockedWriter() *blockedWriter {
+	return &blockedWriter{entered: make(chan struct{}), released: make(chan struct{}), out: syncWriter{w: &bytes.Buffer{}}}
+}
+
+func (b *blockedWriter) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	b.seen = append(b.seen, string(p))
+	b.mu.Unlock()
+	b.enterOnce.Do(func() { close(b.entered) })
+	<-b.released
+	return b.out.Write(p)
+}
+
+func (b *blockedWriter) free() { b.once.Do(func() { close(b.released) }) }
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.String()
+}
+
+func await(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// start runs a on args in the background. The cleanup frees w, cancels and
+// waits, so a red test ends.
+func (e *deliverEnv) start(w *blockedWriter, a *app, args ...string) (cancel context.CancelFunc, done <-chan int) {
+	ctx, cancel := context.WithCancel(context.Background())
+	code, finished := make(chan int, 1), make(chan struct{})
+	args = append(args, "--repo", e.repo)
+	go func() {
+		defer close(finished)
+		code <- a.runAndAutoUpdate(ctx, args)
+	}()
+	e.t.Cleanup(func() {
+		w.free()
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(20 * time.Second):
+			e.t.Error("the runner did not end")
+		}
+	})
+	return cancel, code
+}
+
+func (e *deliverEnv) app(stdout, stderr io.Writer) *app {
+	a := &app{stdout: stdout, stderr: stderr, cwd: e.repo, now: tick(),
+		getenv:  func(k string) string { return e.env[k] },
+		autoRun: func(context.Context, selfupdate.AutoOptions) {}}
+	a.store = a.openStore
+	return a
+}
+
+func (e *deliverEnv) leaseFile(hook string) string {
+	return filepath.Join(filepath.Dir(e.statePath()), hook+".lease")
+}
+
+func (e *deliverEnv) leaseGone(hook string) bool {
+	_, err := os.Stat(e.leaseFile(hook))
+	return os.IsNotExist(err)
+}
+
+func fastBeat(t *testing.T) {
+	t.Helper()
+	old := leaseTouchEvery
+	leaseTouchEvery = 5 * time.Millisecond
+	t.Cleanup(func() { leaseTouchEvery = old })
+}
+
+// blockedRunner starts --follow on two hooks: a logs a failed attempt to the
+// blocked stderr while b's program runs, and b's program ends after that.
+func blockedRunner(t *testing.T) (e *deliverEnv, task string, w *blockedWriter) {
+	t.Helper()
+	fastBeat(t)
+	e = newDeliverEnv(t, twoHooks)
+	task = e.newTask("t")
+	e.note(task)
+	e.note(task)
+	w = newBlockedWriter()
+	bRunning := make(chan struct{})
+	var aOnce, bOnce sync.Once
+	e.fake.fn = func(c call) error {
+		var err error
+		if hookNameOf(c) == "a" {
+			aOnce.Do(func() {
+				select {
+				case <-bRunning:
+				case <-time.After(10 * time.Second):
+				}
+				err = errors.New("boom")
+			})
+			return err
+		}
+		bOnce.Do(func() {
+			close(bRunning)
+			select {
+			case <-w.entered:
+			case <-time.After(10 * time.Second):
+			}
+		})
+		return nil
+	}
+	e.start(w, e.app(io.Discard, w), "hooks", "deliver", "--follow")
+	await(t, w.entered, "the failed attempt to be logged")
+	return e, task, w
+}
+
+// AC1 (task 149)
+func TestBlockedStderrBeatsAndDeliveriesGoOn(t *testing.T) {
+	e, task, _ := blockedRunner(t)
+	// Three events each, and a's retried one.
+	waitFor(t, 5*time.Second, func() bool { return e.callsBy("a") >= 4 && e.callsBy("b") >= 3 }, "both hooks to deliver")
+	dir := filepath.Dir(e.statePath())
+	for _, hook := range []string{"a", "b"} {
+		first, _, err := hookstate.Beat(dir, hook)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, 5*time.Second, func() bool {
+			beat, _, _ := hookstate.Beat(dir, hook)
+			return beat.After(first)
+		}, "the heartbeat of "+hook)
+	}
+	e.note(task)
+	waitFor(t, 5*time.Second, func() bool { return e.callsBy("a") >= 5 && e.callsBy("b") >= 4 }, "the new event")
+}
+
+// AC2 (task 149)
+func TestBlockedStderrHoldsNoLock(t *testing.T) {
+	e, _, w := blockedRunner(t)
+	time.Sleep(500 * time.Millisecond) // b's program has ended; let it save
+	var status, skip, second result
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		status = e.rig("hooks", "status")
+		skip = e.rig("hooks", "skip", "b", "nope")
+		second = e.deliver(context.Background())
+	}()
+	select {
+	case <-returned:
+	case <-time.After(10 * time.Second):
+		w.free() // frees the locks, so the commands return
+		<-returned
+		t.Fatal("status, skip or a second runner hangs")
+	}
+	if status.code != 0 || skip.code != 1 || second.code != 0 {
+		t.Fatalf("status %+v, skip %+v, deliver %+v", status, skip, second)
+	}
+}
+
+// AC3 (task 149)
+func TestBlockedStderrCancelEndsRun(t *testing.T) {
+	for _, mode := range []string{"follow", "oneshot"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newDeliverEnv(t, fromStart(queuedHook))
+			e.newTask("a")
+			w := newBlockedWriter()
+			var once sync.Once
+			e.fake.fn = func(call) error {
+				var err error
+				once.Do(func() { err = errors.New("boom") })
+				return err
+			}
+			args := []string{"hooks", "deliver"}
+			if mode == "follow" {
+				args = append(args, "--follow")
+			}
+			cancel, done := e.start(w, e.app(io.Discard, w), args...)
+			await(t, w.entered, "the failed attempt to be logged")
+			if mode == "oneshot" {
+				// The pass is over and only output is left.
+				waitFor(t, 5*time.Second, func() bool { return len(e.fake.events()) == 2 && e.leaseGone("q") }, "the pass to end")
+				select {
+				case code := <-done:
+					t.Fatalf("returned %d with output unwritten", code)
+				case <-time.After(300 * time.Millisecond):
+				}
+			}
+			start := time.Now()
+			cancel()
+			select {
+			case code := <-done:
+				if code != 0 {
+					t.Errorf("exit %d, want 0", code)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("did not return")
+			}
+			if took := time.Since(start); took < 1500*time.Millisecond {
+				t.Errorf("returned after %v, want the 2 seconds", took)
+			}
+			if !e.leaseGone("q") {
+				t.Error("lease remains")
+			}
+		})
+	}
+}
+
+// AC4 (task 149)
+func TestBlockedStderrOneShotPrintsInOrder(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	e.fake.fn = func(call) error { return errors.New("boom") }
+	w := newBlockedWriter()
+	_, done := e.start(w, e.app(&w.out, w), "hooks", "deliver", "--json")
+	await(t, w.entered, "the first message")
+	waitFor(t, 5*time.Second, func() bool {
+		return len(e.fake.events()) == deliverAttempts && e.leaseGone("q")
+	}, "the leases to be released")
+	select {
+	case code := <-done:
+		t.Fatalf("returned %d with output unwritten", code)
+	default:
+	}
+	w.free()
+	select {
+	case code := <-done:
+		if code != 1 {
+			t.Errorf("exit %d, want 1", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("did not return")
+	}
+	lines := strings.Split(strings.TrimSuffix(w.out.String(), "\n"), "\n")
+	want := []string{"attempt 1 of 5", "attempt 2 of 5", "attempt 3 of 5", "attempt 4 of 5", "attempt 5 of 5", "parked event", `{"parked":[{`}
+	if len(lines) != len(want) {
+		t.Fatalf("output %q", lines)
+	}
+	for i, part := range want {
+		if !strings.Contains(lines[i], part) {
+			t.Errorf("line %d = %q, want %q", i, lines[i], part)
+		}
+	}
+}
+
+// AC6 (task 149): --follow bounds its queue.
+func TestBlockedStderrFollowDropsPastItsLimit(t *testing.T) {
+	old := followQueueLimit
+	followQueueLimit = 1 // no message fits
+	t.Cleanup(func() { followQueueLimit = old })
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	e.fake.fn = func(call) error { return errors.New("boom") }
+	w := newBlockedWriter()
+	e.start(w, e.app(io.Discard, w), "hooks", "deliver", "--follow")
+	waitFor(t, 10*time.Second, func() bool { return len(e.fake.events()) == deliverAttempts }, "the failed attempts")
+	w.free()
+	waitFor(t, 10*time.Second, func() bool {
+		return strings.Contains(w.out.String(), "messages were dropped")
+	}, "the dropped line")
+}
+
+// goneRunner is hook a's program running until it is ended, while hook b's
+// fails and so logs.
+type goneRunner struct {
+	running chan struct{}
+	ended   atomic.Bool
+}
+
+func (g *goneRunner) Run(context.Context, []string, []byte) error { panic("queued hooks use RunHook") }
+
+func (g *goneRunner) RunHook(ctx context.Context, _ []string, _ []byte, h workflow.HookRun) error {
+	if slices.Contains(h.Env, "RIG_HOOK_NAME=a") {
+		close(g.running)
+		<-ctx.Done()
+		g.ended.Store(true)
+		return ctx.Err()
+	}
+	select {
+	case <-g.running:
+	case <-ctx.Done():
+	}
+	return errors.New("boom")
+}
+
+// AC12 (task 149): a pipe with no reader gives each system's real error.
+func TestReaderGoneEndsRun(t *testing.T) {
+	for _, mode := range []string{"follow", "oneshot"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newDeliverEnv(t, twoHooks)
+			e.newTask("t")
+			g := &goneRunner{running: make(chan struct{})}
+			deliverRunner = func(string) workflow.Runner { return g }
+			deliverSleep = func(ctx context.Context, _ time.Duration) bool {
+				select {
+				case <-ctx.Done():
+					return false
+				case <-time.After(10 * time.Second):
+					return true
+				}
+			}
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = w.Close() })
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"hooks", "deliver"}
+			if mode == "follow" {
+				args = append(args, "--follow")
+			}
+			_, done := e.start(newBlockedWriter(), e.app(io.Discard, w), args...)
+			select {
+			case code := <-done:
+				if code != 0 {
+					t.Errorf("exit %d, want 0", code)
+				}
+			case <-time.After(8 * time.Second):
+				t.Fatal("the run did not end")
+			}
+			if !g.ended.Load() || !e.leaseGone("a") || !e.leaseGone("b") {
+				t.Fatalf("program ended %v, lease a gone %v, b gone %v", g.ended.Load(), e.leaseGone("a"), e.leaseGone("b"))
+			}
+			deliverRunner = func(string) workflow.Runner { return e.fake }
+			e.pass()
+			if e.callsBy("a") == 0 {
+				t.Fatal("the next runner did not deliver a's event")
+			}
+		})
+	}
+}
+
+// errWriter fails every write with err.
+type errWriter struct {
+	err   error
+	calls atomic.Int32
+}
+
+func (w *errWriter) Write([]byte) (int, error) {
+	w.calls.Add(1)
+	return 0, w.err
+}
+
+// AC12 (task 149)
+func TestReaderGoneNotForOtherWriteErrors(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	var once sync.Once
+	e.fake.fn = func(call) error {
+		var err error
+		once.Do(func() { err = errors.New("boom") })
+		return err
+	}
+	w := &errWriter{err: &os.PathError{Op: "write", Path: "log", Err: syscall.ENOSPC}}
+	cancel, done := e.start(newBlockedWriter(), e.app(io.Discard, w), "hooks", "deliver", "--follow")
+	waitFor(t, 10*time.Second, func() bool { return w.calls.Load() > 0 && len(e.fake.events()) == 2 }, "the retry")
+	select {
+	case code := <-done:
+		t.Fatalf("the run ended with %d", code)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+}
+
+// AC12 (task 149)
+func TestReaderGoneProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGPIPE")
+	}
+	bin := filepath.Join(t.TempDir(), "rig")
+	if b, err := exec.CommandContext(context.Background(), "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, b)
+	}
+	for _, mode := range []string{"follow", "oneshot"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			pidFile, fail := filepath.Join(dir, "pids"), filepath.Join(dir, "fail")
+			// a hangs on its first run; b fails once the reader is gone.
+			hang, _ := json.Marshal([]string{"sh", "-c", `[ -e "$1" ] && exit 0; sleep 60 & echo "$$ $!" > "$1.tmp"; mv "$1.tmp" "$1"; wait`, "sh", pidFile})
+			failing, _ := json.Marshal([]string{"sh", "-c", `i=0; while [ ! -e "$1" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; exit 1`, "sh", fail})
+			hooks := `{"name":"a","mode":"queued","from":"start","on":"kind:*","run":` + string(hang) + `},` +
+				`{"name":"b","mode":"queued","from":"start","on":"kind:*","run":` + string(failing) + `}`
+			e := newHookEnv(t, func(string, string) string { return hooks })
+			e.newTask("t")
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = r.Close() }()
+			args := []string{"hooks", "deliver", "--repo", e.repo}
+			if mode == "follow" {
+				args = append(args, "--follow")
+			}
+			cmd := exec.CommandContext(context.Background(), bin, args...)
+			cmd.Env = append(os.Environ(), "RIG_WORKFLOW="+e.env["RIG_WORKFLOW"], "RIG_ACTOR=tester", "HOME="+e.env["HOME"])
+			cmd.Stderr = w
+			err = cmd.Start()
+			_ = w.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			var pids []int
+			t.Cleanup(func() {
+				_ = cmd.Process.Kill()
+				for _, pid := range pids {
+					if running(pid) {
+						if p, err := os.FindProcess(pid); err == nil {
+							_ = p.Kill()
+						}
+					}
+				}
+			})
+			waitFor(t, 20*time.Second, func() bool {
+				b, err := os.ReadFile(pidFile)
+				if err != nil {
+					return false
+				}
+				for _, f := range strings.Fields(string(b)) {
+					n, err := strconv.Atoi(f)
+					if err != nil {
+						return false
+					}
+					pids = append(pids, n)
+				}
+				return true
+			}, "the hook to start")
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(fail, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("runner exit: %v", err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("the runner did not exit")
+			}
+			for _, pid := range pids {
+				waitFor(t, 5*time.Second, func() bool { return !running(pid) }, "the hook and its child to end")
+			}
+			hooksDir := filepath.Join(e.repo, ".git", "rig", "hooks", "hk")
+			if _, err := os.Stat(filepath.Join(hooksDir, "a.lease")); !os.IsNotExist(err) {
+				t.Errorf("lease file remains: %v", err)
+			}
+			statePath := hookstate.Path(filepath.Join(e.repo, ".git"), "hk", "a")
+			if st, err := hookstate.Load(statePath); err != nil || (st != nil && st.Cursor != nil && len(st.Cursor.Logs) != 0) {
+				t.Fatalf("event was marked delivered: %+v %v", st, err)
+			}
+			if r := e.rig("hooks", "deliver"); r.code > 1 {
+				t.Fatalf("next runner: %+v", r)
+			}
+			if st, err := hookstate.Load(statePath); err != nil || st == nil || st.Cursor == nil || len(st.Cursor.Logs) == 0 {
+				t.Fatalf("the next runner did not deliver: %+v %v", st, err)
+			}
+		})
 	}
 }
