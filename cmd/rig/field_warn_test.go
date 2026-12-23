@@ -122,6 +122,8 @@ func TestTaskEditCommaWarning(t *testing.T) {
 	}
 	// Left alone, while another section changes.
 	wantStderr(t, edit("\n## files\n\nsrc/**,docs/**\n\n## tags\n\nt\n"), "")
+	// Other text, same value as stored.
+	wantStderr(t, edit("\n## files\n\n  src/**,docs/**  \n"), "")
 	r := edit("\n## more\n\nb,c\n\n## files\n\na,b\n")
 	wantStderr(t, r, `rig task edit: warning: field files: "a,b" is one item, commas included; for several, write a JSON array`+"\n"+
 		`rig task edit: warning: field more: "b,c" is one item, commas included; for several, write a JSON array`+"\n")
