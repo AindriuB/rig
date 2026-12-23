@@ -32,6 +32,64 @@ func BaseBranch(ctx context.Context, repo git.Repo) (string, error) {
 	return b, err
 }
 
+// MainWorktree is the checkout that task start and finish work from, among wts
+// as from lists them: the first one or, in a bare layout, the linked worktree
+// that has the default branch checked out. dir is "" when a bare layout has
+// none; branch is then the one that needs a worktree, or "" when the bare
+// repository has no default branch either.
+func MainWorktree(ctx context.Context, from git.Repo, wts []git.Worktree) (dir, branch string, err error) {
+	if len(wts) == 0 {
+		return "", "", nil
+	}
+	if !wts[0].Bare {
+		return filepath.FromSlash(wts[0].Path), "", nil
+	}
+	// Not wts[0].Path: for a bare proj/.git git lists proj.
+	common, err := from.CommonDir(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	bare := git.Repo{GitDir: common}
+	branch, err = bare.DefaultBranch(ctx)
+	if err == nil && branch == "" {
+		branch, err = bare.HeadBranch(ctx)
+	}
+	if err != nil || branch == "" {
+		return "", "", err
+	}
+	for _, w := range wts[1:] {
+		p := filepath.FromSlash(w.Path)
+		if w.Branch == branch && isCheckoutOf(ctx, p, common, branch) {
+			return p, branch, nil
+		}
+	}
+	return "", branch, nil
+}
+
+// isCheckoutOf says whether dir, asked now, is the top of a worktree of the
+// repository at common with branch checked out. git's list may be out of date,
+// and git run in a folder that is no worktree answers for one around it.
+func isCheckoutOf(ctx context.Context, dir, common, branch string) bool {
+	r := git.Repo{Dir: dir}
+	top, err := r.TopLevel(ctx)
+	if err != nil || !sameDir(top, dir) {
+		return false
+	}
+	got, err := r.CommonDir(ctx)
+	if err != nil || !sameDir(got, common) {
+		return false
+	}
+	head, err := r.HeadBranch(ctx)
+	return err == nil && head == branch
+}
+
+// sameDir compares the folders, not the text: a path may run through a symlink.
+func sameDir(a, b string) bool {
+	x, errX := os.Stat(a)
+	y, errY := os.Stat(b)
+	return errX == nil && errY == nil && os.SameFile(x, y)
+}
+
 // UnderRealPath refuses a target whose nearest existing ancestor, with
 // symlinks resolved, is not under the real path of the main checkout.
 func UnderRealPath(main, target string) error {

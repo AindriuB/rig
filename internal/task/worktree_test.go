@@ -90,3 +90,42 @@ func TestDeleteMergedKeepsWhatIsNotSafeToDelete(t *testing.T) {
 		t.Fatalf("old still there: %v, %v", ok, err)
 	}
 }
+
+// A bare layout's main worktree is the one on the default branch, if its folder
+// is still there. A detached one never counts: finish would switch it to the
+// default branch.
+func TestMainWorktreeInABareLayout(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	bare, wt := filepath.Join(root, "bare.git"), filepath.Join(root, "wt")
+	sh(t, root, "init", "-q", "--bare", "-b", "main", bare)
+	sh(t, bare, "worktree", "add", "-q", "--orphan", "-b", "main", wt)
+	sh(t, wt, "commit", "-q", "--allow-empty", "-m", "first")
+	sh(t, bare, "worktree", "add", "-q", "--detach", filepath.Join(root, "detached"), "main")
+	find := func() (string, string) {
+		t.Helper()
+		from := git.Repo{Dir: bare}
+		wts, err := from.Worktrees(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir, branch, err := MainWorktree(ctx, from, wts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir, branch
+	}
+
+	dir, _ := find()
+	got, err := os.Stat(dir)
+	want, werr := os.Stat(wt)
+	if err != nil || werr != nil || !os.SameFile(got, want) {
+		t.Fatalf("dir = %q, want %q", dir, wt)
+	}
+	if err := os.Rename(wt, wt+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	if dir, branch := find(); dir != "" || branch != "main" {
+		t.Fatalf("folder gone: %q, %q", dir, branch)
+	}
+}

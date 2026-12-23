@@ -16,9 +16,12 @@ import (
 	"github.com/AindriuB/rig/internal/proc"
 )
 
-// Repo is a working tree, or a directory inside one.
+// Repo is a working tree, or a directory inside one. GitDir, when set, names a
+// git directory to use instead: safe.bareRepository=explicit refuses a bare one
+// that the command does not name.
 type Repo struct {
-	Dir string
+	Dir    string
+	GitDir string
 }
 
 const (
@@ -32,7 +35,10 @@ var env = []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0"}
 
 func (r Repo) run(ctx context.Context, timeout time.Duration, args ...string) (proc.Result, error) {
 	full := args
-	if r.Dir != "" {
+	switch {
+	case r.GitDir != "":
+		full = append([]string{"--git-dir=" + r.GitDir}, args...)
+	case r.Dir != "":
 		full = append([]string{"-C", r.Dir}, args...)
 	}
 	return proc.Run(ctx, proc.Options{Env: env, Timeout: timeout}, "git", full...)
