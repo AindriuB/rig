@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,38 @@ func TestPushReasonRedacts(t *testing.T) {
 	} {
 		if got := redact(c.in, c.urls); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestPushReasonChoosesSecrets(t *testing.T) {
+	for _, c := range []struct {
+		url  string
+		want []string
+	}{
+		{"https://tok@h/r", []string{"tok"}},
+		{"http://git@h/r", []string{"git"}},
+		{"ssh://git@h/r", nil},
+		{"ssh://u:pw@h/r", []string{"pw"}},
+		{"http://u:pw@h/r", []string{"pw", "u"}},
+		{"HTTPS://git:pw@h/r", []string{"pw"}},
+		{"http://u:a%2Db@h/r", []string{"a%2Db", "a-b", "u"}},
+		{"http://h/r?a=long&b=abc&bare", []string{"long"}},
+		{"http://h/r?t=a%2Db#frag", []string{"a%2Db"}},
+		{"http://h/r?whole", []string{"whole"}},
+		{"http://u:ab/cd/ef@h/r@x?q@y", []string{"ab/cd/ef@h/r", "cd/ef@h/r", "u"}},
+		{"http://u:abc/def@h/r", []string{"abc/def", "def", "u"}},
+		{"ssh://u:abc/def@h/r", []string{"abc/def", "def"}},
+		{"http://u@h:1/r@x", []string{"u"}},
+		{"http://h/r:a@x", nil},
+		{"git@h:o/r", nil},
+	} {
+		got := secrets([]string{c.url})
+		slices.Sort(got)
+		got = slices.Compact(got)
+		slices.Sort(c.want)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.url, got, c.want)
 		}
 	}
 }

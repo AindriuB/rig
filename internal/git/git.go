@@ -3,6 +3,7 @@
 package git
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AindriuB/rig/internal/proc"
 )
@@ -348,14 +350,10 @@ func (r Repo) PushURLs(ctx context.Context, remote string) ([]string, error) {
 	res, err := r.run(ctx, queryTimeout, "remote", "get-url", "--push", "--all", "--", remote)
 	var ee *proc.ExitError
 	if errors.As(err, &ee) && ee.Code == 2 {
-		return nil, ErrNoRemote
+		return r.outsidePushURLs(ctx, remote)
 	}
 	if err != nil {
-		reason := failureLines(string(res.Stderr), nil)
-		if len(reason) == 0 {
-			return nil, fmt.Errorf("cannot read the remote %s: %w", remote, err)
-		}
-		return nil, fmt.Errorf("cannot read the remote %s%s", remote, withColon(reason))
+		return nil, cannotRead(remote, res, err)
 	}
 	urls := strings.Split(strings.TrimRight(string(res.Stdout), "\r\n"), "\n")
 	for i := range urls {
@@ -365,6 +363,40 @@ func (r Repo) PushURLs(ctx context.Context, remote string) ([]string, error) {
 		return nil, ErrNoURL
 	}
 	return urls, nil
+}
+
+// outsidePushURLs answers for a remote the repository's own config does not
+// name, which get-url denies. The user's or the system's config may set it, and
+// then `remote -v` gives the URLs git really pushes to, rewrites applied.
+func (r Repo) outsidePushURLs(ctx context.Context, remote string) ([]string, error) {
+	key := `^remote\.` + regexp.QuoteMeta(remote) + `\.(url|pushurl)$`
+	res, err := r.run(ctx, queryTimeout, "config", "--get-regexp", key)
+	var ee *proc.ExitError
+	if errors.As(err, &ee) && ee.Code == 1 {
+		return nil, ErrNoRemote
+	}
+	if err == nil {
+		res, err = r.run(ctx, queryTimeout, "remote", "-v")
+	}
+	if err != nil {
+		return nil, cannotRead(remote, res, err)
+	}
+	var urls []string
+	for _, l := range strings.Split(string(res.Stdout), "\n") {
+		name, u, _ := strings.Cut(strings.TrimSuffix(l, "\r"), "\t")
+		if u, ok := strings.CutSuffix(u, " (push)"); ok && name == remote {
+			urls = append(urls, u)
+		}
+	}
+	return urls, nil
+}
+
+func cannotRead(remote string, res proc.Result, err error) error {
+	reason := failureLines(string(res.Stderr), nil)
+	if len(reason) == 0 {
+		return fmt.Errorf("cannot read the remote %s: %w", remote, err)
+	}
+	return fmt.Errorf("cannot read the remote %s%s", remote, withColon(reason))
 }
 
 // Push sends one local branch to the branch of the same name on remote and
@@ -480,60 +512,152 @@ func failureLines(out string, urls []string) []string {
 }
 
 var (
-	// urlRE splits a URL into scheme, userinfo (dropped), the rest and query.
-	urlRE     = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)(?:[^/?#\s]*@)?([^\s?]*)(\?\S*)?`)
+	schemeRE  = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
+	authRE    = regexp.MustCompile(`(?i)authorization:[ \t]*([^\r\n]*[^ \t\r\n])`)
 	escapedRE = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 )
 
-// redact removes credentials from text: the userinfo and query of any URL, and
-// the secrets of urls wherever they stand.
-func redact(text string, urls []string) string {
-	text = urlRE.ReplaceAllStringFunc(text, func(u string) string {
-		m := urlRE.FindStringSubmatch(u)
-		if m[3] == "" {
-			return m[1] + m[2]
-		}
-		// The quote or colon that closes the URL in a message is not the query.
-		end := m[3][len(strings.TrimRight(m[3], `'":,.)`)):]
-		return m[1] + m[2] + "?<redacted>" + end
-	})
-	var secrets []string
-	for _, u := range urls {
-		if s := secret(u); s != "" {
-			decoded := escapedRE.ReplaceAllStringFunc(s, func(e string) string {
-				b, _ := strconv.ParseUint(e[1:], 16, 8)
-				return string([]byte{byte(b)})
-			})
-			secrets = append(secrets, s, decoded)
-		}
-	}
-	// Longest first, so one secret inside another leaves nothing behind.
-	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
-	for _, s := range secrets {
-		text = strings.ReplaceAll(text, s, "<redacted>")
-	}
-	return text
+// hidden is a stretch of text to be replaced by with.
+type hidden struct {
+	from, to int
+	with     string
 }
 
-// secret is the password in a URL, or for http and https without one the user
-// name, which is then often a token. It is "" when there is neither.
-func secret(u string) string {
-	scheme, rest, ok := strings.Cut(u, "://")
-	if !ok {
-		return ""
+// redact removes credentials from text: the userinfo and query of every URL,
+// Authorization header values, and the secrets of urls wherever they stand.
+// All are found in the text as given and replaced in one pass.
+func redact(text string, urls []string) string {
+	var spans []hidden
+	// Every scheme://, so that a URL inside another one is covered too.
+	for _, m := range schemeRE.FindAllStringIndex(text, -1) {
+		start, word := m[1], text[m[1]:]
+		if i := strings.IndexAny(word, " \t\n\f\r"); i >= 0 {
+			word = word[:i]
+		}
+		authority := word
+		if i := strings.IndexAny(word, "/?#"); i >= 0 {
+			authority = word[:i]
+		}
+		if at := strings.LastIndex(authority, "@"); at >= 0 {
+			spans = append(spans, hidden{start, start + at + 1, ""})
+		}
+		if q := strings.Index(word, "?"); q >= 0 {
+			// The quote or colon that closes the URL in a message is not the query.
+			end := len(strings.TrimRight(word, `'":,.)`))
+			spans = append(spans, hidden{start + q + 1, start + end, "<redacted>"})
+		}
 	}
-	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+	for _, m := range authRE.FindAllStringSubmatchIndex(text, -1) {
+		spans = append(spans, hidden{m[2], m[3], "<redacted>"})
+	}
+	for _, s := range secrets(urls) {
+		for from := 0; ; from++ {
+			i := strings.Index(text[from:], s)
+			if i < 0 {
+				break
+			}
+			from += i
+			spans = append(spans, hidden{from, from + len(s), "<redacted>"})
+		}
+	}
+	return replace(text, spans)
+}
+
+// replace applies the spans at once. Overlapping ones become one: it reads as
+// the outer span when one holds the rest, else as <redacted>.
+func replace(text string, spans []hidden) string {
+	slices.SortFunc(spans, func(a, b hidden) int { return cmp.Or(a.from-b.from, b.to-a.to) })
+	var b strings.Builder
+	done := 0
+	for i := 0; i < len(spans); {
+		s := spans[i]
+		for i++; i < len(spans) && spans[i].from < s.to; i++ {
+			if spans[i].to > s.to {
+				s.to, s.with = spans[i].to, "<redacted>"
+			}
+		}
+		b.WriteString(text[done:s.from])
+		b.WriteString(s.with)
+		done = s.to
+	}
+	b.WriteString(text[done:])
+	return b.String()
+}
+
+// minQueryValue is the length below which a query value is too likely to be an
+// ordinary word to hide outside its URL.
+const minQueryValue = 4
+
+// secrets are the strings of urls to hide wherever they stand, each as written
+// and percent-decoded.
+func secrets(urls []string) []string {
+	var found []string
+	add := func(s string, shortest int) {
+		decoded := escapedRE.ReplaceAllStringFunc(s, func(e string) string {
+			b, _ := strconv.ParseUint(e[1:], 16, 8)
+			return string([]byte{byte(b)})
+		})
+		for _, f := range []string{s, decoded} {
+			if f != "" && utf8.RuneCountInString(f) >= shortest {
+				found = append(found, f)
+			}
+		}
+	}
+	for _, u := range urls {
+		scheme, rest, ok := strings.Cut(u, "://")
+		if !ok {
+			continue
+		}
+		user, password := userAndPassword(rest)
+		web := strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
+		switch {
+		case password != "":
+			add(password, 1)
+			// git is in git's own messages, and no secret.
+			if web && user != "git" {
+				add(user, 1)
+			}
+		case web:
+			add(user, 1)
+		}
+		// An unescaped "/" makes git read the rest of the password as a path.
+		if _, after, ok := strings.Cut(password, "/"); ok {
+			add(after, 1)
+		}
+		rest, _, _ = strings.Cut(rest, "#")
+		if _, query, ok := strings.Cut(rest, "?"); ok {
+			if !strings.Contains(query, "=") {
+				add(query, minQueryValue)
+				continue
+			}
+			for _, part := range strings.Split(query, "&") {
+				if _, value, ok := strings.Cut(part, "="); ok {
+					add(value, minQueryValue)
+				}
+			}
+		}
+	}
+	return found
+}
+
+// userAndPassword splits the userinfo of a URL, given what follows "://". A
+// password with an unescaped "/" runs to the last "@" before "?" or "#".
+func userAndPassword(rest string) (user, password string) {
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
 		rest = rest[:i]
 	}
-	at := strings.LastIndex(rest, "@")
-	if at < 0 {
-		return ""
+	authority, path, _ := strings.Cut(rest, "/")
+	at := strings.LastIndex(authority, "@")
+	switch {
+	case at >= 0:
+		rest = authority
+	case strings.Contains(authority, ":") && strings.Contains(path, "@"):
+		at = strings.LastIndex(rest, "@")
+	default:
+		return "", ""
 	}
-	user, password, _ := strings.Cut(rest[:at], ":")
-	if password == "" && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
-		return user
-	}
-	return password
+	user, password, _ = strings.Cut(rest[:at], ":")
+	return user, password
 }
 
 // UnlandedCount is the number of commits reachable from tip but not from ref.
