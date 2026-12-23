@@ -23,7 +23,8 @@ repository, so cloning a repository never makes rig run its programs.
 `--tree` prints the states as an indented tree from the initial state, with
 each transition's guards in brackets, its counters in parentheses and the
 program that runs in the right-hand column. A `↩` marks a state already shown
-higher up. `--graph` prints a box-drawing graph of the same states, with the
+higher up. A state that only a new commit reaches is drawn, with its moves,
+under the `on new commit` line. `--graph` prints a box-drawing graph of the same states, with the
 guards under each state and the edges that cross the picture listed at the
 end. The two flags and `--json` are mutually exclusive: giving more than one is
 exit 2. This is the start of `--tree` on the `kit-loop` workflow:
