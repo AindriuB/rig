@@ -40,6 +40,10 @@ func (a *app) noteAdd(ctx context.Context, args []string) int {
 	if err != nil || len(pos) > 1 || *kind == "" || strings.TrimSpace(*text) == "" {
 		return a.fail("note add", "%s", noteUsage)
 	}
+	// An unset shell variable must not turn a task note into a repository one.
+	if len(pos) == 1 && pos[0] == "" {
+		return a.failUsage("note add", "the task argument is empty; leave it out for a repository note")
+	}
 	if err := actorOK(); err != nil {
 		return a.fail("note add", "%v", err)
 	}
