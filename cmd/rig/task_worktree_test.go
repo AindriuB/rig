@@ -1505,7 +1505,7 @@ func auditWorkspaceAroundABareDirectory(t *testing.T, setting func()) {
 	writeTask(t, ws, "08-bar.md")
 
 	spec := "docs/plan/tasks/08-bar.md"
-	if p, ok := (&app{}).specFile(ctx, git.Repo{Dir: main}, spec); !ok || p != taskPath(ws, "08-bar") {
+	if p, ok := (&app{}).specFile(ctx, git.Repo{Dir: main}, bare, spec); !ok || p != taskPath(ws, "08-bar") {
 		t.Fatalf("specFile = %q, %v", p, ok)
 	}
 	setting()
@@ -1594,4 +1594,120 @@ func TestAuditF5AnotherRepositoryAtAWorktreePath(t *testing.T) {
 	if r := rig(t, other, nil, nil, "task", "start", "08-bar"); r.code != 0 {
 		t.Fatalf("start: %+v", r)
 	}
+}
+
+// A clone made where the main worktree was is still listed there, on main, but
+// is not a worktree of this repository.
+func TestAuditF5ACloneWhereTheMainWorktreeWas(t *testing.T) {
+	bothSettings(t, auditACloneWhereTheMainWorktreeWas)
+}
+
+func auditACloneWhereTheMainWorktreeWas(t *testing.T, setting func()) {
+	t.Helper()
+	bare, main, other := bareLayout(t)
+	wt := filepath.Join(filepath.Dir(other), "08-bar")
+	gitc(t, bare, "worktree", "add", "-q", "-b", "task/08-bar", wt, "main")
+	sha := commitIn(t, wt, "new.txt", "x\n")
+	if err := os.RemoveAll(main); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, filepath.Dir(main), "clone", "-q", bare, main)
+	writeTask(t, main, "09-baz.md")
+	setting()
+	before, clone := bareState(t, other), bareState(t, main)
+
+	for _, args := range [][]string{
+		{"task", "start", "09-baz"},
+		{"task", "finish", "08-bar", "--sha", sha},
+	} {
+		r := rig(t, other, nil, nil, args...)
+		if r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "no worktree has main checked out") {
+			t.Fatalf("%v: %+v", args, r)
+		}
+	}
+	if got := bareState(t, other); got != before || !exists(wt) {
+		t.Fatalf("a refusal changed the bare repository:\n%s", got)
+	}
+	if got := bareState(t, main); got != clone || exists(filepath.Join(main, ".worktrees")) {
+		t.Fatalf("a refusal changed the clone:\n%s", got)
+	}
+}
+
+// gitRuns runs rig and returns the git commands rig itself started, each as its
+// first two arguments after -C <dir>.
+func gitRuns(t *testing.T, cwd string, env map[string]string, args ...string) []string {
+	t.Helper()
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	r := rig(t, cwd, nil, env, args...)
+	t.Setenv("GIT_TRACE2_EVENT", "0")
+	if r.code != 0 {
+		t.Fatalf("%v: %+v", args, r)
+	}
+	b, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var e struct {
+			Event, Sid string
+			Argv       []string
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		// A sid with a "/" is a git that git started.
+		if e.Event != "start" || strings.Contains(e.Sid, "/") {
+			continue
+		}
+		argv := e.Argv[1:]
+		if len(argv) > 2 && argv[0] == "-C" {
+			argv = argv[2:]
+		}
+		runs = append(runs, strings.Join(argv[:min(2, len(argv))], " "))
+	}
+	return runs
+}
+
+// AC6: the expected commands are what main runs in a layout that is not bare.
+func TestNotBareRunsTheSameGitCommands(t *testing.T) {
+	isolate(t)
+	repo, _ := newRepo(t)
+	env := startWorkflowEnv(t)
+	writeTask(t, repo, "the-spec.md")
+	newStoreTask(t, repo, env, "has-spec", "spec=docs/plan/tasks/the-spec.md")
+	check := func(want []string, args ...string) {
+		t.Helper()
+		if got := gitRuns(t, repo, env, args...); strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%v ran %d git commands, want %d:\n%q", args, len(got), len(want), got)
+		}
+	}
+
+	check([]string{
+		"worktree list", "rev-parse --path-format=absolute", "config user.name",
+		"for-each-ref --format=%(objectname) %(refname)", "cat-file --batch",
+		"worktree list", "worktree list", "worktree list", "remote get-url",
+		"show-ref --verify", "symbolic-ref --quiet", "show-ref --verify", "fetch --quiet",
+		"rev-parse -q", "rev-parse -q", "show-ref --verify", "worktree add",
+		"rev-parse --absolute-git-dir",
+	}, "task", "start", "has-spec")
+	wt := filepath.Join(repo, ".worktrees", "repo", "has-spec")
+	sha := commitIn(t, wt, "new.txt", "x\n")
+	check([]string{
+		"rev-parse --show-toplevel", "worktree list", "remote get-url",
+		"rev-parse --path-format=absolute", "config user.name",
+		"for-each-ref --format=%(objectname) %(refname)", "cat-file --batch",
+		"worktree list", "worktree list", "symbolic-ref --quiet", "show-ref --verify",
+		"show-ref --verify", "push --no-follow-tags",
+	}, "push", "has-spec")
+	check([]string{
+		"worktree list", "worktree list", "status --porcelain", "rev-parse -q", "rev-parse -q",
+		"symbolic-ref --quiet", "show-ref --verify", "rev-parse --git-path",
+		"rev-parse --git-path", "rev-parse --git-path", "rev-parse --git-path",
+		"rev-parse --git-path", "rev-parse --git-path", "rev-parse --git-path",
+		"status --porcelain", "switch --quiet", "merge --no-ff", "rev-parse -q",
+		"worktree remove", "worktree list", "merge-base --is-ancestor", "update-ref -d",
+		"config --remove-section",
+	}, "task", "finish", "has-spec", "--sha", sha)
 }

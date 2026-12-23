@@ -49,30 +49,31 @@ func (a *app) mainCheckout(ctx context.Context, repoFlag string) (git.Repo, erro
 
 // mainWorktree is mainCheckout for task start and finish, which also work in a
 // bare layout: there the linked worktree on the default branch plays the main
-// checkout's part. A non-zero code is the exit code, already printed.
-func (a *app) mainWorktree(ctx context.Context, cmd, repoFlag string) (git.Repo, int) {
+// checkout's part. top is the first worktree git lists. A non-zero code is the
+// exit code, already printed.
+func (a *app) mainWorktree(ctx context.Context, cmd, repoFlag string) (repo git.Repo, top string, code int) {
 	dir, err := a.repoDir(repoFlag)
 	if err != nil {
-		return git.Repo{}, a.fail(cmd, "%v", err)
+		return git.Repo{}, "", a.fail(cmd, "%v", err)
 	}
 	from := git.Repo{Dir: dir}
 	wts, err := from.Worktrees(ctx)
 	if err != nil {
-		return git.Repo{}, a.fail(cmd, "%v", err)
+		return git.Repo{}, "", a.fail(cmd, "%v", err)
 	}
 	if len(wts) == 0 {
-		return git.Repo{}, a.fail(cmd, "not a git working tree: %s", dir)
+		return git.Repo{}, "", a.fail(cmd, "not a git working tree: %s", dir)
 	}
 	main, branch, err := task.MainWorktree(ctx, from, wts)
 	switch {
 	case err != nil:
-		return git.Repo{}, a.fail(cmd, "%v", err)
+		return git.Repo{}, "", a.fail(cmd, "%v", err)
 	case main != "":
-		return git.Repo{Dir: main}, 0
+		return git.Repo{Dir: main}, filepath.FromSlash(wts[0].Path), 0
 	case branch == "":
-		return git.Repo{}, a.refuse(cmd, "the bare repository has no default branch: nothing changed. Point its HEAD at a branch, then run again.")
+		return git.Repo{}, "", a.refuse(cmd, "the bare repository has no default branch: nothing changed. Point its HEAD at a branch, then run again.")
 	}
-	return git.Repo{}, a.refuse(cmd, "no worktree has %s checked out: nothing changed. Add one (git worktree add <dir> %s), then run again.", branch, branch)
+	return git.Repo{}, "", a.refuse(cmd, "no worktree has %s checked out: nothing changed. Add one (git worktree add <dir> %s), then run again.", branch, branch)
 }
 
 // taskStart implements `rig task start`: it makes the task's worktree and
@@ -94,7 +95,7 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 	if !task.ValidTaskName(slug) {
 		return a.failUsage(cmd, "%q is not a task id", slug)
 	}
-	repo, code := a.mainWorktree(ctx, cmd, *repoFlag)
+	repo, top, code := a.mainWorktree(ctx, cmd, *repoFlag)
 	if code != 0 {
 		return code
 	}
@@ -116,7 +117,7 @@ func (a *app) taskStart(ctx context.Context, args []string) int {
 		storeBranch = w.branch(t)
 	}
 
-	taskFile, code := a.startTaskFile(ctx, cmd, repo, slug, *taskFlag, st)
+	taskFile, code := a.startTaskFile(ctx, cmd, repo, top, slug, *taskFlag, st)
 	if code != 0 {
 		return code
 	}
@@ -234,7 +235,7 @@ func (a *app) ownsFieldName(ctx context.Context, main string) string {
 // a store task with an owns field and no file it returns "" and the caller
 // generates one. A non-zero code is the exit code, and the reason is already
 // printed.
-func (a *app) startTaskFile(ctx context.Context, cmd string, repo git.Repo, slug, flag string, t *store.Task) (string, int) {
+func (a *app) startTaskFile(ctx context.Context, cmd string, repo git.Repo, top, slug, flag string, t *store.Task) (string, int) {
 	if flag != "" {
 		p := flag
 		if !filepath.IsAbs(p) {
@@ -247,7 +248,7 @@ func (a *app) startTaskFile(ctx context.Context, cmd string, repo git.Repo, slug
 	}
 	if t != nil {
 		if spec, _ := t.Fields["spec"].(string); spec != "" {
-			if p, ok := a.specFile(ctx, repo, spec); ok {
+			if p, ok := a.specFile(ctx, repo, top, spec); ok {
 				return p, 0
 			}
 		}
@@ -270,8 +271,8 @@ func (a *app) startTaskFile(ctx context.Context, cmd string, repo git.Repo, slug
 }
 
 // specFile resolves a spec field to an existing file, relative to the main
-// checkout and then to its workspace.
-func (a *app) specFile(ctx context.Context, repo git.Repo, spec string) (string, bool) {
+// checkout and then to its workspace, looked up around top (see workspaceMain).
+func (a *app) specFile(ctx context.Context, repo git.Repo, top, spec string) (string, bool) {
 	if filepath.IsAbs(spec) {
 		if fi, err := os.Stat(spec); err == nil && fi.Mode().IsRegular() {
 			return filepath.Clean(spec), true
@@ -279,10 +280,8 @@ func (a *app) specFile(ctx context.Context, repo git.Repo, spec string) (string,
 		return "", false
 	}
 	roots := []string{repo.Dir}
-	if wts, err := repo.Worktrees(ctx); err == nil && len(wts) > 0 {
-		if ws, ok := workspaceMain(ctx, filepath.FromSlash(wts[0].Path)); ok {
-			roots = append(roots, ws)
-		}
+	if ws, ok := workspaceMain(ctx, top); ok {
+		roots = append(roots, ws)
 	}
 	for _, r := range roots {
 		p := filepath.Join(r, filepath.FromSlash(spec))
@@ -352,7 +351,7 @@ func (a *app) taskFinish(ctx context.Context, args []string) int {
 	if !task.ValidTaskName(taskName) {
 		return a.failUsage(cmd, "%q is not a task id", pos[0])
 	}
-	repo, code := a.mainWorktree(ctx, cmd, *repoFlag)
+	repo, _, code := a.mainWorktree(ctx, cmd, *repoFlag)
 	if code != 0 {
 		return code
 	}

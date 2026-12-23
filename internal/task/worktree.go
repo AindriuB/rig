@@ -59,12 +59,25 @@ func MainWorktree(ctx context.Context, from git.Repo, wts []git.Worktree) (dir, 
 	}
 	for _, w := range wts[1:] {
 		p := filepath.FromSlash(w.Path)
-		// git still lists a worktree whose folder is gone.
-		if fi, err := os.Stat(p); w.Branch == branch && err == nil && fi.IsDir() {
+		if w.Branch == branch && belongsTo(ctx, p, common) {
 			return p, branch, nil
 		}
 	}
 	return "", branch, nil
+}
+
+// belongsTo says whether dir is still a checkout of the repository whose common
+// git directory is common: git lists a worktree whose folder is gone, or now
+// holds another repository.
+func belongsTo(ctx context.Context, dir, common string) bool {
+	got, err := git.Repo{Dir: dir}.CommonDir(ctx)
+	if err != nil {
+		return false
+	}
+	// SameFile, not the text: a path may run through a symlink.
+	a, errA := os.Stat(got)
+	b, errB := os.Stat(common)
+	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
 // UnderRealPath refuses a target whose nearest existing ancestor, with
