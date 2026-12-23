@@ -368,6 +368,48 @@ func TestPushReasonOriginInUserConfig(t *testing.T) {
 	}
 }
 
+// An address git may read otherwise than the user meant: none of git's or a
+// hook's text is printed.
+func TestPushReasonFixedMessage(t *testing.T) {
+	const want = "rig push: task/07-foo: push rejected: git's message is not shown, because an address of origin " +
+		`holds an "@", "/", "?" or "#" that may be part of a user name, password or token; write such a character ` +
+		`percent-encoded ("@" is %40), or run "git push" to see the message` + "\n"
+	for _, c := range []struct{ name, userinfo, path, hook string }{
+		{"hook prints the address", "user:abc/" + fakeToken, "", `echo "$2" >&2`},
+		{"hook prints the password", "user:abc@" + fakeToken, "", "echo 'secret abc@" + fakeToken + "'"},
+		{"second of two addresses", "user:abc?" + fakeToken, "", "echo 'secret " + fakeToken + "' >&2"},
+		{"an @ in the path of a valid address", "", "/a@b", "echo reached-the-hook >&2"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo, remote := reasonRepo(t)
+			url := "http://" + c.userinfo + "@HOST/n.git"
+			if c.userinfo == "" {
+				url = "http://" + gitHTTP(t, remote) + "/" + filepath.Base(remote) + c.path
+			}
+			if c.name == "second of two addresses" {
+				gitc(t, repo, "config", "--add", "remote.origin.pushurl", filepath.ToSlash(remote))
+				gitc(t, repo, "config", "--add", "remote.origin.pushurl", url)
+			} else {
+				gitc(t, repo, "remote", "set-url", "origin", url)
+			}
+			writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push", c.hook+"\nexit 1")
+			if got := pushFails(t, repo); got != want {
+				t.Errorf("got %q", got)
+			}
+		})
+	}
+	// git takes the part before the first "/" for the host, and ssh lowers it.
+	t.Run("ssh prints part of it as a host", func(t *testing.T) {
+		repo, _ := reasonRepo(t)
+		t.Setenv("GIT_SSH_COMMAND", `f() { echo "$@" | tr A-Z a-z >&2; exit 1; }; f`)
+		t.Setenv("GIT_SSH_VARIANT", "simple")
+		gitc(t, repo, "remote", "set-url", "origin", "ssh://Not-A-Real-Token/x@h.invalid/r")
+		if got := pushFails(t, repo); got != want {
+			t.Errorf("got %q", got)
+		}
+	})
+}
+
 // git's tracing would print addresses and headers beside the reason.
 func TestPushReasonNoTrace(t *testing.T) {
 	const want = "rig push: task/07-foo: push rejected: reached-the-hook\n"
@@ -399,6 +441,16 @@ func TestPushReasonNoTrace(t *testing.T) {
 			}
 		})
 	}
+	// A hook that runs git inherits the push's environment.
+	t.Run("GIT_TRACE_WORKING_TREE_ENCODING", func(t *testing.T) {
+		repo := failing(t)
+		t.Setenv("GIT_TRACE_WORKING_TREE_ENCODING", filepath.Join(t.TempDir(), "trace"))
+		writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push",
+			"echo \"target $GIT_TRACE_WORKING_TREE_ENCODING\" >&2\nexit 1")
+		if got := pushFails(t, repo); got != "rig push: task/07-foo: push rejected: target 0\n" {
+			t.Errorf("got %q", got)
+		}
+	})
 	t.Run("GIT_TRACE to a file", func(t *testing.T) {
 		repo := failing(t)
 		file := filepath.Join(t.TempDir(), "trace")

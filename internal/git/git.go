@@ -3,6 +3,7 @@
 package git
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -433,16 +434,14 @@ func (r Repo) Push(ctx context.Context, remote, branch string, urls ...string) e
 	if err == nil {
 		return nil
 	}
-	// Some versions of git leave a pre-push hook's stdout on stdout.
-	out := append(append(res.Stdout, '\n'), res.Stderr...)
-	return pushError(out, err, urls)
+	return pushError(res, err, urls)
 }
 
 // traceVars are git's variables that name a trace target.
 var traceVars = []string{
 	"GIT_TRACE", "GIT_TRACE_CURL", "GIT_TRACE_FSMONITOR", "GIT_TRACE_PACK_ACCESS", "GIT_TRACE_PACKET",
 	"GIT_TRACE_PACKFILE", "GIT_TRACE_PERFORMANCE", "GIT_TRACE_REFS", "GIT_TRACE_SETUP", "GIT_TRACE_SHALLOW",
-	"GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF",
+	"GIT_TRACE_WORKING_TREE_ENCODING", "GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF",
 }
 
 // untraced turns all of git's tracing off, to a file included: rig prints no
@@ -464,9 +463,36 @@ func untraced(timeout time.Duration) proc.Options {
 	return o
 }
 
+// withheld is printed in place of git's text when an address is unclear.
+const withheld = `git's message is not shown, because an address of origin holds an "@", "/", "?" or "#" ` +
+	`that may be part of a user name, password or token; write such a character percent-encoded ("@" is %40), ` +
+	`or run "git push" to see the message`
+
+// unclear reports whether git may read the address's credentials otherwise
+// than the user meant, so that any part of it may show in what git prints.
+func unclear(address string) bool {
+	_, rest, ok := strings.Cut(address, "://")
+	if !ok {
+		return false
+	}
+	_, query, _ := strings.Cut(rest, "?")
+	at := strings.LastIndex(rest, "@")
+	return at >= 0 && strings.ContainsAny(rest[:at], "@/?#") || strings.Contains(query, "#")
+}
+
 // pushError words a failed push from what git wrote.
-func pushError(out []byte, err error, urls []string) error {
-	lines := failureLines(string(out), urls)
+func pushError(res proc.Result, err error, urls []string) error {
+	lines := []string{withheld}
+	// Decided from the addresses alone, before git's text is looked at.
+	if !slices.ContainsFunc(urls, unclear) {
+		// Some versions of git leave a pre-push hook's stdout on stdout.
+		stdout := whole(res.Stdout, res.StdoutTruncated)
+		stderr := whole(res.Stderr, res.StderrTruncated)
+		lines = failureLines(string(stdout)+"\n"+string(stderr), urls)
+		if res.StdoutTruncated || res.StderrTruncated {
+			lines = append(lines, "(git's output was too long; the rest is not shown)")
+		}
+	}
 	var ee *proc.ExitError
 	switch {
 	case errors.As(err, &ee):
@@ -477,6 +503,14 @@ func pushError(out []byte, err error, urls []string) error {
 		return fmt.Errorf("git push: %s: %w", lines[0], err)
 	}
 	return fmt.Errorf("git push: %w:%s", err, listed(lines))
+}
+
+// whole drops the unfinished last line of a cut stream: it may hold half a secret.
+func whole(stream []byte, cut bool) []byte {
+	if !cut {
+		return stream
+	}
+	return stream[:bytes.LastIndexAny(stream, "\r\n")+1]
 }
 
 func withColon(lines []string) string {
@@ -636,8 +670,6 @@ func secrets(urls []string) []string {
 			}
 		}
 	}
-	// git may read a part between two of these alone, as a user, host, port or path.
-	separator := func(r rune) bool { return strings.ContainsRune("@:/?#", r) }
 	for _, u := range urls {
 		scheme, rest, ok := strings.Cut(u, "://")
 		if !ok {
@@ -648,7 +680,9 @@ func secrets(urls []string) []string {
 			user, password, _ = strings.Cut(rest[:at], ":")
 		}
 		add(password, 1)
-		values := []string{password}
+		var values []string
+		// A remote helper's "<name>::" may stand before the scheme.
+		scheme = scheme[strings.LastIndex(scheme, ":")+1:]
 		if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
 			values = append(values, user)
 		}
@@ -664,9 +698,6 @@ func secrets(urls []string) []string {
 		}
 		for _, v := range values {
 			add(v, minSecret)
-			for _, part := range strings.FieldsFunc(v, separator) {
-				add(part, minSecret)
-			}
 		}
 	}
 	return found
