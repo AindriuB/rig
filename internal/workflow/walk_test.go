@@ -125,3 +125,28 @@ func TestTryUnreachedStateWithShaBoundInitial(t *testing.T) {
 		t.Errorf("%+v", rep)
 	}
 }
+
+func TestAuditA5TryWalksOnNewCommitState(t *testing.T) {
+	for name, src := range map[string]string{
+		"later bound state": onNewCommitOnly,
+		"bound initial": `{"name":"x","version":1,"initial":"b",
+ "states":{"b":{"shaBound":true},"r":{},"s":{},"z":{"final":true}},
+ "onNewCommit":"r",
+ "transitions":[{"from":"b","to":"z"},{"from":"r","to":"s"},{"from":"s","to":"z"}],
+ "findings":{"severities":["p1"]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep := tryFile(t, src)
+			if !rep.OK() {
+				t.Fatalf("%+v", rep)
+			}
+			walked := false
+			for _, m := range rep.Moves {
+				walked = walked || (m.From == "r" && m.To == "s" && m.Status == MoveOK)
+			}
+			if !walked {
+				t.Errorf("r → s not walked: %+v", rep.Moves)
+			}
+		})
+	}
+}
