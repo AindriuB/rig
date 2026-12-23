@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1787,4 +1788,121 @@ func TestNotBareRunsTheSameGitCommands(t *testing.T) {
 		"worktree remove", "worktree list", "merge-base --is-ancestor", "update-ref -d",
 		"config --remove-section",
 	}, "task", "finish", "has-spec", "--sha", sha)
+}
+
+// besideLayout is a workspace repository ws with a bare ws/proj/.git and the
+// worktrees ws/proj/main, on the default branch, and ws/proj/other. git lists
+// proj for the bare repository. No task file is written.
+func besideLayout(t *testing.T) (ws, proj, main, other string) {
+	t.Helper()
+	isolate(t)
+	src, _ := newRepo(t)
+	ws = filepath.Join(filepath.Dir(src), "ws")
+	proj = filepath.Join(ws, "proj")
+	bare := filepath.Join(proj, ".git")
+	main, other = filepath.Join(proj, "main"), filepath.Join(proj, "other")
+	gitc(t, filepath.Dir(src), "init", "-q", "-b", "main", ws)
+	gitc(t, ws, "clone", "-q", "--bare", src, bare)
+	gitc(t, bare, "worktree", "add", "-q", main, "main")
+	gitc(t, bare, "worktree", "add", "-q", "-b", "other", other, "main")
+	return ws, proj, main, other
+}
+
+func TestAuditF5BesideStart(t *testing.T) {
+	bothSettings(t, func(t *testing.T, setting func()) {
+		t.Helper()
+		_, proj, main, other := besideLayout(t)
+		writeTask(t, proj, "08-bar.md")
+		setting()
+
+		r := rig(t, other, nil, nil, "task", "start", "08-bar")
+		wt := filepath.Join(main, ".worktrees", "main", "08-bar")
+		tf := filepath.ToSlash(taskPath(proj, "08-bar"))
+		if r.code != 0 || !strings.Contains(r.out, "WORKTREE: "+wt+"\n") || !strings.Contains(r.out, "enforced from "+tf+"\n") {
+			t.Fatalf("start: %+v\nwant worktree %s from %s", r, wt, tf)
+		}
+	})
+}
+
+// push finds the file with a main worktree and without one.
+func TestAuditF5BesidePush(t *testing.T) {
+	for _, detached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("main worktree detached %v", detached), func(t *testing.T) {
+			bothSettings(t, func(t *testing.T, setting func()) {
+				t.Helper()
+				_, proj, main, other := besideLayout(t)
+				gitc(t, other, "branch", "task/08-bar")
+				writeTask(t, proj, "08-bar.md")
+				if detached {
+					gitc(t, main, "switch", "-q", "--detach")
+				}
+				setting()
+
+				r := rig(t, other, nil, nil, "push", "08-bar")
+				if r.code != 0 || r.out != "pushed task/08-bar to origin\n" {
+					t.Fatalf("push: %+v", r)
+				}
+			})
+		})
+	}
+}
+
+func TestAuditF5BesideSpecField(t *testing.T) {
+	bothSettings(t, func(t *testing.T, setting func()) {
+		t.Helper()
+		_, proj, main, other := besideLayout(t)
+		env := startWorkflowEnv(t)
+		writeTask(t, proj, "the-spec.md")
+		newStoreTask(t, other, env, "has-spec", "spec=docs/plan/tasks/the-spec.md")
+		setting()
+
+		r := rig(t, other, nil, env, "task", "start", "has-spec")
+		if r.code != 0 {
+			t.Fatalf("start: %+v", r)
+		}
+		wt := filepath.Join(main, ".worktrees", "main", "has-spec")
+		if got, want := markerOf(t, wt), filepath.ToSlash(taskPath(proj, "the-spec")); got != want {
+			t.Fatalf("marker = %s, want %s", got, want)
+		}
+	})
+}
+
+// AC10: the main worktree, then the folder git lists, then the repository
+// around it. Only a file in the last one is a workspace's.
+func TestAuditF5BesideOrder(t *testing.T) {
+	ws, proj, main, other := besideLayout(t)
+	name := func(n string) bool { return n == "08-bar.md" }
+	check := func(root string) {
+		t.Helper()
+		p, inWorkspace, ok, err := findTaskFile(ctx, git.Repo{Dir: other}, name)
+		if err != nil || !ok || p != taskPath(root, "08-bar") || inWorkspace != (root == ws) {
+			t.Errorf("findTaskFile = %q, %v, %v, %v; want it in %s", p, inWorkspace, ok, err, root)
+		}
+	}
+	places := []string{main, proj, ws}
+	for _, root := range places {
+		writeTask(t, root, "08-bar.md")
+	}
+	for _, root := range places {
+		check(root)
+		p, ok := (&app{}).specFile(ctx, git.Repo{Dir: main}, proj, "docs/plan/tasks/08-bar.md")
+		if !ok || p != taskPath(root, "08-bar") {
+			t.Errorf("specFile = %q, %v; want it in %s", p, ok, root)
+		}
+		if err := os.Remove(taskPath(root, "08-bar")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// With no main worktree the search starts at the folder git lists.
+	gitc(t, main, "switch", "-q", "--detach")
+	for _, root := range places {
+		writeTask(t, root, "08-bar.md")
+	}
+	for _, root := range places[1:] {
+		check(root)
+		if err := os.Remove(taskPath(root, "08-bar")); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
