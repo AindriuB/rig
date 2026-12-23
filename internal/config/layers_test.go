@@ -547,3 +547,156 @@ func TestCleanKeys(t *testing.T) {
 		}
 	})
 }
+
+const mixedRemote = "git@github.com:Acme/rig.git"
+
+func openRemote(t *testing.T, e env, remote string) *Layers {
+	t.Helper()
+	o := e.opts()
+	o.Remote = remote
+	l, err := Open(o)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	return l
+}
+
+func TestAuditE1SectionFoundInAnyCase(t *testing.T) {
+	e := newEnv(t)
+	e.global(t, `{"repos":{"github.com/acme/rig":{"push":{"prefixes":["x"]},"workflow":"wf","tracker":{"kind":"github"}}}}`)
+	l := openRemote(t, e, mixedRemote)
+	for key, want := range map[string]any{
+		KeyPushPrefixes: []string{"x"}, KeyWorkflow: "wf", KeyTrackerKind: "github",
+	} {
+		if v, _ := l.Get(key); v.Scope != ScopeRepo || !reflect.DeepEqual(v.Value, want) {
+			t.Errorf("Get(%s) = %+v", key, v)
+		}
+	}
+	if got := l.RepoKey(); got != "github.com/Acme/rig" {
+		t.Errorf("RepoKey = %q", got)
+	}
+}
+
+func TestAuditE1ExactThenByteOrder(t *testing.T) {
+	const upper = `"github.com/ACME/rig":{"workflow":"upper"}`
+	const lower = `"github.com/acme/rig":{"workflow":"lower"}`
+	const exact = `"github.com/Acme/rig":{"workflow":"exact"}`
+
+	e := newEnv(t)
+	e.global(t, `{"repos":{`+lower+`,`+upper+`,`+exact+`}}`)
+	l := openRemote(t, e, mixedRemote)
+	if v, _ := l.Get(KeyWorkflow); v.Value != "exact" {
+		t.Errorf("with an exact section: %+v", v)
+	}
+	if w := l.Warnings(); len(w) != 0 {
+		t.Errorf("warnings with an exact section = %q", w)
+	}
+
+	e.global(t, `{"repos":{`+lower+`,`+upper+`}}`)
+	l = openRemote(t, e, mixedRemote)
+	if v, _ := l.Get(KeyWorkflow); v.Value != "upper" {
+		t.Errorf("without an exact section: %+v", v)
+	}
+	w := strings.Join(l.Warnings(), "\n")
+	if !strings.Contains(w, `"github.com/ACME/rig"`) || !strings.Contains(w, `"github.com/acme/rig"`) {
+		t.Errorf("warnings = %q, want both sections named", w)
+	}
+}
+
+func TestAuditE2NestedWins(t *testing.T) {
+	e := newEnv(t)
+	e.global(t, `{"forge.host":"flat.example","forge":{"host":"nested.example"},
+		"repos":{"github.com/acme/rig":{"tracker.jira.api":"v2","tracker.jira":{"api":"v2"},"tracker":{"jira.api":"v2","jira":{"api":"v3"}}}}}`)
+	e.local(t, `{"tracker.kind":"github","tracker":{"kind":"gitlab"}}`)
+	var l *Layers
+	for i := 0; i < 100; i++ {
+		l = open(t, e)
+		for key, want := range map[string]string{
+			KeyForgeHost: "nested.example", KeyTrackerJiraAPI: "v3", KeyTrackerKind: "gitlab",
+		} {
+			if v, _ := l.Get(key); v.Value != want {
+				t.Fatalf("open %d: Get(%s) = %+v, want %s", i, key, v, want)
+			}
+		}
+	}
+	w := l.Warnings()
+	global := filepath.Join(e.home, ".rig", "config.json")
+	for _, want := range [][2]string{
+		{global + ":", KeyForgeHost},
+		{global + ` repos["github.com/acme/rig"]:`, KeyTrackerJiraAPI},
+		{filepath.Join(e.root, ".rig", "config.json") + ":", KeyTrackerKind},
+	} {
+		n := 0
+		for _, m := range w {
+			if strings.HasPrefix(m, want[0]+" "+want[1]+" ") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("warnings = %q, want one for %s %s", w, want[0], want[1])
+		}
+	}
+}
+
+func TestFlatKeyAloneStillRead(t *testing.T) {
+	e := newEnv(t)
+	e.global(t, `{"forge.host":"flat.example","tracker":{"jira.api":"v3"}}`)
+	l := open(t, e)
+	for key, want := range map[string]string{KeyForgeHost: "flat.example", KeyTrackerJiraAPI: "v3"} {
+		if v, _ := l.Get(key); v.Value != want {
+			t.Errorf("Get(%s) = %+v", key, v)
+		}
+	}
+	if w := l.Warnings(); len(w) != 0 {
+		t.Errorf("warnings = %q", w)
+	}
+}
+
+// With no nested twin, the first spelling in byte order wins on every open.
+func TestAuditE2TwoFlatSpellingsReadTheSame(t *testing.T) {
+	e := newEnv(t)
+	e.global(t, `{"tracker.jira.api":"v2","tracker":{"jira.api":"v3"}}`)
+	for i := 0; i < 100; i++ {
+		if v, _ := open(t, e).Get(KeyTrackerJiraAPI); v.Value != "v3" {
+			t.Fatalf("open %d: Get = %+v, want v3", i, v)
+		}
+	}
+}
+
+func TestNoRemoteReadsNoRepoSection(t *testing.T) {
+	e := newEnv(t)
+	e.global(t, `{"repos":{"":{"workflow":"wf"}}}`)
+	if v, _ := openRemote(t, e, "").Get(KeyWorkflow); v.Scope == ScopeRepo {
+		t.Errorf("Get(%s) = %+v", KeyWorkflow, v)
+	}
+	e.global(t, `{"repos":{"":{"bogus":"x"}}}`)
+	openRemote(t, e, "")
+}
+
+func TestSectionInAnotherCaseWithMistake(t *testing.T) {
+	const good = `{"workflow":"wf"}`
+	for _, c := range []struct{ name, section, key string }{
+		{"unknown key", `{"bogus":"x"}`, "bogus"},
+		{"bad tracker.kind", `{"tracker":{"kind":"x"}}`, KeyTrackerKind},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.global(t, `{"repos":{"github.com/acme/rig":`+c.section+`}}`)
+			o := e.opts()
+			o.Remote = mixedRemote
+			_, err := Open(o)
+			if err == nil {
+				t.Fatal("used section: Open succeeded")
+			}
+			where := filepath.Join(e.home, ".rig", "config.json") + ` repos["github.com/acme/rig"]:`
+			if msg := err.Error(); !strings.Contains(msg, where) || !strings.Contains(msg, c.key) {
+				t.Errorf("err = %q, want %s and %s", msg, where, c.key)
+			}
+
+			for _, used := range []string{"github.com/Acme/rig", "github.com/ACME/rig"} {
+				e.global(t, `{"repos":{"github.com/acme/rig":`+c.section+`,"`+used+`":`+good+`}}`)
+				openRemote(t, e, mixedRemote)
+			}
+		})
+	}
+}

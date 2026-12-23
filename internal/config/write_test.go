@@ -425,3 +425,142 @@ func TestCheckLocalFileRefusesLinks(t *testing.T) {
 		t.Error("symlinked subdirectory accepted")
 	}
 }
+
+func TestAuditE1WritesGoToTheMatchedSection(t *testing.T) {
+	e := newEnv(t)
+	path := filepath.Join(e.home, ".rig", "config.json")
+	e.global(t, `{"repos":{"github.com/acme/rig":{"forge":{"host":"old.example"}}}}`)
+	l := openRemote(t, e, mixedRemote)
+	if err := l.Set(ScopeRepo, KeyForgeHost, "new.example"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"repos": map[string]any{"github.com/acme/rig": map[string]any{"forge": map[string]any{"host": "new.example"}}}}
+	if got := readJSON(t, path); !reflect.DeepEqual(got, want) {
+		t.Errorf("after Set = %v", got)
+	}
+	if err := l.Unset(ScopeRepo, KeyForgeHost); err != nil {
+		t.Fatal(err)
+	}
+	if got := readJSON(t, path); !reflect.DeepEqual(got, map[string]any{}) {
+		t.Errorf("after Unset = %v", got)
+	}
+}
+
+// Every spelling of tracker.jira.api beside an unrelated key, in each file a
+// write can reach.
+func TestAuditE2WritesLeaveNoFlatSpelling(t *testing.T) {
+	const twice = `"tracker.jira.api":"v2","tracker.jira":{"api":"v2"},"tracker":{"jira.api":"v2","jira":{"api":"v2"}},"forge":{"host":"h.example"}`
+	const flatOnly = `"tracker.jira.api":"v2","forge":{"host":"h.example"}`
+	nested := map[string]any{"jira": map[string]any{"api": "v3"}}
+	for _, scope := range []string{ScopeGlobal, ScopeRepo, ScopeLocal} {
+		for name, body := range map[string]string{"twice": twice, "flat": flatOnly} {
+			for _, op := range []string{"set", "unset"} {
+				t.Run(scope+"/"+name+"/"+op, func(t *testing.T) {
+					e := repoEnv(t)
+					path := filepath.Join(e.home, ".rig", "config.json")
+					switch scope {
+					case ScopeGlobal:
+						e.global(t, "{"+body+"}")
+					case ScopeRepo:
+						e.global(t, `{"repos":{"github.com/acme/rig":{`+body+`}}}`)
+					case ScopeLocal:
+						path = filepath.Join(e.root, ".rig", "config.json")
+						e.local(t, "{"+body+"}")
+					}
+					l := open(t, e)
+					want := map[string]any{"forge": map[string]any{"host": "h.example"}}
+					var err error
+					if op == "set" {
+						want["tracker"] = nested
+						err = l.Set(scope, KeyTrackerJiraAPI, "v3")
+					} else {
+						err = l.Unset(scope, KeyTrackerJiraAPI)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					got := readJSON(t, path)
+					if scope == ScopeRepo {
+						got = got["repos"].(map[string]any)["github.com/acme/rig"].(map[string]any)
+					}
+					if !reflect.DeepEqual(got, want) {
+						t.Errorf("file = %v, want %v", got, want)
+					}
+					v, ok := open(t, e).GetIn(scope, KeyTrackerJiraAPI)
+					if op == "set" && v.Value != "v3" || op == "unset" && ok {
+						t.Errorf("after %s: %+v, %v", op, v, ok)
+					}
+				})
+			}
+		}
+	}
+}
+
+// AC9: an emptied section stays while another differs from it only in case.
+func TestAuditE1UnsetLeavesNoCaseTwinInEffect(t *testing.T) {
+	const old = `{"push":{"prefixes":["old"]},"forge":{"host":"old.example"}}`
+	const set = `{"forge":{"host":"new.example"}}`
+	var twin map[string]any
+	if err := json.Unmarshal([]byte(old), &twin); err != nil {
+		t.Fatal(err)
+	}
+	empty := map[string]any{}
+	for name, c := range map[string]struct {
+		body string
+		want map[string]any // the file after Unset
+	}{
+		"exact and twin": {
+			`{"repos":{"github.com/acme/rig":` + old + `,"github.com/Acme/rig":` + set + `}}`,
+			map[string]any{"repos": map[string]any{"github.com/acme/rig": twin, "github.com/Acme/rig": empty}},
+		},
+		"two inexact": {
+			`{"repos":{"github.com/acme/rig":` + old + `,"github.com/ACME/rig":` + set + `}}`,
+			map[string]any{"repos": map[string]any{"github.com/acme/rig": twin, "github.com/ACME/rig": empty}},
+		},
+		"no twin": {
+			`{"repos":{"github.com/Acme/rig":` + set + `,"github.com/acme/other":` + old + `}}`,
+			map[string]any{"repos": map[string]any{"github.com/acme/other": twin}},
+		},
+		"only section": {`{"repos":{"github.com/Acme/rig":` + set + `}}`, empty},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.global(t, c.body)
+			if err := openRemote(t, e, mixedRemote).Unset(ScopeRepo, KeyForgeHost); err != nil {
+				t.Fatal(err)
+			}
+			if got := readJSON(t, filepath.Join(e.home, ".rig", "config.json")); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("file = %v, want %v", got, c.want)
+			}
+			l := openRemote(t, e, mixedRemote)
+			for _, key := range []string{KeyForgeHost, KeyPushPrefixes} {
+				if v, ok := l.GetIn(ScopeRepo, key); ok {
+					t.Errorf("%s still in effect: %+v", key, v)
+				}
+			}
+		})
+	}
+}
+
+func TestAuditE1UnsetOfAnAbsentKeyLeavesTheFile(t *testing.T) {
+	for name, body := range map[string]string{
+		"twin":       `{"repos":{"github.com/Acme/rig":{},"github.com/acme/rig":{"forge":{"host":"h.example"}}}}`,
+		"no twin":    `{"repos":{"github.com/Acme/rig":{}}}`,
+		"no section": `{"repos":{}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.global(t, body)
+			if err := openRemote(t, e, mixedRemote).Unset(ScopeRepo, KeyForgeHost); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(e.home, ".rig", "config.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != body {
+				t.Errorf("file rewritten: %s", got)
+			}
+		})
+	}
+}
