@@ -533,3 +533,122 @@ func TestPushReasonLineBreak(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) { check(t, c.key, c.inUser, c.inRepo) })
 	}
 }
+
+// GIT_CONFIG redirects `git config` alone, not the push, so the check ignores it.
+func TestPushReasonIgnoresGitConfigVariable(t *testing.T) {
+	for _, c := range []struct {
+		name, suffix, want string
+		code               int
+	}{
+		{"pushed", "", "", 0},
+		{"line break", "\n", "rig push: refused: the address of the remote origin has a line break in it; set it again with \"git remote set-url origin <url>\"\n", 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo, remote := reasonRepo(t)
+			gitc(t, repo, "remote", "remove", "origin")
+			userConfig(t)("remote.origin.url", filepath.ToSlash(remote)+c.suffix)
+			empty := filepath.Join(t.TempDir(), "empty")
+			if err := os.WriteFile(empty, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_CONFIG", empty)
+			if r := rig(t, repo, nil, nil, "push", "07"); r.code != c.code || r.errOut != c.want {
+				t.Fatalf("%+v", r)
+			}
+			arrived := gitc(t, remote, "for-each-ref", "refs/heads/task") != ""
+			if arrived != (c.code == 0) {
+				t.Errorf("arrived: %v", arrived)
+			}
+		})
+	}
+}
+
+func appendFile(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, werr := f.WriteString(text)
+	if cerr := f.Close(); werr != nil || cerr != nil {
+		t.Fatal(werr, cerr)
+	}
+}
+
+// git prefers a group of remotes to the remote of the same name.
+func TestPushReasonRemoteGroup(t *testing.T) {
+	const want = "rig push: refused: a group of remotes is also called origin, and git would push to that group; " +
+		"rename or remove remotes.origin in your git config\n"
+	for _, c := range []struct {
+		name, group     string
+		inUser, noOrig  bool
+		brokenOriginURL bool
+	}{
+		{name: "in the repository", group: "origin = member"},
+		{name: "in the user's config", group: "origin = member", inUser: true},
+		{name: "without a remote origin", group: "origin = member", noOrig: true},
+		{name: "in the user's config without a remote origin", group: "origin = member", inUser: true, noOrig: true},
+		{name: "empty", group: "origin ="},
+		{name: "no value", group: "origin"},
+		{name: "beside an address with a line break", group: "origin = member", brokenOriginURL: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo, remote := reasonRepo(t)
+			member := filepath.Join(t.TempDir(), "member.git")
+			gitc(t, repo, "init", "-q", "--bare", member)
+			gitc(t, repo, "remote", "add", "member", filepath.ToSlash(member))
+			if c.noOrig {
+				gitc(t, repo, "remote", "remove", "origin")
+			}
+			if c.brokenOriginURL {
+				gitc(t, repo, "remote", "set-url", "origin", "/nowhere\n")
+			}
+			file := filepath.Join(repo, ".git", "config")
+			if c.inUser {
+				file = filepath.Join(t.TempDir(), "gitconfig")
+				t.Setenv("GIT_CONFIG_GLOBAL", file)
+			}
+			appendFile(t, file, "[remotes]\n\t"+c.group+"\n")
+			r := rig(t, repo, nil, nil, "push", "07")
+			if r.code != 2 || r.errOut != want || r.out != "" {
+				t.Errorf("%+v", r)
+			}
+			for _, target := range []string{remote, member} {
+				if refs := gitc(t, target, "for-each-ref", "refs/heads/task"); refs != "" {
+					t.Errorf("something arrived: %q", refs)
+				}
+			}
+		})
+	}
+	t.Run("another name", func(t *testing.T) {
+		repo, remote := reasonRepo(t)
+		gitc(t, repo, "config", "remotes.originals", "origin")
+		if r := rig(t, repo, nil, nil, "push", "07"); r.code != 0 {
+			t.Fatalf("%+v", r)
+		}
+		gitc(t, remote, "rev-parse", "task/07-foo")
+	})
+}
+
+func TestPushReasonOldRemotesFileIsPushed(t *testing.T) {
+	repo, remote := reasonRepo(t)
+	gitc(t, repo, "remote", "remove", "origin")
+	mustMkdir(t, filepath.Join(repo, ".git", "remotes"))
+	appendFile(t, filepath.Join(repo, ".git", "remotes", "origin"), "URL: "+filepath.ToSlash(remote)+"\n")
+	if r := rig(t, repo, nil, nil, "push", "07"); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	gitc(t, remote, "rev-parse", "task/07-foo")
+}
+
+// git quotes the base of a broken rewrite rule in its reason.
+func TestPushReasonRefusalHidesURL(t *testing.T) {
+	repo, _ := reasonRepo(t)
+	appendFile(t, filepath.Join(repo, ".git", "config"),
+		"[url \"http://u:"+fakeToken+"@127.0.0.1/\"]\n\tinsteadOf\n")
+	r := rig(t, repo, nil, nil, "push", "07")
+	if r.code != 2 || !strings.HasPrefix(r.errOut, "rig push: refused: cannot read the remote origin:") ||
+		!strings.Contains(r.errOut, "url.http://127.0.0.1/.insteadof") || strings.Contains(r.errOut, fakeToken) || r.out != "" {
+		t.Errorf("%+v", r)
+	}
+}
