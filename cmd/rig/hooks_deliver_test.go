@@ -1844,6 +1844,7 @@ func (e *deliverEnv) leaseGone(hook string) bool {
 }
 
 func fastBeat(t *testing.T) {
+	t.Helper()
 	old := leaseTouchEvery
 	leaseTouchEvery = 5 * time.Millisecond
 	t.Cleanup(func() { leaseTouchEvery = old })

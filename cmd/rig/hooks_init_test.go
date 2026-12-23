@@ -110,7 +110,9 @@ func TestBlockedStderrHooksInitHoldsNoStateLock(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		w.free()
-		<-locked
+		if err := <-locked; err != nil {
+			t.Error(err)
+		}
 		t.Fatal("init holds the state lock while stderr is blocked")
 	}
 	w.free()

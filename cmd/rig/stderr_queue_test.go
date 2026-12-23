@@ -14,6 +14,7 @@ import (
 )
 
 func shortGrace(t *testing.T) {
+	t.Helper()
 	old := outputGrace
 	outputGrace = 200 * time.Millisecond
 	t.Cleanup(func() { outputGrace = old })
