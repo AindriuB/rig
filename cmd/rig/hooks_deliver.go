@@ -5,11 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/AindriuB/rig/internal/claim"
+	"github.com/AindriuB/rig/internal/config"
 	"github.com/AindriuB/rig/internal/hookstate"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/gitref"
@@ -30,16 +35,11 @@ var (
 	// repository root.
 	deliverRunner = func(dir string) workflow.Runner { return workflow.ProcRunner{Dir: dir} }
 	// deliverSleep waits d, or returns false when ctx ends first.
-	deliverSleep = func(ctx context.Context, d time.Duration) bool {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return false
-		case <-t.C:
-			return true
-		}
-	}
+	deliverSleep = sleepFor
+	// lookSleep is the pause between two passes of --follow, and between two
+	// looks at a lease being watched; lookNow is the clock of those looks.
+	lookSleep = sleepFor
+	lookNow   = time.Now
 	// leaseTouchEvery is how often a held lease's heartbeat is rewritten.
 	leaseTouchEvery = 30 * time.Second
 	// afterCursorSave runs after a delivered event's cursor save succeeded and
@@ -49,6 +49,17 @@ var (
 	onLease = func(_ string, _ *hookstate.Lease) {}
 )
 
+func sleepFor(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return ctx.Err() == nil
+	}
+}
+
 // retryWait is the wait after the n-th failed attempt (n from 1): 1 s,
 // doubling, never more than 5 min.
 func retryWait(n int) time.Duration {
@@ -57,6 +68,20 @@ func retryWait(n int) time.Duration {
 		d *= 2
 	}
 	return min(d, deliverWaitCap)
+}
+
+// leaseMachine is this machine's id for hook leases, or "" when it cannot be
+// read: leases are then judged by their process alone.
+func (a *app) leaseMachine() string {
+	home, err := a.homeDir()
+	if err != nil {
+		return ""
+	}
+	id, err := claim.MachineID(filepath.Join(home, config.Dir))
+	if err != nil {
+		return ""
+	}
+	return id
 }
 
 // hooksDeliver runs the workflow's queued hooks: each gets every event it
@@ -88,6 +113,7 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 		root = filepath.FromSlash(wts[0].Path)
 	}
 	d := &deliverer{a: a, wf: w.wf, feeder: feeder, common: common, runner: deliverRunner(root),
+		machine: a.leaseMachine(), following: *follow,
 		leases: map[string]*hookstate.Lease{}, lost: map[string]bool{}, heldBy: map[string]bool{},
 		held: map[string]map[string]bool{}, errSeen: map[string]string{}}
 	stop := make(chan struct{})
@@ -135,10 +161,8 @@ func (d *deliverer) follow(ctx context.Context) int {
 					cancel()
 					return
 				}
-				select {
-				case <-ctx.Done():
+				if !lookSleep(ctx, followEvery) {
 					return
-				case <-time.After(followEvery):
 				}
 			}
 		}()
@@ -182,19 +206,27 @@ type deliverer struct {
 	feeder store.Feeder
 	common string
 	runner workflow.Runner
+	// machine is this machine's id, or "".
+	machine string
+	// following is set under --follow: each pass looks at a held lease once.
+	following bool
 
 	// Lock order: the hook state lock, then mu, then a lease's lock. Never
 	// take the state lock, or call logf, while holding mu.
 	mu      sync.Mutex // guards the maps and lists below it, and a.stderr
 	leases  map[string]*hookstate.Lease
 	lost    map[string]bool            // hooks whose takeover is already logged
-	heldBy  map[string]bool            // hooks a live runner holds, already warned about
+	heldBy  map[string]bool            // hooks another runner holds or may, already warned about
 	held    map[string]map[string]bool // per hook, the logs held back, already warned about
 	errSeen map[string]string          // per hook, the stage of the last error logged
 
 	// What the current pass parked or skipped, for the exit code and --json.
 	parkedNow, skippedNow []deliverItem
 	warnedStart           map[string]bool // hooks whose from: now warning is printed
+	warnedForeign         map[string]bool // hooks whose other-workflow count is printed
+	// watches is, under --follow, each hook's watch of another machine's lease.
+	// A Watch is used by its hook's worker alone.
+	watches map[string]*hookstate.Watch
 }
 
 // errLeaseLost ends a hook's pass: its lease was taken over, so nothing more
@@ -444,16 +476,62 @@ func taskKey(it store.FeedItem) string {
 	return it.Task.ID
 }
 
+// waitLease takes hook name's lease for a command that runs once. It waits
+// only to watch another machine's old lease, after telling say so: until the
+// watch ends, the lease changes (a *hookstate.HeldError) or ctx ends.
+func waitLease(ctx context.Context, dir, name, machine string, say func(format string, args ...any)) (*hookstate.Lease, error) {
+	w := &hookstate.Watch{Now: lookNow}
+	var first *hookstate.Holder
+	for {
+		l, err := w.Acquire(dir, name, machine)
+		var held *hookstate.HeldError
+		if !errors.As(err, &held) || !held.Watched {
+			return l, err
+		}
+		if first == nil {
+			first = &held.Holder
+			say("%s: watching the lease of another machine for %d seconds (last heartbeat %s); it is taken over if it does not change",
+				name, int(hookstate.WatchFor.Seconds()), first.Beat.Format(time.RFC3339))
+		} else if !held.Holder.SameBeat(*first) {
+			return nil, held
+		}
+		if !lookSleep(ctx, followEvery) {
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// look looks once at hook name's lease, for --follow.
+func (d *deliverer) look(dir, name string) (*hookstate.Lease, error) {
+	d.mu.Lock()
+	w := d.watches[name]
+	if w == nil {
+		w = &hookstate.Watch{Now: lookNow}
+		if d.watches == nil {
+			d.watches = map[string]*hookstate.Watch{}
+		}
+		d.watches[name] = w
+	}
+	d.mu.Unlock()
+	return w.Acquire(dir, name, d.machine)
+}
+
 // lease takes hook name's lease unless this runner holds it already. It
-// returns false, after one warning, when a live runner holds it.
-func (d *deliverer) lease(dir, name string) (bool, error) {
+// returns false, after one warning, when another runner holds it, or may.
+func (d *deliverer) lease(ctx context.Context, dir, name string) (bool, error) {
 	d.mu.Lock()
 	_, have := d.leases[name]
 	d.mu.Unlock()
 	if have {
 		return true, nil
 	}
-	l, err := hookstate.Acquire(dir, name)
+	var l *hookstate.Lease
+	var err error
+	if d.following {
+		l, err = d.look(dir, name)
+	} else {
+		l, err = waitLease(ctx, dir, name, d.machine, d.logf)
+	}
 	var held *hookstate.HeldError
 	if errors.As(err, &held) {
 		d.mu.Lock()
@@ -482,7 +560,7 @@ func (d *deliverer) hook(ctx context.Context, i int) error {
 	name := d.wf.HookName(i)
 	h := d.wf.Hooks[i]
 	path := hookstate.Path(d.common, d.wf.Name, name)
-	if ok, err := d.lease(filepath.Dir(path), name); !ok || err != nil {
+	if ok, err := d.lease(ctx, filepath.Dir(path), name); !ok || err != nil {
 		return atStage("lease", err)
 	}
 	err := d.deliverHook(ctx, i, name, h, path)
@@ -542,6 +620,8 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 			dirty = true
 		}
 	}
+	passed := map[string]int{} // matching events of other workflows, by name
+	defer d.warnForeign(name, passed)
 	for _, g := range groups {
 		old, seen := cur.Logs[g.name]
 		base := 0
@@ -559,6 +639,8 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 			}
 			out := d.deliver(ctx, i, it)
 			switch out.kind {
+			case outForeign:
+				passed[it.Task.Workflow.Name]++
 			case outDropped:
 				d.mu.Lock()
 				d.skippedNow = append(d.skippedNow, d.item(name, it, out))
@@ -691,6 +773,29 @@ func (d *deliverer) park(name, path, key, id string, attempts int, reason string
 	})
 }
 
+// warnForeign says, once per hook and run, how many matching events a pass
+// passed over because their tasks belong to another workflow.
+func (d *deliverer) warnForeign(hook string, passed map[string]int) {
+	if len(passed) == 0 {
+		return
+	}
+	d.mu.Lock()
+	said := d.warnedForeign[hook]
+	if d.warnedForeign == nil {
+		d.warnedForeign = map[string]bool{}
+	}
+	d.warnedForeign[hook] = true
+	d.mu.Unlock()
+	if said {
+		return
+	}
+	n := 0
+	for _, c := range passed {
+		n += c
+	}
+	d.logf("%s: passed over %d matching events of tasks created under another workflow: %s", hook, n, strings.Join(slices.Sorted(maps.Keys(passed)), ", "))
+}
+
 // warnHeld says once when a log becomes held and once when it is released.
 func (d *deliverer) warnHeld(hook string, held []store.HeldLog) {
 	now := map[string]bool{}
@@ -717,7 +822,8 @@ type outKind int
 
 const (
 	outDelivered outKind = iota
-	outSkipped           // no run needed: another workflow, or no selector matched
+	outSkipped           // no run needed: no selector matched
+	outForeign           // no run: matched, but the task is another workflow's
 	outParked
 	outAborted // the runner was interrupted
 	outDropped // skipped for a cause that repeats on every try: depth or selector
@@ -733,10 +839,13 @@ type outcome struct {
 // deliver runs hook i for one event, with retries.
 func (d *deliverer) deliver(ctx context.Context, i int, it store.FeedItem) outcome {
 	name := d.wf.HookName(i)
+	ev := it.Event
 	if it.Task != nil && it.Task.Workflow.Name != d.wf.Name {
+		if m, err := d.wf.QueuedMatches(i, ev); err == nil && m {
+			return outcome{kind: outForeign}
+		}
 		return outcome{kind: outSkipped}
 	}
-	ev := it.Event
 	match, err := d.wf.QueuedMatches(i, ev)
 	if err != nil {
 		return outcome{kind: outDropped, reason: err.Error()}

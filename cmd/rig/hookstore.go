@@ -48,7 +48,9 @@ type hookWriter struct {
 	warned bool
 	// noRunner is the queued hooks already warned about having no runner.
 	noRunner map[string]bool
-	errs     []error
+	// foreign is the hook and workflow pairs already said not to deliver.
+	foreign map[[2]string]bool
+	errs    []error
 }
 
 func (h *hookWriter) UpdateEvents(ctx context.Context, ref string, next func(store.Task, []store.Finding) ([]store.Event, error)) (store.Task, []store.Event, error) {
@@ -132,7 +134,7 @@ func (h *hookWriter) after(ctx context.Context, id string, evs []store.Event) {
 			_, _ = fmt.Fprintf(h.out(), "rig %s: warning: %s\n", cmd, m)
 		}
 	}
-	h.warnNoRunner(ctx, cmd, evs)
+	h.warnNoRunner(ctx, cmd, id, evs)
 	runner := h.w.env().Runner
 	fail := func(errs []error) {
 		for _, e := range errs {
@@ -180,13 +182,21 @@ func (h *hookWriter) after(ctx context.Context, id string, evs []store.Event) {
 
 // warnNoRunner says once per command, for each queued hook that matches one
 // of evs, when no runner is delivering it: no live lease, or a heartbeat
-// older than runnerStale.
-func (h *hookWriter) warnNoRunner(ctx context.Context, cmd string, evs []store.Event) {
+// older than hookstate.Stale. A task of another workflow is never delivered,
+// so for it each such hook says that instead, runner or not.
+func (h *hookWriter) warnNoRunner(ctx context.Context, cmd, id string, evs []store.Event) {
 	wf := h.w.wf
-	var common string
+	var common, machine, other string
+	foreign := false
+	if id != "" && len(wf.QueuedHooks()) > 0 {
+		// A task that cannot be read keeps the lines below.
+		if t, err := h.Task(ctx, id); err == nil && t.Workflow.Name != wf.Name {
+			foreign, other = true, t.Workflow.Name
+		}
+	}
 	for _, i := range wf.QueuedHooks() {
 		name := wf.HookName(i)
-		if h.noRunner[name] {
+		if (!foreign && h.noRunner[name]) || (foreign && h.foreign[[2]string{name, other}]) {
 			continue
 		}
 		matched := false
@@ -199,16 +209,24 @@ func (h *hookWriter) warnNoRunner(ctx context.Context, cmd string, evs []store.E
 		if !matched {
 			continue
 		}
+		if foreign {
+			if h.foreign == nil {
+				h.foreign = map[[2]string]bool{}
+			}
+			h.foreign[[2]string{name, other}] = true
+			_, _ = fmt.Fprintf(h.out(), "rig %s: warning: queued hook %s does not deliver this task, because the task was created under workflow %s\n", cmd, name, other)
+			continue
+		}
 		if common == "" {
 			c, err := h.w.repo.CommonDir(ctx)
 			if err != nil {
 				return
 			}
-			common = c
+			common, machine = c, h.a.leaseMachine()
 		}
 		dir := filepath.Dir(hookstate.Path(common, wf.Name, name))
-		beat, live, err := hookstate.Beat(dir, name)
-		if err != nil || (live && time.Since(beat) <= runnerStale) {
+		beat, live, err := hookstate.Beat(dir, name, machine)
+		if err != nil || (live && time.Since(beat) < hookstate.Stale) {
 			continue
 		}
 		if h.noRunner == nil {

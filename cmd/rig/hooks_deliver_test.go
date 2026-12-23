@@ -6,18 +6,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/AindriuB/rig/internal/claim"
+	"github.com/AindriuB/rig/internal/config"
 	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/hookstate"
+	"github.com/AindriuB/rig/internal/proc"
+	"github.com/AindriuB/rig/internal/selfupdate"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/gitref"
 	"github.com/AindriuB/rig/internal/workflow"
@@ -1274,5 +1281,482 @@ func TestDeliverFollowWithNoQueuedHooksWaits(t *testing.T) {
 	}
 	if r := e.deliver(context.Background()); r.code != 0 {
 		t.Fatalf("one-shot exit %d: %+v", r.code, r)
+	}
+}
+
+// startFollow builds rig and starts hooks deliver --follow through wrap (a
+// command prefix) on a hook that records its pid and its child's, then hangs.
+func startFollow(t *testing.T, wrap ...string) (e *hookEnv, cmd *exec.Cmd, done chan error, lease string, pids []int) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGHUP")
+	}
+	// A caught signal is reset to its default in a child, so rig does not
+	// inherit an ignored SIGHUP from whatever runs the tests.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGHUP)
+	t.Cleanup(func() { signal.Stop(sig) })
+	out := filepath.Join(t.TempDir(), "pids")
+	argv, _ := json.Marshal([]string{"sh", "-c", `sleep 60 & echo "$$ $!" > "$1.tmp"; mv "$1.tmp" "$1"; wait`, "sh", out})
+	hook := `{"name":"q","mode":"queued","from":"start","on":"kind:*","run":` + string(argv) + `}`
+	e = newHookEnv(t, func(string, string) string { return hook })
+	e.newTask("a")
+	bin := filepath.Join(t.TempDir(), "rig")
+	if b, err := exec.CommandContext(context.Background(), "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, b)
+	}
+	args := append(append([]string{}, wrap...), bin, "hooks", "deliver", "--follow", "--repo", e.repo)
+	cmd = exec.CommandContext(context.Background(), args[0], args[1:]...)
+	cmd.Env = append(os.Environ(), "RIG_WORKFLOW="+e.env["RIG_WORKFLOW"], "RIG_ACTOR=tester", "HOME="+e.env["HOME"])
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done = make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		for _, pid := range pids {
+			if running(pid) {
+				if p, err := os.FindProcess(pid); err == nil {
+					_ = p.Kill()
+				}
+			}
+		}
+	})
+	waitFor(t, 20*time.Second, func() bool {
+		b, err := os.ReadFile(out)
+		if err != nil {
+			return false
+		}
+		for _, f := range strings.Fields(string(b)) {
+			n, err := strconv.Atoi(f)
+			if err != nil {
+				return false
+			}
+			pids = append(pids, n)
+		}
+		return true
+	}, "the hook to start")
+	lease = filepath.Join(e.repo, ".git", "rig", "hooks", "hk", "q.lease")
+	return e, cmd, done, lease, pids
+}
+
+func running(pid int) bool {
+	_, alive, err := proc.StartTime(pid)
+	return err == nil && alive
+}
+
+func TestAuditC3SighupEndsHookAndReleasesLease(t *testing.T) {
+	e, cmd, done, lease, pids := startFollow(t)
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("runner exit: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("did not exit on SIGHUP")
+	}
+	for _, pid := range pids {
+		waitFor(t, 5*time.Second, func() bool { return !running(pid) }, "the hook and its child to end")
+	}
+	if _, err := os.Stat(lease); !os.IsNotExist(err) {
+		t.Errorf("lease file remains: %v", err)
+	}
+	if st, err := hookstate.Load(hookstate.Path(filepath.Join(e.repo, ".git"), "hk", "q")); err != nil || (st != nil && st.Cursor != nil && len(st.Cursor.Logs) != 0) {
+		t.Errorf("event was marked delivered: %+v %v", st, err)
+	}
+}
+
+func TestAuditC3IgnoredSighupKeepsRunning(t *testing.T) {
+	_, cmd, done, lease, pids := startFollow(t, "sh", "-c", `trap "" HUP; exec "$@"`, "sh")
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("runner ended: %v", err)
+	case <-time.After(2 * time.Second):
+	}
+	if _, err := os.Stat(lease); err != nil || !running(pids[0]) {
+		t.Fatalf("lease %v, hook running %v", err, running(pids[0]))
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("exit on SIGTERM: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("did not exit on SIGTERM")
+	}
+}
+
+// foreignLease writes hook q's lease as another machine would: its pid is this
+// process's, so it means nothing to the table but the machine and the beat.
+func (e *deliverEnv) foreignLease(t *testing.T, age time.Duration, start uint64) {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"pid": os.Getpid(), "start": start, "token": "x",
+		"beat": time.Now().UTC().Add(-age), "machine": "elsewhere"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(e.statePath())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "q.lease"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuditC4RunnerRespectsAnotherMachinesLease(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	e.foreignLease(t, 10*time.Second, 1) // its pid and start match nothing here
+	r := e.pass()
+	if got := e.fake.events(); len(got) != 0 || !strings.Contains(r.errOut, "q: skipped:") {
+		t.Fatalf("delivered %v beside a fresh foreign lease: %+v", got, r)
+	}
+}
+
+// simLooks puts the looks at a lease on a simulated clock. A pause lasts until
+// n workers are pausing; then step, if any, runs with the simulated time since
+// the start, and all go on. It returns that time as a function.
+func simLooks(t *testing.T, n int, step func(at time.Duration)) (elapsed func() time.Duration) {
+	t.Helper()
+	oldNow, oldSleep := lookNow, lookSleep
+	t.Cleanup(func() { lookNow, lookSleep = oldNow, oldSleep })
+	var mu sync.Mutex
+	start := time.Now()
+	now, pausing, turn := start, 0, make(chan struct{})
+	lookNow = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	elapsed = func() time.Duration { return lookNow().Sub(start) }
+	lookSleep = func(ctx context.Context, d time.Duration) bool {
+		mu.Lock()
+		mine := turn
+		pausing++
+		last := pausing == n
+		if last {
+			now, pausing, turn = now.Add(d), 0, make(chan struct{})
+		}
+		mu.Unlock()
+		if last {
+			if step != nil {
+				step(elapsed())
+			}
+			close(mine)
+		}
+		select {
+		case <-mine:
+		case <-ctx.Done():
+		case <-time.After(20 * time.Second):
+			t.Error("the workers do not wait side by side")
+			return false
+		}
+		return ctx.Err() == nil
+	}
+	return elapsed
+}
+
+// AC11 b, --follow: the watch goes on over the passes.
+func TestAuditC4WatchFollowTakesOverFromDeadHolder(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	e.foreignLease(t, 3*time.Minute, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	elapsed := simLooks(t, 1, func(at time.Duration) {
+		if at > 2*hookstate.WatchFor {
+			cancel()
+		}
+	})
+	var ran time.Duration
+	e.fake.fn = func(call) error { ran = elapsed(); cancel(); return nil }
+	r := e.deliver(ctx, "--follow")
+	if len(e.fake.events()) != 1 || ran != hookstate.WatchFor || strings.Count(r.errOut, "q: skipped:") != 1 {
+		t.Fatalf("delivered %v at %v, want one event at %v: %+v", e.fake.events(), ran, hookstate.WatchFor, r)
+	}
+}
+
+// AC11 a: this machine wakes beside a holder that is alive and mid-delivery.
+func TestAuditC4WatchFollowLeavesLiveHolderAlone(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	e.foreignLease(t, time.Hour, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	simLooks(t, 1, func(at time.Duration) {
+		switch at {
+		case 20 * time.Second, 50 * time.Second:
+			e.foreignLease(t, -at, 1)
+		case 70 * time.Second: // the holder delivers the event and stops
+			if got := e.fake.events(); len(got) != 0 {
+				t.Errorf("delivered %v beside a live holder", got)
+			}
+			if err := os.Remove(filepath.Join(filepath.Dir(e.statePath()), "q.lease")); err != nil {
+				t.Error(err)
+			}
+			e.pass()
+		case 75 * time.Second:
+			cancel()
+		}
+	})
+	e.deliver(ctx, "--follow")
+	if got := e.fake.events(); len(got) != 1 {
+		t.Fatalf("%d deliveries, want 1: %v", len(got), got)
+	}
+}
+
+const watchHooks = `{"name":"q","mode":"queued","from":"start","on":"kind:*","run":["x"]},{"name":"b","mode":"queued","from":"start","on":"kind:*","run":["x"]}`
+
+// AC12
+func TestAuditC4WatchFollowOtherHooksGoOn(t *testing.T) {
+	e := newDeliverEnv(t, watchHooks)
+	a := e.newTask("a")
+	e.foreignLease(t, time.Hour, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan result, 1)
+	go func() { done <- e.deliver(ctx, "--follow") }()
+	waitFor(t, 10*time.Second, func() bool { return e.callsBy("b") == 1 }, "b's first event")
+	e.note(a)
+	waitFor(t, 10*time.Second, func() bool { return e.callsBy("b") == 2 }, "b's second event")
+	cancel()
+	if r := <-done; r.code != 0 || e.callsBy("q") != 0 {
+		t.Fatalf("q ran %d times: %+v", e.callsBy("q"), r)
+	}
+}
+
+// AC13
+func TestAuditC4WatchOnceWaitsSideBySide(t *testing.T) {
+	e := newDeliverEnv(t, watchHooks)
+	e.newTask("a")
+	e.foreignLease(t, time.Hour, 1)
+	dir := filepath.Dir(e.statePath())
+	b, err := os.ReadFile(filepath.Join(dir, "q.lease"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.lease"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := simLooks(t, 2, nil)
+	r := e.pass()
+	if e.callsBy("q") != 1 || e.callsBy("b") != 1 || elapsed() != hookstate.WatchFor || strings.Count(r.errOut, "watching") != 2 {
+		t.Fatalf("q %d, b %d after %v: %+v", e.callsBy("q"), e.callsBy("b"), elapsed(), r)
+	}
+}
+
+// AC13: a changed lease ends the wait, even when the new beat looks old too.
+func TestAuditC4WatchOnceSkipsWhenLeaseChanges(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	e.foreignLease(t, time.Hour, 1)
+	elapsed := simLooks(t, 1, func(at time.Duration) {
+		if at == 20*time.Second {
+			e.foreignLease(t, 30*time.Minute, 1)
+		}
+	})
+	r := e.pass()
+	if len(e.fake.events()) != 0 || elapsed() != 20*time.Second || strings.Count(r.errOut, "q: skipped:") != 1 || r.code != 0 {
+		t.Fatalf("delivered %v after %v: %+v", e.fake.events(), elapsed(), r)
+	}
+}
+
+// leaseToken is the token in hook q's lease file.
+func (e *deliverEnv) leaseToken() string {
+	h, _, err := hookstate.Inspect(filepath.Dir(e.statePath()), "q")
+	if err != nil || h == nil {
+		return ""
+	}
+	return h.Token
+}
+
+// AC13, on the real clock: the wait ends long before the watch would.
+func TestAuditC4WatchOnceInterrupted(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	e.foreignLease(t, time.Hour, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	start := time.Now()
+	r := e.deliver(ctx)
+	if took := time.Since(start); took > 20*time.Second || r.code != 0 || len(e.fake.events()) != 0 || e.leaseToken() != "x" {
+		t.Fatalf("after %v: delivered %v, lease %q: %+v", took, e.fake.events(), e.leaseToken(), r)
+	}
+}
+
+func (e *deliverEnv) leaseMachine(t *testing.T) string {
+	t.Helper()
+	var mine string
+	old := onLease
+	defer func() { onLease = old }()
+	onLease = func(string, *hookstate.Lease) {
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(e.statePath()), "q.lease"))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var h struct{ Machine string }
+		if err := json.Unmarshal(b, &h); err != nil {
+			t.Error(err)
+		}
+		mine = h.Machine
+	}
+	e.pass()
+	return mine
+}
+
+func TestAuditC4NewLeaseRecordsMachine(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	got := e.leaseMachine(t)
+	want, err := claim.MachineID(filepath.Join(e.env["HOME"], config.Dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && got != want {
+		t.Fatalf("lease machine = %q, want %q", got, want)
+	}
+}
+
+// AC6
+func TestAuditC4NoMachineIDWorksAsBefore(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.env["HOME"], e.env["USERPROFILE"] = file, file
+	e.foreignLease(t, 10*time.Second, 1)
+	if got := e.leaseMachine(t); got != "" || len(e.fake.events()) != 1 {
+		t.Fatalf("machine %q, delivered %v", got, e.fake.events())
+	}
+}
+
+// otherWorkflowTask creates task "o" under the workflow name "old".
+func (e *deliverEnv) otherWorkflowTask(t *testing.T) store.Task {
+	t.Helper()
+	st, err := gitref.Open(git.Repo{Dir: e.repo}, store.Options{Actor: "tester", Now: tick()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := st.CreateTask(context.Background(), store.NewTask{Slug: "o", Initial: "open", Workflow: store.WorkflowRef{Name: "old", Version: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+func TestAuditC5DeliverSaysItPassedOverAnotherWorkflow(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.otherWorkflowTask(t)
+	e.mustRig("note", "add", "o", "--kind", "decision", "--text", "t")
+	r := e.deliver(context.Background(), "--json")
+	const line = "rig hooks deliver: q: passed over 2 matching events of tasks created under another workflow: old\n"
+	if r.code != 0 || r.out != `{"parked":[],"skipped":[]}`+"\n" || strings.Count(r.errOut, line) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if r = e.pass(); strings.Contains(r.errOut, "passed over") {
+		t.Fatalf("said it again for consumed events: %q", r.errOut)
+	}
+}
+
+func TestAuditC5DeliverFollowSaysPassedOverOnce(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.otherWorkflowTask(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	looks := 0
+	simLooks(t, 1, func(time.Duration) {
+		switch looks++; looks {
+		case 1: // a second matching event, after the first pass
+			e.note("o")
+		case 2:
+			cancel()
+		}
+	})
+	r := e.deliver(ctx, "--follow")
+	if r.code != 0 || looks != 2 || strings.Count(r.errOut, "q: passed over") != 1 {
+		t.Fatalf("looks %d: %+v", looks, r)
+	}
+}
+
+func TestAuditC5DeliverPassedOverCountsOnlyMatches(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(strings.Replace(queuedHook, "kind:*", "kind:note", 1)))
+	e.otherWorkflowTask(t)
+	e.note("o") // the task now has one created and one note event
+	if r := e.pass(); !strings.Contains(r.errOut, "q: passed over 1 matching events") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestAuditC3SighupSkipsAutoUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGHUP")
+	}
+	// Keeps the test process alive, and undoes an inherited ignore.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGHUP)
+	defer signal.Stop(sig)
+	hup := func() {
+		t.Helper()
+		p, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = p.Signal(syscall.SIGHUP)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-sig
+	}
+
+	other, stopOther := runContext([]string{"status"})
+	defer stopOther()
+	hup()
+	time.Sleep(100 * time.Millisecond)
+	if other.Err() != nil {
+		t.Fatal("SIGHUP cancelled rig status")
+	}
+
+	e := newDeliverEnv(t, "")
+	cfg := filepath.Join(e.env["HOME"], config.Dir)
+	if err := os.MkdirAll(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "config.json"), []byte(`{"update":{"auto":"install"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var errOut bytes.Buffer
+	stderr := &syncWriter{w: &errOut}
+	updates := 0
+	a := &app{stdout: io.Discard, stderr: stderr, cwd: e.repo, now: tick(),
+		getenv:    func(k string) string { return e.env[k] },
+		exe:       func() (string, error) { return filepath.Join(e.env["HOME"], "rig"), nil },
+		stderrTTY: func() bool { return true },
+		autoRun:   func(context.Context, selfupdate.AutoOptions) { updates++ }}
+	a.store = a.openStore
+	args := []string{"hooks", "deliver", "--follow", "--repo", e.repo}
+	ctx, stop := runContext(args)
+	defer stop()
+	done := make(chan int, 1)
+	go func() { done <- a.runAndAutoUpdate(ctx, args) }()
+	waitFor(t, 20*time.Second, func() bool {
+		stderr.mu.Lock()
+		defer stderr.mu.Unlock()
+		return strings.Contains(errOut.String(), "waiting until interrupted")
+	}, "the runner to wait")
+	hup()
+	select {
+	case code := <-done:
+		if code != 0 || updates != 0 {
+			t.Fatalf("exit %d, update passes %d, want 0 and 0", code, updates)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("did not return on SIGHUP")
 	}
 }

@@ -60,7 +60,8 @@ func newHookEnv(t *testing.T, hooks func(exe, repo string) string) *hookEnv {
 	t.Setenv("RIG_CMD_HELPER", out)
 	t.Setenv("RIG_CMD_EXIT", "0")
 	t.Setenv("RIG_WORKFLOW", path)
-	return &hookEnv{t: t, repo: repo, out: out, env: map[string]string{"RIG_WORKFLOW": path, "RIG_ACTOR": "tester"}}
+	// A HOME of its own: the machine id and the global config are not the user's.
+	return &hookEnv{t: t, repo: repo, out: out, env: map[string]string{"RIG_WORKFLOW": path, "RIG_ACTOR": "tester", "HOME": t.TempDir(), "USERPROFILE": t.TempDir()}}
 }
 
 func (e *hookEnv) rig(args ...string) result {

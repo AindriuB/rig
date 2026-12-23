@@ -17,10 +17,6 @@ const (
 	hooksStatusUsage = "usage: rig hooks status [--json] [--repo <dir>]"
 	hooksRetryUsage  = "usage: rig hooks retry <hook> [--repo <dir>]"
 	hooksSkipUsage   = "usage: rig hooks skip <hook> <event> [--repo <dir>]"
-
-	// runnerStale is how old a runner's last heartbeat may be before the
-	// runner is not counted as running.
-	runnerStale = 2 * time.Minute
 )
 
 // hookCtx is one queued hook's state file and lease directory.
@@ -140,6 +136,7 @@ func (a *app) hooksStatus(ctx context.Context, args []string) int {
 		return a.storeFail("hooks status", err)
 	}
 	out := []hookOut{}
+	machine := a.leaseMachine()
 	for _, i := range w.wf.QueuedHooks() {
 		h, _, err := a.queuedHook(ctx, w, w.wf.HookName(i))
 		if err != nil {
@@ -150,7 +147,7 @@ func (a *app) hooksStatus(ctx context.Context, args []string) int {
 			return a.fail("hooks status", "%v", err)
 		}
 		o := hookOut{Name: h.name, Runner: "none", Parked: []parkedOut{}}
-		holder, live, err := hookstate.Inspect(h.dir, h.name)
+		holder, live, err := hookstate.Inspect(h.dir, h.name, machine)
 		if err != nil {
 			return a.fail("hooks status", "%v", err)
 		}
@@ -273,7 +270,8 @@ func (a *app) hooksRetry(ctx context.Context, args []string) int {
 // hooksSkip drops one parked event and moves the hook's cursor past it, as
 // the runner does after a success. The runner rewrites the whole cursor, so
 // skip takes the hook's lease: a live runner makes it refuse rather than
-// lose the move.
+// lose the move. That can take a watch, so what it writes comes from the state
+// read after it.
 func (a *app) hooksSkip(ctx context.Context, args []string) int {
 	fs := newFlags()
 	repoFlag := fs.str("--repo")
@@ -298,36 +296,50 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: event %s is not parked for hook %s\n", event, h.name)
 		return 1
 	}
-	st, err := hookstate.LoadLocked(h.path)
-	if err != nil {
-		return a.fail("hooks skip", "%v", err)
-	}
-	if st == nil {
-		return notParked()
-	}
-	key, found := "", false
-	for k, m := range st.Parked {
-		if _, has := m[event]; has && (!found || k < key) {
-			key, found = k, true
+	// load reads the state and the key the event is parked under.
+	load := func() (st *hookstate.State, key string, found bool, err error) {
+		st, err = hookstate.LoadLocked(h.path)
+		if err != nil || st == nil {
+			return nil, "", false, err
 		}
+		for k, m := range st.Parked {
+			if _, has := m[event]; has && (!found || k < key) {
+				key, found = k, true
+			}
+		}
+		return st, key, found, nil
 	}
-	if !found {
+	if _, _, found, err := load(); err != nil {
+		return a.fail("hooks skip", "%v", err)
+	} else if !found {
 		return notParked()
 	}
 	feeder, ok := w.st.(store.Feeder)
 	if !ok {
 		return a.fail("hooks skip", "this store cannot list events across tasks")
 	}
-	lease, err := hookstate.Acquire(h.dir, h.name)
+	lease, err := waitLease(ctx, h.dir, h.name, a.leaseMachine(), func(format string, args ...any) {
+		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: "+format+"\n", args...)
+	})
 	var held *hookstate.HeldError
 	if errors.As(err, &held) {
 		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: %s: %v; stop that runner first, it would undo the skip\n", h.name, held)
 		return 1
 	}
+	if err != nil && ctx.Err() != nil {
+		return a.fail("hooks skip", "interrupted; event %s was not skipped", event)
+	}
 	if err != nil {
 		return a.fail("hooks skip", "%v", err)
 	}
 	defer func() { _ = lease.Release() }()
+	st, key, found, err := load()
+	if err != nil {
+		return a.fail("hooks skip", "%v", err)
+	}
+	if !found {
+		return notParked()
+	}
 	log := logName(store.FeedItem{Task: taskFor(key)})
 	cur := st.Cursor
 	if cur == nil {
