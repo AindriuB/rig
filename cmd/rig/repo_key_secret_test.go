@@ -281,27 +281,35 @@ func stubForges(t *testing.T) (argvLog string) {
 	return argvLog
 }
 
-// AC10.
+// AC10. The "#" and "?" origins parse with the token as the host.
 func TestRepoKeySecretForgeLogin(t *testing.T) {
-	argvLog := stubForges(t)
-	e, _ := keyEnv(t, keyToken+":x-oauth-basic@github.com/o/r", nil)
-	e.a.secrets = newLoginEnv(t).a.secrets
-	for _, args := range [][]string{{"login"}, {"logout", "github"}} {
-		e.run(args...)
-		mustHide(t, strings.Join(args, " "), shows(e), keyToken)
-	}
-	// With forge.kind set, a named service takes its host from the origin.
-	e.rawGlobalConfig(map[string]any{"forge": map[string]any{"kind": "github"}})
-	for _, args := range [][]string{{"login", "github"}, {"logout", "github"}} {
-		e.run(args...)
-		mustHide(t, strings.Join(args, " ")+" with forge.kind", shows(e), keyToken)
-	}
-	passed, err := os.ReadFile(argvLog)
-	if err != nil {
-		t.Fatalf("the stub gh did not run: %v", err)
-	}
-	mustHide(t, "gh's arguments", string(passed), keyToken)
-	for _, argv := range e.ran {
-		mustHide(t, "the interactive call", strings.Join(argv, " "), keyToken)
+	for name, origin := range map[string]string{
+		"scp":   keyToken + ":x-oauth-basic@github.com/o/r",
+		"hash":  "https://" + keyToken + "#x@github.com/o/r",
+		"query": "https://" + keyToken + "?x@github.com/o/r",
+	} {
+		t.Run(name, func(t *testing.T) {
+			argvLog := stubForges(t)
+			e, _ := keyEnv(t, origin, nil)
+			e.a.secrets = newLoginEnv(t).a.secrets
+			for _, args := range [][]string{{"login"}, {"logout", "github"}} {
+				e.run(args...)
+				mustHide(t, strings.Join(args, " "), shows(e), keyToken)
+			}
+			// With forge.kind set, a named service takes its host from the origin.
+			e.rawGlobalConfig(map[string]any{"forge": map[string]any{"kind": "github"}})
+			for _, args := range [][]string{{"login", "github"}, {"logout", "github"}} {
+				e.run(args...)
+				mustHide(t, strings.Join(args, " ")+" with forge.kind", shows(e), keyToken)
+			}
+			passed, err := os.ReadFile(argvLog)
+			if err != nil {
+				t.Fatalf("the stub gh did not run: %v", err)
+			}
+			mustHide(t, "gh's arguments", string(passed), keyToken)
+			for _, argv := range e.ran {
+				mustHide(t, "the interactive call", strings.Join(argv, " "), keyToken)
+			}
+		})
 	}
 }
