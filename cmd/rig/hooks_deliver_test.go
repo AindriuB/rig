@@ -1666,6 +1666,35 @@ func TestAuditC5DeliverSaysItPassedOverAnotherWorkflow(t *testing.T) {
 	}
 }
 
+func TestAuditC5DeliverFollowSaysPassedOverOnce(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.otherWorkflowTask(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	looks := 0
+	simLooks(t, 1, func(time.Duration) {
+		switch looks++; looks {
+		case 1: // a second matching event, after the first pass
+			e.note("o")
+		case 2:
+			cancel()
+		}
+	})
+	r := e.deliver(ctx, "--follow")
+	if r.code != 0 || looks != 2 || strings.Count(r.errOut, "q: passed over") != 1 {
+		t.Fatalf("looks %d: %+v", looks, r)
+	}
+}
+
+func TestAuditC5DeliverPassedOverCountsOnlyMatches(t *testing.T) {
+	e := newDeliverEnv(t, fromStart(strings.Replace(queuedHook, "kind:*", "kind:note", 1)))
+	e.otherWorkflowTask(t)
+	e.note("o") // the task now has one created and one note event
+	if r := e.pass(); !strings.Contains(r.errOut, "q: passed over 1 matching events") {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestAuditC3SighupSkipsAutoUpdate(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("SIGHUP")

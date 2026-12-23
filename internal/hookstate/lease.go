@@ -130,9 +130,9 @@ func (w *Watch) ended(h Holder, now time.Time) bool {
 	return now.Sub(w.since) >= WatchFor
 }
 
-// Acquire is a single look with no watch behind it: it never takes a lease
-// that names another machine. machine is this machine's id, recorded in the
-// lease; leave it out when it cannot be read.
+// Acquire is a single look with no watch behind it: given this machine's id,
+// it never takes a lease that names another one. Leave machine out when the id
+// cannot be read; every lease is then judged by its process.
 func Acquire(dir, hook string, machine ...string) (*Lease, error) {
 	return new(Watch).Acquire(dir, hook, ownID(machine))
 }
