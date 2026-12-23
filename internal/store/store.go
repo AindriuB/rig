@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,15 +49,21 @@ type Finding = eventlog.Finding
 // a note that belongs to the repository.
 type Note = eventlog.Note
 
+// MaxSlug is the longest task slug.
+const MaxSlug = 40
+
 // NewTask is what CreateTask needs. Initial is the state the task starts in.
 type NewTask struct {
-	Slug     string
-	Title    string
-	Body     string
-	Branch   string
-	Fields   map[string]any
-	Workflow WorkflowRef
-	Initial  string
+	Slug string
+	// DerivedSlug marks a slug the caller did not choose: CreateTask gives a
+	// taken one a suffix instead of refusing it.
+	DerivedSlug bool
+	Title       string
+	Body        string
+	Branch      string
+	Fields      map[string]any
+	Workflow    WorkflowRef
+	Initial     string
 	// Parent is a task reference; CreateTask stores the parent's id.
 	Parent string
 	// External links the task to an issue. At most one task links an issue.
@@ -144,22 +151,24 @@ func CheckClaimID(current, id string) error {
 	return nil
 }
 
-// ErrRepeat reports a write whose Options.Once key is already in the log it
+// ErrRepeat reports a write whose Options.Once key is already recorded: for a
+// new task on any task's creating event, else on another event of the log it
 // would append to. Nothing was written.
 var ErrRepeat = errors.New("repeat")
 
-// HasOnce reports whether any event in log carries the once key key. An empty
-// key is never a repeat.
+// HasOnce reports whether an event of log other than a creating one carries
+// the once key key. An empty key is never a repeat.
 func HasOnce(log []Event, key string) bool {
-	if key == "" {
-		return false
-	}
-	for _, e := range log {
-		if e.Once == key {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(log, func(e Event) bool {
+		return key != "" && e.Kind != KindCreated && e.Once == key
+	})
+}
+
+// CreatedOnce reports whether log's creating event carries the once key key.
+func CreatedOnce(log []Event, key string) bool {
+	return slices.ContainsFunc(log, func(e Event) bool {
+		return key != "" && e.Kind == KindCreated && e.Once == key
+	})
 }
 
 // ErrLinked reports that CreateTask found a task already linked to the

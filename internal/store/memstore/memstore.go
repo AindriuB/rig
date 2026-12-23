@@ -64,7 +64,7 @@ func (s *Store) CreateTaskEvent(ctx context.Context, n store.NewTask) (store.Tas
 	defer s.mu.Unlock()
 	if s.opts.Once != "" {
 		for _, log := range s.logs {
-			if len(log) > 0 && store.HasOnce(log[:1], s.opts.Once) {
+			if store.CreatedOnce(log, s.opts.Once) {
 				return store.Task{}, store.Event{}, store.ErrRepeat
 			}
 		}
@@ -73,11 +73,7 @@ func (s *Store) CreateTaskEvent(ctx context.Context, n store.NewTask) (store.Tas
 	if existing, err := store.PrepareCreate(&n, all); err != nil {
 		return existing, store.Event{}, err
 	}
-	shorts := map[string]bool{}
-	for _, t := range all {
-		shorts[t.Short] = true
-	}
-	e, err := s.opts.Created(n, func(sh string) bool { return shorts[sh] })
+	e, err := s.opts.Created(n, store.Taken(all))
 	if err != nil {
 		return store.Task{}, store.Event{}, err
 	}

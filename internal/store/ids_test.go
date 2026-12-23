@@ -54,3 +54,19 @@ func TestResolve(t *testing.T) {
 		}
 	}
 }
+
+// A generated short id is never a name an existing task has: its short id,
+// slug, issue key in any case, or a name two tasks share.
+func TestTakenCoversEveryName(t *testing.T) {
+	const id = "01JD000000000000000ABC3K9F"
+	for name, tasks := range map[string][]Task{
+		"short id": {{ID: "A", Short: "t-3k9f"}},
+		"slug":     {{ID: "A", Slug: "t-3k9f"}},
+		"key":      {{ID: "A", External: &External{Key: "T-3K9F"}}},
+		"shared":   {{ID: "A", Slug: "t-3k9f"}, {ID: "B", Slug: "t-3k9f"}},
+	} {
+		if got := ShortID(TaskPrefix, id, Taken(tasks)); got != "t-c3k9f" {
+			t.Errorf("%s: ShortID = %q, want t-c3k9f", name, got)
+		}
+	}
+}

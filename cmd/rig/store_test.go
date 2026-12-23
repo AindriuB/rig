@@ -18,7 +18,8 @@ func TestOpenStore(t *testing.T) {
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
 	repo, _ := newRepo(t)
 	fixed := time.Date(2026, 11, 22, 10, 4, 5, 0, time.UTC)
-	newTask := store.NewTask{Slug: "s", Initial: "todo"}
+	// The cases share one repository, so each derives its slug.
+	newTask := store.NewTask{Slug: "s", DerivedSlug: true, Initial: "todo"}
 
 	for _, tc := range []struct {
 		env       map[string]string

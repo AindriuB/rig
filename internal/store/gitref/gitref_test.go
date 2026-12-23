@@ -1072,3 +1072,24 @@ func TestAuditF6DamagedLogCreatingEvent(t *testing.T) {
 		})
 	}
 }
+
+// Two tasks an older rig gave one slug resolve by short id and full id, take
+// writes, and are ambiguous by slug.
+func TestOldTasksSharingASlug(t *testing.T) {
+	repo := newRepo(t)
+	s := open(t, repo)
+	var ids []string
+	for range 2 {
+		e, err := store.Options{Actor: "tester"}.Created(store.NewTask{Slug: "x", Title: "T", Initial: "todo"}, func(string) bool { return false })
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeLog(t, repo, TasksPrefix+e.ID, string(line)+"\n")
+		ids = append(ids, e.ID)
+	}
+	storetest.OldSharedSlug(t, s, "x", ids...)
+}

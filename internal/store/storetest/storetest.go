@@ -25,6 +25,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	}{
 		{"CreateAndResolve", testCreateAndResolve},
 		{"Ambiguous", testAmbiguous},
+		{"DerivedSlugSuffix", testDerivedSlug},
 		{"NotFound", testNotFound},
 		{"UpdateAppendsInOrder", testUpdateAppendsInOrder},
 		{"UpdateRefusalWritesNothing", testUpdateRefusalWritesNothing},
@@ -125,10 +126,43 @@ func testCreateAndResolve(t *testing.T, s store.Store) {
 	}
 }
 
+// ambiguous makes two tasks that name answers to: one with it as its slug,
+// then one linked to the issue key name, which stays allowed.
+func ambiguous(t *testing.T, s store.Store, name string) (a, b store.Task) {
+	t.Helper()
+	a = create(t, s, name)
+	b, err := s.CreateTask(context.Background(), linkedTask(name+"-keyed", name))
+	if err != nil {
+		t.Fatalf("CreateTask with key %q: %v", name, err)
+	}
+	return a, b
+}
+
+// A derived slug that is taken gets the first free suffix, and the branch
+// holds the final slug.
+func testDerivedSlug(t *testing.T, s store.Store) {
+	t.Helper()
+	long := strings.Repeat("a", store.MaxSlug)
+	create(t, s, "dup-2")
+	for _, c := range []struct{ slug, want string }{
+		{"dup", "dup"},
+		{"dup", "dup-3"},
+		{"dup", "dup-4"},
+		{long, long},
+		{long, long[:38] + "-2"},
+	} {
+		got, err := s.CreateTask(context.Background(), store.NewTask{
+			Slug: c.slug, DerivedSlug: true, Title: "T", Workflow: basic, Initial: "todo", BranchTemplate: "task/{slug}",
+		})
+		if err != nil || got.Slug != c.want || got.Branch != "task/"+c.want {
+			t.Fatalf("derived %q = %q branch %q, %v; want %q", c.slug, got.Slug, got.Branch, err, c.want)
+		}
+	}
+}
+
 func testAmbiguous(t *testing.T, s store.Store) {
 	t.Helper()
-	a := create(t, s, "same")
-	b := create(t, s, "same")
+	a, b := ambiguous(t, s, "same")
 	_, err := s.Task(context.Background(), "same")
 	var amb *store.AmbiguousError
 	if !errors.Is(err, store.ErrAmbiguous) || !errors.As(err, &amb) {
@@ -627,5 +661,23 @@ func OnceAfterCreate(t *testing.T, newStore func(*testing.T, store.Options) (sto
 	}
 	if _, err := n.AddNote(ctx, store.Note{Task: made.ID, Kind: "k", Text: "x"}); !errors.Is(err, store.ErrRepeat) {
 		t.Fatalf("second note: %v, want ErrRepeat", err)
+	}
+}
+
+// OldSharedSlug checks the tasks ids, which already share slug.
+func OldSharedSlug(t *testing.T, s store.Store, slug string, ids ...string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.Task(ctx, slug); !errors.Is(err, store.ErrAmbiguous) {
+		t.Fatalf("Task(%q) err = %v, want ErrAmbiguous", slug, err)
+	}
+	for _, id := range ids {
+		task, err := s.Task(ctx, id)
+		if err != nil || task.ID != id {
+			t.Fatalf("Task(%s) = %+v, %v", id, task, err)
+		}
+		if got := update(t, s, task.Short, []string{store.KindCount}, store.CountData{Counter: "n", By: 1}); got.ID != id || got.Counters["n"] != 1 {
+			t.Fatalf("write by %s = %+v", task.Short, got)
+		}
 	}
 }

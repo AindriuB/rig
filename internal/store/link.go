@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/AindriuB/rig/internal/errcode"
 )
 
 var nonKeyChars = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -67,11 +69,19 @@ func Linked(ext *External, tasks []Task) (Task, bool) {
 // PrepareCreate checks n against the tasks already in the store, as a
 // backend's CreateTask must before it writes. If n's issue is already linked
 // it returns that task and an error satisfying errors.Is(err, ErrLinked). A
+// Slug that already names a task is a usage error, or, when DerivedSlug is
+// set, is replaced by a free one with a suffix. A
 // Parent that does not resolve is an error; otherwise n.Parent becomes the
 // parent's id.
 func PrepareCreate(n *NewTask, tasks []Task) (Task, error) {
 	if t, ok := Linked(n.External, tasks); ok {
 		return t, fmt.Errorf("%s %s is task %s: %w", n.External.Kind, n.External.Key, t.Short, ErrLinked)
+	}
+	if other, ok := holder(n.Slug, tasks); ok {
+		if !n.DerivedSlug {
+			return Task{}, errcode.Usagef("slug %q is taken: it already names task %s", n.Slug, other.Short)
+		}
+		n.Slug = suffixed(n.Slug, tasks)
 	}
 	if n.Parent != "" {
 		p, err := Resolve(n.Parent, tasks)

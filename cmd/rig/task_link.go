@@ -59,7 +59,7 @@ func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, r
 			if err != nil {
 				return a.storeFail(cmd, err)
 			}
-			if len(log) > 0 && store.HasOnce(log[:1], w.once) {
+			if store.CreatedOnce(log, w.once) {
 				return a.storeFail(cmd, store.ErrRepeat)
 			}
 		}

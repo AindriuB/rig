@@ -1216,6 +1216,17 @@ func TestAuditB4TaskNewRefusesTakenSlug(t *testing.T) {
 	}
 }
 
+// A retry with the same --once and --slug is a repeat, not a taken slug. (The
+// memstore keeps one options value, so this runs on the real store.)
+func TestAuditB4OnceRetryKeepsItsSlug(t *testing.T) {
+	e := newOnceEnv(t)
+	args := []string{"task", "new", "--slug", "a", "--title", "A", "--once", "k"}
+	e.must(args...)
+	if r := e.must(args...); r.out != repeatLine {
+		t.Fatalf("retry: %+v", r)
+	}
+}
+
 func TestAuditA6SlugMayNotStartWithDash(t *testing.T) {
 	e := newTaskEnv(t)
 	for _, args := range [][]string{{"--slug", "-x"}, {"--slug=-x"}, {"--slug", "-"}} {
