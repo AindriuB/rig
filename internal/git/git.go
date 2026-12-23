@@ -445,15 +445,13 @@ var traceVars = []string{
 	"GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF",
 }
 
-// untraced turns git's tracing off wherever it would print to standard error,
-// with addresses and headers. A trace sent to a file or a socket stays.
+// untraced turns all of git's tracing off, to a file included: rig prints no
+// trace, and a user who wants one runs git push.
 func untraced(timeout time.Duration) proc.Options {
 	o := proc.Options{Env: slices.Clone(env), Timeout: timeout}
 	for _, name := range traceVars {
 		// "0" also overrides a trace2.*Target of the user's or system's config.
-		if v := os.Getenv(name); !filepath.IsAbs(v) && !strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "af_unix:") {
-			o.Env = append(o.Env, name+"=0")
-		}
+		o.Env = append(o.Env, name+"=0")
 	}
 	// Set to anything, even "0", GIT_CURL_VERBOSE traces: it must not be passed on.
 	if _, ok := os.LookupEnv("GIT_CURL_VERBOSE"); ok {

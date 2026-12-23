@@ -34,20 +34,6 @@ func writeHook(t *testing.T, dir, name, body string) {
 	}
 }
 
-// pushTraced runs `rig push 07` and reports whether `git push` started.
-func pushTraced(t *testing.T, repo string) (result, bool) {
-	t.Helper()
-	trace := filepath.Join(t.TempDir(), "trace")
-	t.Setenv("GIT_TRACE2_EVENT", trace)
-	r := rig(t, repo, nil, nil, "push", "07")
-	t.Setenv("GIT_TRACE2_EVENT", "0")
-	b, err := os.ReadFile(trace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r, strings.Contains(string(b), `"--no-follow-tags"`)
-}
-
 // pushFails runs `rig push 07`, wants exit 1 and returns standard error.
 func pushFails(t *testing.T, repo string) string {
 	t.Helper()
@@ -73,9 +59,9 @@ func TestPushReasonNoRemoteOrigin(t *testing.T) {
 				gitc(t, repo, "init", "-q", "--bare", target)
 			}
 			before := gitc(t, target, "for-each-ref")
-			r, pushed := pushTraced(t, repo)
-			if r.code != 2 || r.errOut != want || r.out != "" || pushed {
-				t.Errorf("pushed=%v %+v", pushed, r)
+			r := rig(t, repo, nil, nil, "push", "07")
+			if r.code != 2 || r.errOut != want || r.out != "" {
+				t.Errorf("%+v", r)
 			}
 			if after := gitc(t, target, "for-each-ref"); after != before {
 				t.Errorf("something arrived: %q", after)
@@ -92,7 +78,7 @@ func TestPushReasonOriginWithoutURL(t *testing.T) {
 		{"url without a value", "[remote \"origin\"]\n\turl\n", "rig push: refused: cannot read the remote origin:"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			repo, _ := reasonRepo(t)
+			repo, remote := reasonRepo(t)
 			gitc(t, repo, "remote", "remove", "origin")
 			f, err := os.OpenFile(filepath.Join(repo, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0o644)
 			if err != nil {
@@ -102,9 +88,14 @@ func TestPushReasonOriginWithoutURL(t *testing.T) {
 			if cerr := f.Close(); werr != nil || cerr != nil {
 				t.Fatal(werr, cerr)
 			}
-			r, pushed := pushTraced(t, repo)
-			if r.code != 2 || !strings.HasPrefix(r.errOut, c.want) || r.out != "" || pushed {
-				t.Fatalf("pushed=%v %+v", pushed, r)
+			r := rig(t, repo, nil, nil, "push", "07")
+			// git words the end of the third refusal, so only its start is fixed.
+			exact := c.want != noURL || r.errOut == noURL
+			if r.code != 2 || !strings.HasPrefix(r.errOut, c.want) || !exact || r.out != "" {
+				t.Fatalf("%+v", r)
+			}
+			if refs := gitc(t, remote, "for-each-ref", "refs/heads/task"); refs != "" {
+				t.Errorf("something arrived: %q", refs)
 			}
 			if c.want != noURL && !strings.Contains(r.errOut, "bad config variable 'remote.origin.url'") {
 				t.Errorf("git's reason is missing: %q", r.errOut)
@@ -342,10 +333,10 @@ func TestPushReasonOriginInUserConfig(t *testing.T) {
 			}
 			folder := filepath.Join(repo, "origin")
 			gitc(t, repo, "init", "-q", "--bare", folder)
-			r, pushed := pushTraced(t, repo)
+			r := rig(t, repo, nil, nil, "push", "07")
 			const want = "rig push: refused: the remote origin has no URL; set one with \"git remote set-url origin <url>\"\n"
-			if r.code != 2 || r.errOut != want || r.out != "" || pushed {
-				t.Errorf("pushed=%v %+v", pushed, r)
+			if r.code != 2 || r.errOut != want || r.out != "" {
+				t.Errorf("%+v", r)
 			}
 			for _, target := range []string{folder, remote} {
 				if refs := gitc(t, target, "for-each-ref", "refs/heads/task"); refs != "" {
@@ -399,6 +390,15 @@ func TestPushReasonNoTrace(t *testing.T) {
 			}
 		})
 	}
+	for _, name := range []string{"GIT_TRACE", "GIT_TRACE2"} {
+		t.Run(name+" to /dev/stderr", func(t *testing.T) {
+			repo := failing(t)
+			t.Setenv(name, "/dev/stderr")
+			if got := pushFails(t, repo); got != want {
+				t.Errorf("got %q", got)
+			}
+		})
+	}
 	t.Run("GIT_TRACE to a file", func(t *testing.T) {
 		repo := failing(t)
 		file := filepath.Join(t.TempDir(), "trace")
@@ -406,8 +406,9 @@ func TestPushReasonNoTrace(t *testing.T) {
 		if got := pushFails(t, repo); got != want {
 			t.Errorf("got %q", got)
 		}
-		if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), "--no-follow-tags") {
-			t.Errorf("no trace of the push: %v", err)
+		// rig's other git calls write there; the push must not.
+		if b, err := os.ReadFile(file); err != nil || strings.Contains(string(b), "--no-follow-tags") {
+			t.Errorf("err=%v trace=%s", err, b)
 		}
 	})
 }
