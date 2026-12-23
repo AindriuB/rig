@@ -665,10 +665,14 @@ type d4Tracker struct {
 	reads    int
 	live     *string // when set, the status Issue reports
 	issueErr error
+	onRead   func() // when set, runs during each Issue call
 }
 
 func (d *d4Tracker) Issue(ctx context.Context, key string) (tracker.Issue, error) {
 	d.reads++
+	if d.onRead != nil {
+		d.onRead()
+	}
 	if d.issueErr != nil {
 		return tracker.Issue{}, d.issueErr
 	}
@@ -806,17 +810,21 @@ func TestReportAuditD4SharedStatus(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newD4Env(t, reportCaps)
 			e.reported()
+			e.person("Blocked")
 			e.move(path...)
+			e.wantSent(e.report("--status"), 2)
+
+			e.move("a")
+			e.rec.log = nil
 			out := e.report("--status")
-			if !out.Skipped || out.TrackerStatus != "" || len(e.rec.log) != 0 || len(e.reports()) != 1 {
+			if !out.Skipped || out.TrackerStatus != "" || out.Status != nil || len(e.rec.log) != 0 || len(e.reports()) != 3 {
 				t.Fatalf("same status: %+v calls %v", out, e.rec.log)
 			}
+			// No move since the check, so no second event.
 			e.mustRun("tracker", "report", e.task, "--status")
-			if !strings.Contains(e.out.String(), "already reported") {
-				t.Fatalf("text %q", e.out.String())
+			if !strings.Contains(e.out.String(), "already reported") || len(e.reports()) != 3 {
+				t.Fatalf("text %q, events %d", e.out.String(), len(e.reports()))
 			}
-			e.person("Blocked")
-			e.wantSent(e.report("--status"), 2)
 		})
 	}
 }
@@ -951,4 +959,60 @@ func TestReportAuditD4PersonAfterCheck(t *testing.T) {
 	}
 	e.move("a")
 	e.wantSent(e.report("--status"), 3)
+}
+
+// AC12: the check event holds the live status as the tracker spells it, shares
+// one event with a comment, and is never shown as a sent status.
+func TestReportAuditD4CheckEvent(t *testing.T) {
+	e := newD4Env(t, reportCaps)
+	e.reported()
+	e.move("b")
+	live := "IN PROGRESS"
+	e.d4.live = &live
+
+	e.mustRun("tracker", "report", e.task, "--dry-run")
+	if len(e.reports()) != 1 {
+		t.Fatalf("dry run wrote: %d events", len(e.reports()))
+	}
+
+	out := e.report("--once", "k1")
+	if out.Skipped || out.Status != nil || out.Comment == nil || !slices.Equal(e.rec.log, []string{"comment"}) {
+		t.Fatalf("%+v calls %v", out, e.rec.log)
+	}
+	evs := e.reports()
+	if len(evs) != 2 {
+		t.Fatalf("%d events, want 2", len(evs))
+	}
+	var d store.TrackerReportData
+	if err := json.Unmarshal(evs[1].Data, &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Comment == nil || d.Status == nil || *d.Status != (store.ReportStatus{From: live, To: live, Asked: "In Progress"}) {
+		t.Fatalf("event %s", evs[1].Data)
+	}
+
+	e.d4.reads = 0
+	e.mustRun("tracker", "report", e.task, "--once", "k1")
+	if e.d4.reads != 0 || !strings.Contains(e.out.String(), "repeat") {
+		t.Fatalf("once: %d reads, %q", e.d4.reads, e.out.String())
+	}
+
+	// A check beside nothing else: the text claims no send.
+	e.move("a")
+	e.mustRun("tracker", "report", e.task, "--status")
+	if got, want := e.out.String(), e.task+"  12  skipped: already reported; nothing sent\n"; got != want || len(e.reports()) != 3 {
+		t.Fatalf("text %q, events %d", got, len(e.reports()))
+	}
+}
+
+// A check that cannot be recorded is exit 2 and does not claim a send.
+func TestReportAuditD4CheckNotRecorded(t *testing.T) {
+	e := newD4Env(t, reportCaps)
+	e.reported()
+	e.move("b")
+	e.d4.onRead = func() { e.mustRun("task", "unlink", e.task) }
+	code := e.run("tracker", "report", e.task, "--status")
+	if msg := e.err.String(); code != 2 || !strings.Contains(msg, "could not record") || strings.Contains(msg, "sent") {
+		t.Fatalf("exit %d: %q", code, msg)
+	}
 }

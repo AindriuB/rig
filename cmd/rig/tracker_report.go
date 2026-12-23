@@ -311,6 +311,8 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 	last := lastReports(log, ext.Kind, ext.Key, kind)
 	repeat := false // the repeat check dropped a part
 	leftAlone := "" // why a status the tracker shows otherwise was not sent
+	// check records a skip made after a move; from equals to, nothing is sent.
+	var check *store.ReportStatus
 	if wantStatus && last.status != nil && sameStatus(status, last.status.To, last.status.Asked) {
 		// The newest change wins: rig's after a move, otherwise the person's.
 		is, err := tr.Issue(ctx, ext.Key)
@@ -320,6 +322,10 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 		same := err == nil && sameStatus(is.Status, status, last.status.To)
 		if same || !last.moved {
 			wantStatus, repeat = false, true
+			// Unrecorded, the move would outrank a person's later change.
+			if same && last.moved {
+				check = &store.ReportStatus{From: is.Status, To: is.Status, Asked: status}
+			}
 			switch {
 			case err != nil:
 				warnings = append(warnings, fmt.Sprintf("could not read the tracker's status: %v", err))
@@ -332,13 +338,15 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 	if wantComment && last.comment != nil && last.comment.Digest == digest(body) {
 		wantComment, repeat = false, true
 	}
+	msg := leftAlone
 	if !wantStatus && !wantComment && repeat {
 		out.Skipped = true
-		msg := "already reported; nothing sent"
-		if leftAlone != "" {
-			msg = leftAlone
+		if msg == "" {
+			msg = "already reported; nothing sent"
 		}
-		return a.reportDone(out, warnings, *asJSON, msg, 0)
+		if check == nil || *dry {
+			return a.reportDone(out, warnings, *asJSON, msg, 0)
+		}
 	}
 
 	if *dry {
@@ -348,12 +356,12 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 		if wantComment {
 			out.Comment = &reportCommentOut{Kind: kind, Body: body}
 		}
-		return a.reportDone(out, warnings, *asJSON, leftAlone, 0)
+		return a.reportDone(out, warnings, *asJSON, msg, 0)
 	}
 
 	// Status goes first: a refusal then means nothing has left the machine.
 	var sent store.TrackerReportData
-	sent.Kind, sent.Key = ext.Kind, ext.Key
+	sent.Kind, sent.Key, sent.Status = ext.Kind, ext.Key, check
 	fail := 0
 	if wantStatus {
 		res, err := tr.SetStatus(ctx, ext.Key, status)
@@ -401,14 +409,18 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 			return []store.Event{ev}, err
 		})
 		if err != nil {
-			_, _ = fmt.Fprintf(a.stderr, "rig %s: sent, but could not record it: %v\n", cmd, err)
+			failed := "sent, but could not record it"
+			if out.Status == nil && out.Comment == nil {
+				failed = "could not record the status check"
+			}
+			_, _ = fmt.Fprintf(a.stderr, "rig %s: %s: %v\n", cmd, failed, err)
 			fail = 2
 		}
 	}
 	if fail != 0 {
 		return fail
 	}
-	return a.reportDone(out, warnings, *asJSON, leftAlone, 0)
+	return a.reportDone(out, warnings, *asJSON, msg, 0)
 }
 
 // reportDone prints a report's result and returns code.
