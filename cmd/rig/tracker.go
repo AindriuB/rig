@@ -208,6 +208,10 @@ func (a *app) trackerSpec(ctx context.Context, dir string) (trackerSpec, error) 
 				forgeName = h
 			}
 		}
+		// Without this, an unclear origin would leave github.com by default.
+		if host == "" && layers.RemoteUnclear() {
+			return spec, errors.New("origin's address is unclear and may hold a password or token: set tracker.url to the tracker's address")
+		}
 		if key := layers.RepoKey(); key != "" {
 			h, path, _ := strings.Cut(key, "/")
 			// Only the forge's own host is taken from the remote. Any other
