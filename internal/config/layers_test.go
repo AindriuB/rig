@@ -661,3 +661,31 @@ func TestNoRemoteReadsNoRepoSection(t *testing.T) {
 	e.global(t, `{"repos":{"":{"bogus":"x"}}}`)
 	openRemote(t, e, "")
 }
+
+func TestSectionInAnotherCaseWithMistake(t *testing.T) {
+	const good = `{"workflow":"wf"}`
+	for _, c := range []struct{ name, section, key string }{
+		{"unknown key", `{"bogus":"x"}`, "bogus"},
+		{"bad tracker.kind", `{"tracker":{"kind":"x"}}`, KeyTrackerKind},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.global(t, `{"repos":{"github.com/acme/rig":`+c.section+`}}`)
+			o := e.opts()
+			o.Remote = mixedRemote
+			_, err := Open(o)
+			if err == nil {
+				t.Fatal("used section: Open succeeded")
+			}
+			where := filepath.Join(e.home, ".rig", "config.json") + ` repos["github.com/acme/rig"]:`
+			if msg := err.Error(); !strings.Contains(msg, where) || !strings.Contains(msg, c.key) {
+				t.Errorf("err = %q, want %s and %s", msg, where, c.key)
+			}
+
+			for _, used := range []string{"github.com/Acme/rig", "github.com/ACME/rig"} {
+				e.global(t, `{"repos":{"github.com/acme/rig":`+c.section+`,"`+used+`":`+good+`}}`)
+				openRemote(t, e, mixedRemote)
+			}
+		})
+	}
+}
