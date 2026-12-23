@@ -17,10 +17,6 @@ const (
 	hooksStatusUsage = "usage: rig hooks status [--json] [--repo <dir>]"
 	hooksRetryUsage  = "usage: rig hooks retry <hook> [--repo <dir>]"
 	hooksSkipUsage   = "usage: rig hooks skip <hook> <event> [--repo <dir>]"
-
-	// runnerStale is how old a runner's last heartbeat may be before the
-	// runner is not counted as running.
-	runnerStale = 2 * time.Minute
 )
 
 // hookCtx is one queued hook's state file and lease directory.
@@ -140,6 +136,7 @@ func (a *app) hooksStatus(ctx context.Context, args []string) int {
 		return a.storeFail("hooks status", err)
 	}
 	out := []hookOut{}
+	machine := a.leaseMachine()
 	for _, i := range w.wf.QueuedHooks() {
 		h, _, err := a.queuedHook(ctx, w, w.wf.HookName(i))
 		if err != nil {
@@ -150,7 +147,7 @@ func (a *app) hooksStatus(ctx context.Context, args []string) int {
 			return a.fail("hooks status", "%v", err)
 		}
 		o := hookOut{Name: h.name, Runner: "none", Parked: []parkedOut{}}
-		holder, live, err := hookstate.Inspect(h.dir, h.name)
+		holder, live, err := hookstate.Inspect(h.dir, h.name, machine)
 		if err != nil {
 			return a.fail("hooks status", "%v", err)
 		}
@@ -318,7 +315,7 @@ func (a *app) hooksSkip(ctx context.Context, args []string) int {
 	if !ok {
 		return a.fail("hooks skip", "this store cannot list events across tasks")
 	}
-	lease, err := hookstate.Acquire(h.dir, h.name)
+	lease, err := hookstate.Acquire(h.dir, h.name, a.leaseMachine())
 	var held *hookstate.HeldError
 	if errors.As(err, &held) {
 		_, _ = fmt.Fprintf(a.stderr, "rig hooks skip: %s: %v; stop that runner first, it would undo the skip\n", h.name, held)

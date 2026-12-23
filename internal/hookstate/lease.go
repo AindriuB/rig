@@ -19,7 +19,13 @@ type Holder struct {
 	Start uint64    `json:"start"` // process start time, in the platform's own unit
 	Token string    `json:"token"`
 	Beat  time.Time `json:"beat"`
+	// Machine is the holder's machine id; empty when unknown.
+	Machine string `json:"machine,omitempty"`
 }
+
+// Stale is how old a heartbeat may be before its runner is not counted as
+// running.
+const Stale = 2 * time.Minute
 
 // HeldError reports that a live process holds the lease.
 type HeldError struct{ Holder Holder }
@@ -40,10 +46,22 @@ type Lease struct {
 
 func leasePath(dir, hook string) string { return filepath.Join(dir, hook+".lease") }
 
-// holderLive reports whether the process a lease names is still the one that
-// took it. A lease is never stale by age, only when that process is gone or
-// its pid now belongs to a process started at another time.
-func holderLive(h Holder) bool {
+// ownID is the optional machine id the functions below take.
+func ownID(machine []string) string {
+	if len(machine) == 0 {
+		return ""
+	}
+	return machine[0]
+}
+
+// holderLive judges the lease for a caller on machine. A pid means nothing on
+// another machine, so that holder is live while its beat is younger than Stale.
+// Otherwise, or when either id is unknown, a lease is never stale by age, only
+// when its process is gone or its pid belongs to one started at another time.
+func holderLive(h Holder, machine string) bool {
+	if h.Machine != "" && machine != "" && h.Machine != machine {
+		return time.Since(h.Beat) < Stale
+	}
 	start, alive, err := proc.StartTime(h.PID)
 	if err != nil {
 		return true // cannot tell: keep the lease rather than steal it
@@ -68,8 +86,10 @@ func readLease(path string) (*Holder, error) {
 
 // Acquire takes hook's lease in dir. If a live process holds it, it returns
 // a *HeldError naming the holder. A stale lease is taken over under a short
-// lock, so of any number of racing callers exactly one wins.
-func Acquire(dir, hook string) (*Lease, error) {
+// lock, so of any number of racing callers exactly one wins. machine is this
+// machine's id, recorded in the lease; leave it out when it cannot be read.
+func Acquire(dir, hook string, machine ...string) (*Lease, error) {
+	id := ownID(machine)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("acquire lease: %w", err)
 	}
@@ -81,7 +101,7 @@ func Acquire(dir, hook string) (*Lease, error) {
 	defer unlock()
 	if h, err := readLease(path); err != nil {
 		return nil, fmt.Errorf("acquire lease: %w", err)
-	} else if h != nil && holderLive(*h) {
+	} else if h != nil && holderLive(*h, id) {
 		return nil, &HeldError{Holder: *h}
 	}
 	pid := os.Getpid()
@@ -93,7 +113,7 @@ func Acquire(dir, hook string) (*Lease, error) {
 	if _, err := rand.Read(tok[:]); err != nil {
 		return nil, fmt.Errorf("acquire lease: %w", err)
 	}
-	l := &Lease{path: path, me: Holder{PID: pid, Start: start, Token: hex.EncodeToString(tok[:]), Beat: time.Now().UTC()}}
+	l := &Lease{path: path, me: Holder{PID: pid, Start: start, Token: hex.EncodeToString(tok[:]), Beat: time.Now().UTC(), Machine: id}}
 	if err := writeAtomic(path, l.me); err != nil {
 		return nil, fmt.Errorf("acquire lease: %w", err)
 	}
@@ -141,7 +161,7 @@ func (l *Lease) Release() error {
 
 // Beat returns the holder's last heartbeat and whether its process is live.
 // With no lease it returns the zero time and false.
-func Beat(dir, hook string) (time.Time, bool, error) {
+func Beat(dir, hook string, machine ...string) (time.Time, bool, error) {
 	path := leasePath(dir, hook)
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		return time.Time{}, false, nil
@@ -160,5 +180,5 @@ func Beat(dir, hook string) (time.Time, bool, error) {
 	if h == nil {
 		return time.Time{}, false, nil
 	}
-	return h.Beat, holderLive(*h), nil
+	return h.Beat, holderLive(*h, ownID(machine)), nil
 }

@@ -307,7 +307,9 @@ event.
   `rig hooks init <hook>` when you add the hook to save its place at once; see
   [Operating queued hooks](#operating-queued-hooks).
 - **Workflow filter.** A queued hook sees only the events of tasks in its own
-  workflow, and repository notes.
+  workflow, and repository notes. A task keeps the workflow name it was created
+  under, so after you rename a workflow its earlier tasks are not delivered; see
+  [The runner](#the-runner) for what rig prints.
 - **Payload and environment.** Standard input is `{"format": 1, "event": ...,
   "task": ...}` as `rig events --json` prints it, with no `effective`. The
   allowlisted environment and `RIG_*` variables are an inline hook's.
@@ -345,6 +347,20 @@ runner takes the lease over while an event's program is already running, that
 program can finish beside the new holder's delivery, but this runner writes
 nothing for it and delivers nothing further. Hooks are delivered in parallel,
 one worker per hook, each in its own order.
+
+On Unix, SIGHUP (a closed terminal) stops the runner as SIGINT and SIGTERM do:
+the running hook's process group is ended, the leases are released and the event
+stays undelivered. A runner started with SIGHUP ignored, as `nohup` does, keeps
+running.
+
+A lease records the id of the machine that took it, `~/.rig/machine-id`. A lease
+from this machine, or one that names no machine (an older rig wrote it), is held
+while the runner's process runs. A lease from another machine, such as a host
+and a devcontainer that share a repository, is held while its heartbeat is less
+than 2 minutes old, so after that runner dies another takes over within about 2
+minutes. When the id cannot be read, every lease is judged by the process. One
+limit: two environments that share one home folder share the id, so each judges
+the other's lease by a process id that means nothing to it.
 
 A one-shot run exits:
 
@@ -386,7 +402,24 @@ before the events you want delivered are written:
 rig task move: warning: queued hook <name> has not started and no runner, so these events will not be delivered; a runner started now begins at the newest events
 ```
 
-A runner counts as alive while its heartbeat is less than 2 minutes old.
+For the warning, a runner counts as alive while it holds the lease, by the rule
+above, and its heartbeat is less than 2 minutes old.
+
+A write to a task created under another workflow name prints neither line. For
+each queued hook that matches, with or without a runner, it prints this, where
+`old` is the task's workflow:
+
+```
+rig note add: warning: queued hook <name> does not deliver this task, because the task was created under workflow old
+```
+
+The runner passes over those events and says so on standard error, once per hook
+and run (with `--follow`, at the first pass that has any). The exit code and
+`--json` do not change:
+
+```
+rig hooks deliver: <name>: passed over 2 matching events of tasks created under another workflow: old
+```
 
 The first time a runner sees a `from: now` hook that has no saved place, and the
 feed already holds events the hook matches, it starts at the tips and prints
@@ -467,7 +500,7 @@ rig hooks init <hook> [--json] [--repo <dir>]
   `from: now` counts 0. A hook with parked events counts as started even with no
   saved place. `--json` prints `{"hooks": [...]}`, and each hook has
   `"pending": {"count": n, "oldest": "<RFC 3339>"}`, with `oldest` left out when
-  `count` is 0. Status reads only; it takes no lease and writes nothing.
+  `count` is 0. Status reads only; it takes no lease and changes no hook state.
 - **`rig hooks retry <hook>`** releases every event parked for that hook so the
   runner tries them again, with fresh attempts. It prints
   `<hook>: released <n> parked events`.

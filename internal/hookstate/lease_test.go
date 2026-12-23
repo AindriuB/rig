@@ -196,3 +196,37 @@ func TestUnparsableLeaseIsStale(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Another machine's lease is judged by its beat alone, whatever its pid.
+func TestAuditC4OtherMachineJudgedByBeat(t *testing.T) {
+	for name, start := range map[string]uint64{"pid runs here": ownStart(t), "pid does not": ownStart(t) + 1} {
+		dir := t.TempDir()
+		h := Holder{PID: os.Getpid(), Start: start, Token: "x", Machine: "there", Beat: time.Now().Add(-Stale + 10*time.Second)}
+		writeLease(t, dir, "chat", h)
+		var he *HeldError
+		if _, err := Acquire(dir, "chat", "here"); !errors.As(err, &he) {
+			t.Fatalf("%s: fresh beat: %v", name, err)
+		}
+		h.Beat = time.Now().Add(-Stale)
+		writeLease(t, dir, "chat", h)
+		if _, live, err := Inspect(dir, "chat", "here"); err != nil || live {
+			t.Fatalf("%s: stale beat: live %v %v", name, live, err)
+		}
+		if _, err := Acquire(dir, "chat", "here"); err != nil {
+			t.Fatalf("%s: stale beat: %v", name, err)
+		}
+		if got, _, _ := Inspect(dir, "chat", "here"); got == nil || got.Machine != "here" {
+			t.Fatalf("%s: new lease %+v", name, got)
+		}
+	}
+}
+
+// An older rig's lease names no machine: its process decides, however old the beat.
+func TestAuditC4LeaseWithNoMachineJudgedByProcess(t *testing.T) {
+	dir := t.TempDir()
+	writeLease(t, dir, "chat", Holder{PID: os.Getpid(), Start: ownStart(t), Token: "x", Beat: time.Now().Add(-time.Hour)})
+	var he *HeldError
+	if _, err := Acquire(dir, "chat", "here"); !errors.As(err, &he) {
+		t.Fatalf("err %v", err)
+	}
+}

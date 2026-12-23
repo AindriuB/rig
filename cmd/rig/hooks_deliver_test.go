@@ -1383,7 +1383,10 @@ func TestAuditC3IgnoredSighupKeepsRunning(t *testing.T) {
 	}
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			t.Errorf("exit on SIGTERM: %v", err)
+		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("did not exit on SIGTERM")
 	}

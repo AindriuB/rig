@@ -3,8 +3,8 @@ package hookstate
 import "os"
 
 // Inspect returns hook's lease holder and whether its process is live. With
-// no lease it returns nil and false.
-func Inspect(dir, hook string) (*Holder, bool, error) {
+// no lease it returns nil and false. machine is as for Acquire.
+func Inspect(dir, hook string, machine ...string) (*Holder, bool, error) {
 	path := leasePath(dir, hook)
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		return nil, false, nil
@@ -18,5 +18,5 @@ func Inspect(dir, hook string) (*Holder, bool, error) {
 	if err != nil || h == nil {
 		return nil, false, err
 	}
-	return h, holderLive(*h), nil
+	return h, holderLive(*h, ownID(machine)), nil
 }

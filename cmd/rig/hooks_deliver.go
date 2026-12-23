@@ -5,11 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/AindriuB/rig/internal/claim"
+	"github.com/AindriuB/rig/internal/config"
 	"github.com/AindriuB/rig/internal/hookstate"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/gitref"
@@ -59,6 +66,20 @@ func retryWait(n int) time.Duration {
 	return min(d, deliverWaitCap)
 }
 
+// leaseMachine is this machine's id for hook leases, or "" when it cannot be
+// read: leases are then judged by their process alone.
+func (a *app) leaseMachine() string {
+	home, err := a.homeDir()
+	if err != nil {
+		return ""
+	}
+	id, err := claim.MachineID(filepath.Join(home, config.Dir))
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
 // hooksDeliver runs the workflow's queued hooks: each gets every event it
 // matches at least once, in order within a task. One pass, or with --follow
 // a pass every second until interrupted.
@@ -68,6 +89,13 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 	pos, err := fs.parse(args)
 	if err != nil || len(pos) > 0 || (*follow && *asJSON) {
 		return a.fail("hooks deliver", "%s", hooksDeliverUsage)
+	}
+	// A closed terminal must cancel the run, which ends the hook's process
+	// group. Notify would undo nohup's ignore, so leave an ignored SIGHUP be.
+	if !signal.Ignored(syscall.SIGHUP) {
+		var stopHup context.CancelFunc
+		ctx, stopHup = signal.NotifyContext(ctx, syscall.SIGHUP)
+		defer stopHup()
 	}
 	// The runner's own reads need no hooks, and it never runs inline hooks.
 	w, err := a.openWorkPlain(ctx, *repoFlag, true)
@@ -88,7 +116,8 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 		root = filepath.FromSlash(wts[0].Path)
 	}
 	d := &deliverer{a: a, wf: w.wf, feeder: feeder, common: common, runner: deliverRunner(root),
-		leases: map[string]*hookstate.Lease{}, lost: map[string]bool{}, heldBy: map[string]bool{},
+		machine: a.leaseMachine(),
+		leases:  map[string]*hookstate.Lease{}, lost: map[string]bool{}, heldBy: map[string]bool{},
 		held: map[string]map[string]bool{}, errSeen: map[string]string{}}
 	stop := make(chan struct{})
 	beat := make(chan struct{})
@@ -182,6 +211,8 @@ type deliverer struct {
 	feeder store.Feeder
 	common string
 	runner workflow.Runner
+	// machine is this machine's id, or "".
+	machine string
 
 	// Lock order: the hook state lock, then mu, then a lease's lock. Never
 	// take the state lock, or call logf, while holding mu.
@@ -195,6 +226,7 @@ type deliverer struct {
 	// What the current pass parked or skipped, for the exit code and --json.
 	parkedNow, skippedNow []deliverItem
 	warnedStart           map[string]bool // hooks whose from: now warning is printed
+	warnedForeign         map[string]bool // hooks whose other-workflow count is printed
 }
 
 // errLeaseLost ends a hook's pass: its lease was taken over, so nothing more
@@ -453,7 +485,7 @@ func (d *deliverer) lease(dir, name string) (bool, error) {
 	if have {
 		return true, nil
 	}
-	l, err := hookstate.Acquire(dir, name)
+	l, err := hookstate.Acquire(dir, name, d.machine)
 	var held *hookstate.HeldError
 	if errors.As(err, &held) {
 		d.mu.Lock()
@@ -542,6 +574,8 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 			dirty = true
 		}
 	}
+	passed := map[string]int{} // matching events of other workflows, by name
+	defer d.warnForeign(name, passed)
 	for _, g := range groups {
 		old, seen := cur.Logs[g.name]
 		base := 0
@@ -559,6 +593,8 @@ func (d *deliverer) deliverHook(ctx context.Context, i int, name string, h workf
 			}
 			out := d.deliver(ctx, i, it)
 			switch out.kind {
+			case outForeign:
+				passed[it.Task.Workflow.Name]++
 			case outDropped:
 				d.mu.Lock()
 				d.skippedNow = append(d.skippedNow, d.item(name, it, out))
@@ -691,6 +727,29 @@ func (d *deliverer) park(name, path, key, id string, attempts int, reason string
 	})
 }
 
+// warnForeign says, once per hook and run, how many matching events a pass
+// passed over because their tasks belong to another workflow.
+func (d *deliverer) warnForeign(hook string, passed map[string]int) {
+	if len(passed) == 0 {
+		return
+	}
+	d.mu.Lock()
+	said := d.warnedForeign[hook]
+	if d.warnedForeign == nil {
+		d.warnedForeign = map[string]bool{}
+	}
+	d.warnedForeign[hook] = true
+	d.mu.Unlock()
+	if said {
+		return
+	}
+	n := 0
+	for _, c := range passed {
+		n += c
+	}
+	d.logf("%s: passed over %d matching events of tasks created under another workflow: %s", hook, n, strings.Join(slices.Sorted(maps.Keys(passed)), ", "))
+}
+
 // warnHeld says once when a log becomes held and once when it is released.
 func (d *deliverer) warnHeld(hook string, held []store.HeldLog) {
 	now := map[string]bool{}
@@ -717,7 +776,8 @@ type outKind int
 
 const (
 	outDelivered outKind = iota
-	outSkipped           // no run needed: another workflow, or no selector matched
+	outSkipped           // no run needed: no selector matched
+	outForeign           // no run: matched, but the task is another workflow's
 	outParked
 	outAborted // the runner was interrupted
 	outDropped // skipped for a cause that repeats on every try: depth or selector
@@ -733,10 +793,13 @@ type outcome struct {
 // deliver runs hook i for one event, with retries.
 func (d *deliverer) deliver(ctx context.Context, i int, it store.FeedItem) outcome {
 	name := d.wf.HookName(i)
+	ev := it.Event
 	if it.Task != nil && it.Task.Workflow.Name != d.wf.Name {
+		if m, err := d.wf.QueuedMatches(i, ev); err == nil && m {
+			return outcome{kind: outForeign}
+		}
 		return outcome{kind: outSkipped}
 	}
-	ev := it.Event
 	match, err := d.wf.QueuedMatches(i, ev)
 	if err != nil {
 		return outcome{kind: outDropped, reason: err.Error()}
