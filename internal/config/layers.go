@@ -104,6 +104,18 @@ func Open(o Options) (*Layers, error) {
 		if err != nil {
 			return nil, err
 		}
+		// A section under the name rig used for an unclear address must not be
+		// skipped in silence: it may narrow push.prefixes.
+		if l.RemoteUnclear() {
+			old, _ := splitRemote(strings.TrimSpace(o.Remote))
+			for name := range repos {
+				if old != "" && strings.EqualFold(name, old) {
+					return nil, fmt.Errorf("%s: a section of repos is named after origin's address, which is unclear "+
+						"and may hold a password or token, so neither is shown; "+
+						"correct the address of origin or delete that section", l.globalPath)
+				}
+			}
+		}
 		delete(raw, "repos")
 		var twice []string
 		if l.global, _, twice, err = flattenFile(l.globalPath, raw, nil); err != nil {
@@ -198,6 +210,10 @@ func quoteAll(names []string) string {
 
 // RepoKey is this repository's key in the global file, "" if it has none.
 func (l *Layers) RepoKey() string { return l.repoKey }
+
+// RemoteUnclear reports that the origin remote may hold a secret where its
+// host or path should be, so nothing may be taken from it.
+func (l *Layers) RemoteUnclear() bool { return errors.Is(l.remoteErr, errRemoteUnclear) }
 
 // order is where key is looked up, highest precedence first.
 func order(key string) []string {
@@ -396,6 +412,9 @@ func reposOf(path string, raw map[string]any) (map[string]map[string]any, error)
 	for k, v := range m {
 		section, ok := v.(map[string]any)
 		if !ok {
+			if strings.ContainsAny(k, "@?") {
+				return nil, fmt.Errorf("%s: a section of repos, not named here as it may hold a password or token, must be an object", path)
+			}
 			return nil, fmt.Errorf("%s: repos[%q] must be an object", path, k)
 		}
 		out[k] = section
