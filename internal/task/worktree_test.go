@@ -92,7 +92,8 @@ func TestDeleteMergedKeepsWhatIsNotSafeToDelete(t *testing.T) {
 }
 
 // A bare layout's main worktree is the one on the default branch, if its folder
-// is still there; a detached one never counts.
+// is still there. A detached one never counts: finish would switch it to the
+// default branch.
 func TestMainWorktreeInABareLayout(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -100,6 +101,7 @@ func TestMainWorktreeInABareLayout(t *testing.T) {
 	sh(t, root, "init", "-q", "--bare", "-b", "main", bare)
 	sh(t, bare, "worktree", "add", "-q", "--orphan", "-b", "main", wt)
 	sh(t, wt, "commit", "-q", "--allow-empty", "-m", "first")
+	sh(t, bare, "worktree", "add", "-q", "--detach", filepath.Join(root, "detached"), "main")
 	find := func() (string, string) {
 		t.Helper()
 		wts, err := git.Repo{Dir: bare}.Worktrees(ctx)

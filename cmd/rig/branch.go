@@ -127,17 +127,17 @@ func findTaskFile(ctx context.Context, repo git.Repo, match func(name string) bo
 	if len(wts) == 0 {
 		return "", false, false, nil
 	}
-	main, _, err := task.MainWorktree(ctx, wts)
-	if err != nil {
-		return "", false, false, err
-	}
+	// A failed lookup must not stop rig push; task start has reported it
+	// before it gets here.
+	main, _, _ := task.MainWorktree(ctx, wts)
+	first := filepath.FromSlash(wts[0].Path)
 	if main == "" {
-		main = filepath.FromSlash(wts[0].Path) // bare, with no main worktree
+		main = first // bare, with no main worktree
 	}
 	if p, ok := taskFileIn(main, match); ok {
 		return p, false, true, nil
 	}
-	if ws, ok := workspaceMain(ctx, main); ok {
+	if ws, ok := workspaceMain(ctx, first); ok {
 		if p, ok := taskFileIn(ws, match); ok {
 			return p, true, true, nil
 		}
@@ -160,7 +160,9 @@ func taskFileIn(root string, match func(name string) bool) (string, bool) {
 }
 
 // workspaceMain is the main checkout of the nearest git repository enclosing
-// top, the code repository's main checkout, or false when there is none.
+// top, or false when there is none. top is the first worktree git lists: the
+// main checkout, or the bare directory, so that worktrees inside it do not
+// stop the walk at the code repository itself.
 // git does the walk up from top's parent and stops at the first repository.
 func workspaceMain(ctx context.Context, top string) (string, bool) {
 	parent := filepath.Dir(filepath.Clean(top))

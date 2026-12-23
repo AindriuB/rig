@@ -45,7 +45,21 @@ func MainWorktree(ctx context.Context, wts []git.Worktree) (dir, branch string, 
 	if !wts[0].Bare {
 		return first, "", nil
 	}
-	branch, err = MergeBase(ctx, git.Repo{Dir: first})
+	// git refuses to work from a bare directory under
+	// safe.bareRepository=explicit, so ask from a linked worktree.
+	at := first
+	for _, w := range wts[1:] {
+		p := filepath.FromSlash(w.Path)
+		if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+			at = p
+			break
+		}
+	}
+	branch, err = git.Repo{Dir: at}.DefaultBranch(ctx)
+	if err == nil && branch == "" {
+		// Only the bare HEAD answers this: a linked worktree has its own.
+		branch, err = git.Repo{Dir: first}.HeadBranch(ctx)
+	}
 	if err != nil || branch == "" {
 		return "", "", err
 	}

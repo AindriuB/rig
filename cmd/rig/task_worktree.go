@@ -278,8 +278,10 @@ func (a *app) specFile(ctx context.Context, repo git.Repo, spec string) (string,
 		return "", false
 	}
 	roots := []string{repo.Dir}
-	if ws, ok := workspaceMain(ctx, repo.Dir); ok {
-		roots = append(roots, ws)
+	if wts, err := repo.Worktrees(ctx); err == nil && len(wts) > 0 {
+		if ws, ok := workspaceMain(ctx, filepath.FromSlash(wts[0].Path)); ok {
+			roots = append(roots, ws)
+		}
 	}
 	for _, r := range roots {
 		p := filepath.Join(r, filepath.FromSlash(spec))

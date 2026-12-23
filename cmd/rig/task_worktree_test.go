@@ -1452,3 +1452,66 @@ func TestAuditF5FinishNeverTakesTheMainWorktree(t *testing.T) {
 		t.Fatalf("a refusal changed the repository:\n%s", got)
 	}
 }
+
+// The worktrees may sit inside the bare directory: the workspace that encloses
+// the repository is still the one the task files come from.
+func TestAuditF5WorkspaceAroundABareDirectory(t *testing.T) {
+	isolate(t)
+	src, _ := newRepo(t)
+	ws := filepath.Join(filepath.Dir(src), "ws")
+	bare := filepath.Join(ws, "code.git")
+	main, other := filepath.Join(bare, "main"), filepath.Join(bare, "other")
+	gitc(t, filepath.Dir(src), "init", "-q", "-b", "main", ws)
+	gitc(t, ws, "clone", "-q", "--bare", src, bare)
+	gitc(t, bare, "worktree", "add", "-q", main, "main")
+	gitc(t, bare, "worktree", "add", "-q", "-b", "other", other)
+	writeTask(t, ws, "08-bar.md")
+
+	spec := "docs/plan/tasks/08-bar.md"
+	if p, ok := (&app{}).specFile(ctx, git.Repo{Dir: main}, spec); !ok || p != taskPath(ws, "08-bar") {
+		t.Fatalf("specFile = %q, %v", p, ok)
+	}
+	r := rig(t, other, nil, nil, "task", "start", "08-bar")
+	if r.code != 0 || !strings.Contains(r.out, "enforced from "+filepath.ToSlash(taskPath(ws, "08-bar"))+"\n") {
+		t.Fatalf("start: %+v", r)
+	}
+	if r := rig(t, other, nil, nil, "push", "08-bar"); r.code != 0 {
+		t.Fatalf("push: %+v", r)
+	}
+}
+
+// explicitBare makes git refuse to work from inside a bare directory, through a
+// global config file that only this test reads.
+func explicitBare(t *testing.T) {
+	t.Helper()
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	mustWrite(t, cfg, "[safe]\n\tbareRepository = explicit\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+}
+
+func TestAuditF5ExplicitBareRepository(t *testing.T) {
+	bare, main, other := bareLayout(t)
+	_, sha := bareTask(t, bare, main)
+	explicitBare(t)
+
+	if r := rig(t, other, nil, nil, "push", "08-bar"); r.code != 0 {
+		t.Fatalf("push: %+v", r)
+	}
+	if r := rig(t, other, nil, nil, "task", "finish", "08-bar", "--sha", sha); r.code != 0 {
+		t.Fatalf("finish: %+v", r)
+	}
+}
+
+// With no default branch only the bare HEAD names one, and git will not read
+// it here. rig push worked without it, so it still does.
+func TestAuditF5PushWhenTheMainWorktreeLookupFails(t *testing.T) {
+	bare, main, other := bareLayout(t)
+	bareTask(t, bare, main)
+	gitc(t, main, "branch", "-m", "main", "dev")
+	gitc(t, bare, "symbolic-ref", "HEAD", "refs/heads/dev")
+	explicitBare(t)
+
+	if r := rig(t, other, nil, nil, "push", "08"); r.code != 0 {
+		t.Fatalf("push: %+v", r)
+	}
+}
