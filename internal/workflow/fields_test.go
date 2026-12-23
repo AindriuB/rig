@@ -99,3 +99,30 @@ func TestParseFieldValueAuditF1KeepsCommas(t *testing.T) {
 		}
 	}
 }
+
+func TestPlainPathItemCommaWarning(t *testing.T) {
+	cases := []struct {
+		typ, raw, item string
+	}{
+		{TypePaths, " a/**,b/** ", "a/**,b/**"},
+		{TypePaths, `["a,b"]`, ""},
+		{TypePaths, " \n [\n\"a\"\n] ", ""},
+		{TypePaths, "  ", ""},
+		{TypeList, "a,b", ""},
+		{TypeTasks, "a,b", ""},
+	}
+	for _, c := range cases {
+		if item, ok := PlainPathItem(Field{Type: c.typ}, c.raw); item != c.item || ok != (c.item != "") {
+			t.Errorf("PlainPathItem(%s, %q) = %q, %v, want %q", c.typ, c.raw, item, ok, c.item)
+		}
+	}
+}
+
+// Several lines stay one item; blank lines around one line do not count.
+func TestPlainPathItemLinesCommaWarning(t *testing.T) {
+	for raw, want := range map[string]string{"a\n\nb": "a\n\nb", "\n\n a \n\n": "a"} {
+		if item, ok := PlainPathItem(Field{Type: TypePaths}, raw); !ok || item != want {
+			t.Errorf("PlainPathItem(paths, %q) = %q, %v, want %q", raw, item, ok, want)
+		}
+	}
+}

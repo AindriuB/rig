@@ -67,6 +67,10 @@ func (a *app) taskNewFrom(ctx context.Context, repo, from, state, slug string, r
 	for _, warn := range item.Warnings {
 		_, _ = fmt.Fprintf(a.stderr, "rig %s: warning: %s\n", cmd, warn)
 	}
+	// An issue already linked took no value.
+	if !item.Existing {
+		a.warnPaths(ctx, cmd, w, fieldValues(w.wf.Fields, rawFields), false)
+	}
 	return a.printTask(ctx, cmd, w, item.Task, asJSON)
 }
 
