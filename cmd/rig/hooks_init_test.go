@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/AindriuB/rig/internal/hookstate"
 )
 
 const inlineHook = `{"name":"inl","on":"kind:*","run":["hook-prog","{short}"]}`
@@ -83,5 +87,39 @@ func TestHooksInitUnknownOrInlineHook(t *testing.T) {
 	}
 	if _, err := os.Stat(e.statePath()); !os.IsNotExist(err) {
 		t.Fatalf("state file written: %v", err)
+	}
+}
+
+// AC7 (task 149)
+func TestBlockedStderrHooksInitHoldsNoStateLock(t *testing.T) {
+	e := newDeliverEnv(t, queuedHook)
+	e.newTask("a")
+	gitc(t, e.repo, "update-ref", strayRef, gitc(t, e.repo, "rev-parse", "HEAD"))
+	w := newBlockedWriter()
+	var out bytes.Buffer
+	_, done := e.start(w, e.app(&out, w), "hooks", "init", "q")
+	await(t, w.entered, "the damaged log to be named")
+	locked := make(chan error, 1)
+	go func() {
+		locked <- hookstate.Update(e.statePath(), func(*hookstate.State) error { return nil })
+	}()
+	select {
+	case err := <-locked:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		w.free()
+		<-locked
+		t.Fatal("init holds the state lock while stderr is blocked")
+	}
+	w.free()
+	select {
+	case code := <-done:
+		if code != 0 || out.String() != "q: cursor set at the current tips\n" || !strings.Contains(w.out.String(), strayRef) {
+			t.Fatalf("exit %d, out %q, stderr %q", code, out.String(), w.out.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("did not return")
 	}
 }
