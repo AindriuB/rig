@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/memstore"
 	"github.com/AindriuB/rig/internal/workflow"
@@ -424,4 +426,17 @@ func TestMoveShaEdgeAmbiguousRefused(t *testing.T) {
 	if got, err := m.st.Task(ctx, m.task.ID); err != nil || got.State != "second" || got.Shas["gated"] != "" {
 		t.Errorf("task %+v, %v; want nothing recorded", got, err)
 	}
+}
+
+// The check fails while git still resolves the text to no commit.
+func TestMoveShaEdgeAmbiguousCheckFails(t *testing.T) {
+	check := commitsWithPrefix
+	t.Cleanup(func() { commitsWithPrefix = check })
+	commitsWithPrefix = func(git.Repo, context.Context, string) ([]string, error) {
+		return nil, errors.New("boom")
+	}
+	repo, ids := ambiguousRepo(t, true)
+	m := newShaMoves(t, repo)
+	m.moves("first", ids[0], ids[0], false)
+	m.warns("gated", "d0bc", ids[0], fmt.Sprintf("rig task move: warning: --sha \"d0bc\" may fit more than one commit (boom); recorded as %s, the one already recorded on the task\n", ids[0]))
 }
