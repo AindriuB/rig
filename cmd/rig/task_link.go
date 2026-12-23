@@ -202,13 +202,14 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 		URL: data.URL, Type: data.Type, Owned: data.Owned, ParentKey: data.ParentKey}
 	var warns []string
 	var lost []replacedField
-	after, err := w.st.Update(ctx, t.ID, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
+	after, _, err := w.st.UpdateLog(ctx, t.ID, func(cur store.Task, _ []store.Finding, log []store.Event) ([]store.Event, error) {
 		var evs []store.Event
 		warns, lost = nil, []replacedField{}
 		owned := data.Owned
 		// Already linked to this very issue: no link event, only the refresh,
 		// planned from the link's stored owned list.
-		if _, same := store.Linked(link, []store.Task{cur}); !same {
+		_, same := store.Linked(link, []store.Task{cur})
+		if !same {
 			ev, err := store.NewEvent(store.KindExternal, data)
 			if err != nil {
 				return nil, err
@@ -235,8 +236,10 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 		} else {
 			lost = append(lost, plan.replaced...)
 		}
-		if cur.External.ParentKey != "" && cur.Parent == "" {
-			id, warn := parentFor(cur, cur.External.ParentKey, tasks)
+		// The issue's parent as it is now, not the link's stored key. A new
+		// link forgets an earlier clear.
+		if data.ParentKey != "" && cur.Parent == "" && !(same && parentCleared(log)) {
+			id, warn := parentFor(cur, data.ParentKey, tasks)
 			if warn != "" {
 				warns = append(warns, warn)
 			}

@@ -599,12 +599,31 @@ func parentFor(t store.Task, parentKey string, tasks []store.Task) (string, stri
 	return pt.ID, ""
 }
 
+// parentCleared reports whether the latest parent event since the latest link
+// event is an empty one: the user cleared the parent, and it stays cleared.
+func parentCleared(log []store.Event) bool {
+	for i := len(log) - 1; i >= 0; i-- {
+		switch log[i].Kind {
+		case store.KindExternal:
+			return false
+		case store.KindParent:
+			var d store.ParentData
+			return json.Unmarshal(log[i].Data, &d) == nil && d.Task == ""
+		}
+	}
+	return false
+}
+
 // resolveParent links t to the task for the issue parentKey, once that parent
 // is in the store. A parent that would make a cycle is a warning, and no
-// parent is set. With dry it writes nothing. It adds "parent" to res.Changed
+// parent is set. A parent the user cleared is left alone. With dry it writes nothing. It adds "parent" to res.Changed
 // when the parent is, or would be, set.
 func (a *app) resolveParent(ctx context.Context, w *work, t store.Task, parentKey string, dry bool, res *refreshTask) error {
 	ext := t.External
+	log, err := w.st.Events(ctx, t.ID)
+	if err != nil || parentCleared(log) {
+		return err
+	}
 	find := func(tasks []store.Task) (string, string) { return parentFor(t, parentKey, tasks) }
 	tasks, err := w.st.Tasks(ctx, store.TaskFilter{})
 	if err != nil {
@@ -619,8 +638,8 @@ func (a *app) resolveParent(ctx context.Context, w *work, t store.Task, parentKe
 	}
 	if !dry {
 		var applied bool
-		_, err = w.st.Update(ctx, t.ID, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
-			if cur.Parent != "" || cur.External == nil || cur.External.Kind != ext.Kind || !strings.EqualFold(cur.External.Key, ext.Key) {
+		_, _, err = w.st.UpdateLog(ctx, t.ID, func(cur store.Task, _ []store.Finding, log []store.Event) ([]store.Event, error) {
+			if cur.Parent != "" || parentCleared(log) || cur.External == nil || cur.External.Kind != ext.Kind || !strings.EqualFold(cur.External.Key, ext.Key) {
 				return nil, nil
 			}
 			all, err := w.st.Tasks(ctx, store.TaskFilter{})
