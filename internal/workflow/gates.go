@@ -237,8 +237,9 @@ func abbreviates(short, full string) bool {
 	if len(full) != 40 && len(full) != 64 || strings.Trim(full, "0123456789abcdef") != "" {
 		return false
 	}
-	// 4 is the shortest abbreviation git resolves.
-	return len(short) >= 4 && (len(short) < 40 || len(short) == len(full)) &&
+	// 4 is the shortest abbreviation git resolves; 40 characters are a full
+	// SHA-1 id, never an abbreviation of a SHA-256 one.
+	return len(short) >= 4 && (len(short) != 40 || len(full) == 40) &&
 		strings.HasPrefix(full, strings.ToLower(short))
 }
 

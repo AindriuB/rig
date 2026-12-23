@@ -304,3 +304,32 @@ func TestShaIsAuditA3Abbreviated(t *testing.T) {
 		})
 	}
 }
+
+// A SHA-256 repository has abbreviations longer than a full SHA-1 id, but 40
+// characters are always read as a SHA-1 id.
+func TestMoveShaEdgeShaIs(t *testing.T) {
+	w := fixture(t)
+	full := strings.Repeat("abc12345", 8)
+	for name, tc := range map[string]struct {
+		recorded, given string
+		ok              bool
+	}{
+		"39 characters":       {full[:39], full, true},
+		"41 characters":       {full[:41], full, true},
+		"63 characters upper": {strings.ToUpper(full[:63]), full, true},
+		"40 of 64":            {full[:40], full, false},
+		"40 of 64 upper":      {strings.ToUpper(full[:40]), full, false},
+		"41, other commit":    {full[:40] + "0", full, false},
+		"different full ids":  {full[:63] + "0", full, false},
+		"64 against 40":       {full, full[:40], false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := Transition{From: []string{"pr_open"}, To: "merged", Gates: []Gate{{Kind: GateShaIs, State: "verified"}}}
+			task := store.Task{Short: "t-main", State: "pr_open", Shas: map[string]string{"verified": tc.recorded}}
+			got := w.Check(ctx, Env{}, task, nil, tr, Args{Sha: tc.given})
+			if len(got) != 1 || got[0].OK != tc.ok {
+				t.Errorf("%+v, want ok=%v", got, tc.ok)
+			}
+		})
+	}
+}

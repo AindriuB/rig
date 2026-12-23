@@ -223,7 +223,7 @@ func (w *work) moveOnce(ctx context.Context, ref, to string, args workflow.Args)
 	// The gates and the record both take the full id.
 	var warnings []string
 	if tr.Takes == workflow.TakesSha && args.Sha != "" && !task.FullCommitID(args.Sha) {
-		if full, ok := w.fullCommit(ctx, args.Sha); ok {
+		if full, ok := w.fullCommit(ctx, t, args.Sha); ok {
 			args.Sha = full
 		} else {
 			warnings = append(warnings, fmt.Sprintf("--sha %q is not a full commit id; recorded as given", args.Sha))
@@ -295,16 +295,34 @@ func (w *work) moveOnce(ctx context.Context, ref, to string, args workflow.Args)
 	return moveResult{view: w.wf.View(after, head), gates: gates, hookErrors: hookErrs, warnings: warnings}, nil
 }
 
-// fullCommit returns the full id of the one commit the hex id abbrev names.
+// fullCommit returns the full id of the one commit that text abbreviates, or
+// spells in another case. git resolves text as typed, so a ref of that name
+// wins. When git finds no commit, the one id recorded on t that fits is meant.
 // HEAD and branch names are not resolved: they name the caller's checkout.
-func (w *work) fullCommit(ctx context.Context, abbrev string) (string, bool) {
-	abbrev = strings.ToLower(abbrev)
-	if strings.Trim(abbrev, "0123456789abcdef") != "" {
+func (w *work) fullCommit(ctx context.Context, t store.Task, text string) (string, bool) {
+	prefix := strings.ToLower(text)
+	// 4 is the shortest abbreviation git resolves.
+	if len(prefix) < 4 || strings.Trim(prefix, "0123456789abcdef") != "" {
 		return "", false
 	}
-	// The prefix check rejects a ref whose name looks like an id.
-	oid, ok, err := w.repo.CommitOf(ctx, abbrev)
-	if err != nil || !ok || !strings.HasPrefix(oid, abbrev) {
+	oid, ok, err := w.repo.CommitOf(ctx, text)
+	if err != nil {
+		return "", false
+	}
+	if !ok {
+		for _, sha := range t.Shas {
+			if !task.FullCommitID(sha) || !strings.HasPrefix(sha, prefix) || sha == oid {
+				continue
+			}
+			if oid != "" {
+				return "", false
+			}
+			oid = sha
+		}
+	}
+	// 40 characters are a full SHA-1 id, never an abbreviation. The prefix
+	// check rejects a ref whose name looks like an id.
+	if oid == "" || len(prefix) == 40 && len(oid) != 40 || !strings.HasPrefix(oid, prefix) {
 		return "", false
 	}
 	return oid, true
