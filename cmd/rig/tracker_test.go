@@ -1287,6 +1287,74 @@ func TestAuditD3ClearedParentStaysCleared(t *testing.T) {
 	}
 }
 
+// AC9: a clear made before the latest link event no longer counts on refresh.
+func TestAuditD3ClearBeforeLinkIsForgottenOnRefresh(t *testing.T) {
+	e, s, child, _, _ := parentEnv(t)
+	if code := e.run("task", "parent", child, "none"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	four := issue("4", "Four")
+	four.Parent = &tracker.IssueRef{Key: "9"}
+	s.issues["4"], s.issues["9"] = four, issue("9", "Nine")
+	if code := e.run("task", "link", child, "4"); code != 0 || e.parentOf(child) != "" {
+		t.Fatalf("link: exit %d, parent %q: %s", code, e.parentOf(child), e.err.String())
+	}
+	var out pulled
+	e.out.Reset()
+	if code := e.json(&out, "tracker", "pull", "9"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	nine, err := e.st().Task(ctx, out.Items[0].Task.Short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.refreshParent(child)
+	if got := e.parentOf(child); got != nine.ID {
+		t.Fatalf("parent %q, want the task %s", got, nine.Short)
+	}
+}
+
+// relinking runs relink while the refresh is reading the issue key.
+type relinking struct {
+	tracker.Tracker
+	key    string
+	relink func()
+}
+
+func (r *relinking) Issue(ctx context.Context, k string) (tracker.Issue, error) {
+	if k == r.key && r.relink != nil {
+		f := r.relink
+		r.relink = nil
+		f()
+	}
+	return r.Tracker.Issue(ctx, k)
+}
+
+// A task linked to another issue mid-refresh does not get the old issue's parent.
+func TestAuditD3RefreshRelinkedMidReadSetsNoParent(t *testing.T) {
+	e, s, _, _, three := parentEnv(t)
+	is := s.issues["3"]
+	is.Parent = &tracker.IssueRef{Key: "1"}
+	s.issues["3"], s.issues["5"] = is, issue("5", "Three")
+	r := &relinking{Tracker: s, key: "3"}
+	r.relink = func() {
+		if code := e.run("task", "link", three, "5"); code != 0 {
+			t.Fatal(e.err.String())
+		}
+		e.out.Reset()
+	}
+	e.tr = r
+
+	got := e.refreshParent(three).Tasks[0]
+	if slices.Contains(got.Changed, "parent") || e.parentOf(three) != "" {
+		t.Fatalf("%+v, parent %q", got, e.parentOf(three))
+	}
+	task, err := e.st().Task(ctx, three)
+	if err != nil || task.External.Key != "5" {
+		t.Fatalf("the relink to 5 did not happen: %v", err)
+	}
+}
+
 // AC5: a parent task linked to another tracker project gets no warning.
 func TestAuditD3NoWarningForOtherProjectParent(t *testing.T) {
 	e, _, child, _, _ := parentEnv(t)
