@@ -18,7 +18,7 @@ func TestPushReasonChoosesLines(t *testing.T) {
 		{"missing repository", "fatal: '/x' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n",
 			"fatal: '/x' does not appear to be a git repository\nfatal: Could not read from remote repository."},
 		{"rejected", "To /x\n ! [rejected]        task/x -> task/x (fetch first)\nerror: failed to push some refs to '/x'\nhint: Updates were rejected\r\nhint: more\n",
-			" ! [rejected]        task/x -> task/x (fetch first)"},
+			"! [rejected]        task/x -> task/x (fetch first)"},
 		{"only the summary", "error: failed to push some refs to '/x'\n", "error: failed to push some refs to '/x'"},
 		{"To without a ref line, and a carriage return", "To /x\rsomething new\n", "To /x\nsomething new"},
 		{"nothing", "\n\n", ""},

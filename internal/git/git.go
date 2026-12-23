@@ -457,6 +457,8 @@ func failureLines(out string, urls []string) []string {
 		case strings.HasPrefix(l, "To ") && strings.HasPrefix(next, " ! ["):
 		case strings.HasPrefix(l, "error: failed to push some refs to "):
 			summary = append(summary, l)
+		case strings.HasPrefix(l, " ! ["):
+			lines = append(lines, l[1:]) // git pads its ref status by one
 		default:
 			lines = append(lines, l)
 		}
