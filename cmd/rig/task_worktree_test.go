@@ -1633,6 +1633,83 @@ func auditACloneWhereTheMainWorktreeWas(t *testing.T, setting func()) {
 	}
 }
 
+// The folder where the main worktree was is still listed there, on main, but git
+// run in it answers for something else.
+func TestAuditF5AStaleRecordOfTheMainWorktree(t *testing.T) {
+	empty := func(t *testing.T, _, main string) {
+		t.Helper()
+		if err := os.Mkdir(main, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, bare, main string // below the workspace
+		replace          func(t *testing.T, bare, main string)
+	}{
+		{"empty folder in the bare directory", "code.git", "code.git/main", empty},
+		{"empty folder beside a bare .git", "proj/.git", "proj/main", empty},
+		{"empty folder in another worktree", "code.git", "code.git/other/main", empty},
+		{"a worktree on another branch moved there", "code.git", "code.git/main", func(t *testing.T, bare, main string) {
+			t.Helper()
+			x := filepath.Join(filepath.Dir(bare), "x")
+			gitc(t, bare, "worktree", "add", "-q", "-b", "xbranch", x)
+			if err := os.Rename(x, main); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bothSettings(t, func(t *testing.T, setting func()) {
+				t.Helper()
+				isolate(t)
+				src, _ := newRepo(t)
+				ws := filepath.Join(filepath.Dir(src), "ws")
+				bare := filepath.Join(ws, filepath.FromSlash(c.bare))
+				main := filepath.Join(ws, filepath.FromSlash(c.main))
+				other := filepath.Join(filepath.Dir(bare), "other")
+				if c.bare == "code.git" {
+					other = filepath.Join(bare, "other")
+				}
+				gitc(t, filepath.Dir(src), "init", "-q", "-b", "main", ws)
+				gitc(t, ws, "clone", "-q", "--bare", src, bare)
+				gitc(t, bare, "worktree", "add", "-q", "-b", "other", other, "main")
+				gitc(t, bare, "worktree", "add", "-q", main, "main")
+				wt := filepath.Join(ws, "08-bar")
+				gitc(t, bare, "worktree", "add", "-q", "-b", "task/08-bar", wt, "main")
+				sha := commitIn(t, wt, "new.txt", "x\n")
+				writeTask(t, ws, "09-baz.md")
+				if err := os.RemoveAll(main); err != nil {
+					t.Fatal(err)
+				}
+				c.replace(t, bare, main)
+				setting()
+				before := bareState(t, other)
+				left, err := os.ReadDir(main)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				for _, args := range [][]string{
+					{"task", "start", "09-baz"},
+					{"task", "finish", "08-bar", "--sha", sha},
+				} {
+					r := rig(t, other, nil, nil, args...)
+					if r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "no worktree has main checked out") {
+						t.Fatalf("%v: %+v", args, r)
+					}
+				}
+				now, err := os.ReadDir(main)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := bareState(t, other); got != before || !exists(wt) || len(now) != len(left) {
+					t.Fatalf("a refusal changed something: %v\n%s", now, got)
+				}
+			})
+		})
+	}
+}
+
 // gitRuns runs rig and returns the git commands rig itself started, each as its
 // first two arguments after -C <dir>.
 func gitRuns(t *testing.T, cwd string, env map[string]string, args ...string) []string {

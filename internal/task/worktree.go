@@ -59,25 +59,35 @@ func MainWorktree(ctx context.Context, from git.Repo, wts []git.Worktree) (dir, 
 	}
 	for _, w := range wts[1:] {
 		p := filepath.FromSlash(w.Path)
-		if w.Branch == branch && belongsTo(ctx, p, common) {
+		if w.Branch == branch && isCheckoutOf(ctx, p, common, branch) {
 			return p, branch, nil
 		}
 	}
 	return "", branch, nil
 }
 
-// belongsTo says whether dir is still a checkout of the repository whose common
-// git directory is common: git lists a worktree whose folder is gone, or now
-// holds another repository.
-func belongsTo(ctx context.Context, dir, common string) bool {
-	got, err := git.Repo{Dir: dir}.CommonDir(ctx)
-	if err != nil {
+// isCheckoutOf says whether dir, asked now, is the top of a worktree of the
+// repository at common with branch checked out. git's list may be out of date,
+// and git run in a folder that is no worktree answers for one around it.
+func isCheckoutOf(ctx context.Context, dir, common, branch string) bool {
+	r := git.Repo{Dir: dir}
+	top, err := r.TopLevel(ctx)
+	if err != nil || !sameDir(top, dir) {
 		return false
 	}
-	// SameFile, not the text: a path may run through a symlink.
-	a, errA := os.Stat(got)
-	b, errB := os.Stat(common)
-	return errA == nil && errB == nil && os.SameFile(a, b)
+	got, err := r.CommonDir(ctx)
+	if err != nil || !sameDir(got, common) {
+		return false
+	}
+	head, err := r.HeadBranch(ctx)
+	return err == nil && head == branch
+}
+
+// sameDir compares the folders, not the text: a path may run through a symlink.
+func sameDir(a, b string) bool {
+	x, errX := os.Stat(a)
+	y, errY := os.Stat(b)
+	return errX == nil && errY == nil && os.SameFile(x, y)
 }
 
 // UnderRealPath refuses a target whose nearest existing ancestor, with
