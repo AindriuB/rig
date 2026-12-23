@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -291,22 +294,134 @@ func TestMoveShaEdgeStoredShortID(t *testing.T) {
 	m.moves("free", "cafe12", "cafe12", true)
 }
 
-// Two commits of the repository share the text, one of them recorded.
-func TestMoveShaEdgeAmbiguous(t *testing.T) {
+// ambiguousRepo makes a repository with two commits whose ids start with d0bc,
+// or only the first of them.
+func ambiguousRepo(t *testing.T, both bool) (repo string, ids []string) {
+	t.Helper()
 	// Fixed dates fix the ids: these two messages give d0bcd59d... and d0bc8f1f...
 	t.Setenv("GIT_AUTHOR_DATE", "1700000000 +0000")
 	t.Setenv("GIT_COMMITTER_DATE", "1700000000 +0000")
-	repo := t.TempDir()
+	repo = t.TempDir()
 	gitc(t, repo, "init", "-q", "--object-format=sha1", repo)
-	var ids []string
-	for _, message := range []string{"127", "519"} {
+	messages := []string{"127", "519"}
+	if !both {
+		messages = messages[:1]
+	}
+	for _, message := range messages {
 		gitc(t, repo, "checkout", "-q", "--orphan", "b"+message)
 		ids = append(ids, emptyCommit(t, repo, message))
+		if ids[len(ids)-1][:4] != "d0bc" {
+			t.Fatalf("%v do not start with d0bc", ids)
+		}
 	}
-	if ids[0][:4] != ids[1][:4] {
-		t.Fatalf("%v do not share 4 characters", ids)
+	return repo, ids
+}
+
+// storeObject stores a loose object of the kind whose id starts with d0bc,
+// counting up the number at the end of its content until one does.
+func storeObject(t *testing.T, repo, kind, content string) {
+	t.Helper()
+	for i := 0; ; i++ {
+		data := fmt.Sprintf("%s%d\n", content, i)
+		sum := sha1.Sum(fmt.Appendf(nil, "%s %d\x00%s", kind, len(data), data))
+		if sum[0] != 0xd0 || sum[1] != 0xbc {
+			continue
+		}
+		file := filepath.Join(t.TempDir(), "object")
+		if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if id := gitc(t, repo, "hash-object", "-w", "-t", kind, file); !strings.HasPrefix(id, "d0bc") {
+			t.Fatalf("%s %s does not start with d0bc", kind, id)
+		}
+		return
 	}
+}
+
+func ambiguousWarning(text, id string) string {
+	return fmt.Sprintf("rig task move: warning: --sha %q fits more than one commit; recorded as %s, the one already recorded on the task\n", text, id)
+}
+
+// warns runs a move that must succeed, record want and print exactly stderr.
+func (m *shaMoves) warns(to, text, want, stderr string, flags ...string) (stdout string) {
+	m.t.Helper()
+	code, out, errOut := runIn(m.a, append([]string{"task", "move", m.task.Short, to, "--sha", text}, flags...)...)
+	if code != 0 || errOut != stderr {
+		m.t.Errorf("move to %s --sha %s: exit %d, stderr %q; want 0, %q", to, text, code, errOut, stderr)
+	}
+	got, err := m.st.Task(ctx, m.task.ID)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	if got.Shas[to] != want {
+		m.t.Errorf("move to %s --sha %s recorded %q, want %q", to, text, got.Shas[to], want)
+	}
+	return out
+}
+
+// Two commits of the repository share the text, one of them recorded.
+func TestMoveShaEdgeAmbiguous(t *testing.T) {
+	repo, ids := ambiguousRepo(t, true)
+	for name, text := range map[string]string{"lower": "d0bc", "upper": "D0BC"} {
+		t.Run(name, func(t *testing.T) {
+			m := newShaMoves(t, repo)
+			m.moves("first", ids[0], ids[0], false)
+			m.warns("gated", text, ids[0], ambiguousWarning(text, ids[0]))
+		})
+	}
+	t.Run("json", func(t *testing.T) {
+		m := newShaMoves(t, repo)
+		m.moves("first", ids[0], ids[0], false)
+		out := m.warns("gated", "d0bc", ids[0], ambiguousWarning("d0bc", ids[0]), "--json")
+		if !json.Valid([]byte(out)) {
+			t.Errorf("stdout is not one JSON document: %q", out)
+		}
+	})
+	t.Run("recorded commit missing", func(t *testing.T) {
+		missing := "d0bc" + strings.Repeat("0", 36)
+		m := newShaMoves(t, repo)
+		m.moves("first", missing, missing, false)
+		m.warns("gated", "d0bc", missing, ambiguousWarning("d0bc", missing))
+	})
+}
+
+// A blob and a tag object are not commits, so neither makes the text ambiguous.
+func TestMoveShaEdgeAmbiguousOtherObjects(t *testing.T) {
+	repo, ids := ambiguousRepo(t, false)
+	gitc(t, repo, "checkout", "-q", "--orphan", "other")
+	other := emptyCommit(t, repo, "other")
+	tag := "object " + other + "\ntype commit\ntag v\ntagger t <t@example.com> 1700000000 +0000\n\n"
+	storeObject(t, repo, "blob", "")
+	storeObject(t, repo, "tag", tag)
+	t.Run("only the recorded commit fits", func(t *testing.T) {
+		m := newShaMoves(t, repo)
+		m.moves("first", ids[0], ids[0], false)
+		m.warns("gated", "d0bc", ids[0], "")
+	})
+	t.Run("no commit fits", func(t *testing.T) {
+		empty := t.TempDir()
+		gitc(t, empty, "init", "-q", "--object-format=sha1", empty)
+		storeObject(t, empty, "blob", "")
+		// Two tags, or git would resolve the text to the commit one tag names.
+		storeObject(t, empty, "tag", tag+"a")
+		storeObject(t, empty, "tag", tag+"b")
+		m := newShaMoves(t, empty)
+		m.moves("first", ids[0], ids[0], false)
+		m.warns("gated", "d0bc", ids[0], "")
+	})
+}
+
+func TestMoveShaEdgeAmbiguousRefused(t *testing.T) {
+	repo, ids := ambiguousRepo(t, true)
+	first := "cafe" + strings.Repeat("0", 36)
 	m := newShaMoves(t, repo)
-	m.moves("first", ids[0], ids[0], false)
-	m.moves("gated", ids[0][:4], ids[0], false)
+	m.moves("first", first, first, false)
+	m.moves("second", ids[0], ids[0], false)
+	code, _, errOut := runIn(m.a, "task", "move", m.task.Short, "gated", "--sha", "d0bc")
+	if code != 1 || !strings.Contains(errOut, "is not the sha recorded entering first") || strings.Contains(errOut, "warning") {
+		t.Errorf("exit %d %q, want a shaIs refusal and no warning", code, errOut)
+	}
+	if got, err := m.st.Task(ctx, m.task.ID); err != nil || got.State != "second" || got.Shas["gated"] != "" {
+		t.Errorf("task %+v, %v; want nothing recorded", got, err)
+	}
 }
