@@ -349,6 +349,8 @@ var (
 	// ErrLineBreak is a url with a line break, ErrPushLineBreak a pushurl.
 	ErrLineBreak     = errors.New("remote address has a line break")
 	ErrPushLineBreak = fmt.Errorf("push %w", ErrLineBreak)
+	// ErrRemoteGroup: git would push to the group instead of the remote.
+	ErrRemoteGroup = errors.New("a group of remotes has the remote's name")
 )
 
 // PushURLs is where `git push <remote>` would send.
@@ -376,11 +378,15 @@ func (r Repo) PushURLs(ctx context.Context, remote string) ([]string, error) {
 	return pushable(remote, urls)
 }
 
-// configuredURL reports whether any git config gives remote an address, and
-// refuses one with a line break: get-url's answers are read line by line.
+// configuredURL reports whether any git config gives remote an address. It
+// refuses a group of remotes of that name, and then an address with a line
+// break: get-url's answers are read line by line.
 func (r Repo) configuredURL(ctx context.Context, remote string) (bool, error) {
-	key := `^remote\.` + regexp.QuoteMeta(remote) + `\.(url|pushurl)$`
-	res, err := r.run(ctx, queryTimeout, "config", "-z", "--get-regexp", key)
+	name := regexp.QuoteMeta(remote)
+	key := `^(remote\.` + name + `\.(url|pushurl)|remotes\.` + name + `)$`
+	// GIT_CONFIG changes the file `git config` reads, and nothing for a push.
+	o := without(proc.Options{Env: env, Timeout: queryTimeout}, "GIT_CONFIG")
+	res, err := r.runWith(ctx, o, "config", "-z", "--get-regexp", key)
 	var ee *proc.ExitError
 	if errors.As(err, &ee) && ee.Code == 1 {
 		return false, nil
@@ -388,7 +394,13 @@ func (r Repo) configuredURL(ctx context.Context, remote string) (bool, error) {
 	if err != nil {
 		return false, cannotRead(remote, res, err)
 	}
-	for _, entry := range strings.Split(string(res.Stdout), "\x00") {
+	entries := strings.Split(string(res.Stdout), "\x00")
+	for _, entry := range entries {
+		if name, _, _ := strings.Cut(entry, "\n"); name == "remotes."+remote {
+			return false, ErrRemoteGroup
+		}
+	}
+	for _, entry := range entries {
 		// A key with no value has no line feed after it.
 		name, value, _ := strings.Cut(entry, "\n")
 		if !strings.ContainsAny(value, "\r\n") {
@@ -483,9 +495,14 @@ func untraced(timeout time.Duration) proc.Options {
 		o.Env = append(o.Env, name+"=0")
 	}
 	// Set to anything, even "0", GIT_CURL_VERBOSE traces: it must not be passed on.
-	if _, ok := os.LookupEnv("GIT_CURL_VERBOSE"); ok {
+	return without(o, "GIT_CURL_VERBOSE")
+}
+
+// without keeps the variable, its name in any case, out of what o inherits.
+func without(o proc.Options, variable string) proc.Options {
+	if _, ok := os.LookupEnv(variable); ok {
 		for _, kv := range os.Environ() {
-			if name, _, _ := strings.Cut(kv, "="); !strings.EqualFold(name, "GIT_CURL_VERBOSE") {
+			if name, _, _ := strings.Cut(kv, "="); !strings.EqualFold(name, variable) {
 				o.EnvAllow = append(o.EnvAllow, name)
 			}
 		}

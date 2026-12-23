@@ -100,6 +100,9 @@ func (a *app) push(ctx context.Context, args []string) int {
 	urls, err := repo.PushURLs(ctx, "origin")
 	const lineBreak = `the address of the remote origin has a line break in it; set it again with "git remote %s origin <url>"`
 	switch {
+	case errors.Is(err, git.ErrRemoteGroup):
+		return refuse("a group of remotes is also called origin, and git would push to that group; " +
+			"rename or remove remotes.origin in your git config")
 	case errors.Is(err, git.ErrPushLineBreak): // before ErrLineBreak, which it wraps
 		return refuse(lineBreak, "set-url --push")
 	case errors.Is(err, git.ErrLineBreak):
