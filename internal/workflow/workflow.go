@@ -192,7 +192,8 @@ func (w *Workflow) HookWarnings() []string {
 }
 
 // ShaWarnings lists each route into a sha-bound state from one that is not,
-// by a move that takes no sha: it records none, so the task does not stay.
+// by a move that takes no sha: it records none, so the task does not stay
+// unless the branch is still at the commit recorded for that state.
 // These are warnings only; a file that loads keeps loading.
 func (w *Workflow) ShaWarnings() []string {
 	var out []string
@@ -208,7 +209,7 @@ func (w *Workflow) ShaWarnings() []string {
 				continue
 			}
 			seen[route] = true
-			out = append(out, fmt.Sprintf("%s → %s enters a sha-bound state and takes no sha; the task drops to %s at once", from, tr.To, w.OnNewCommit))
+			out = append(out, fmt.Sprintf("%s → %s enters a sha-bound state and takes no sha; the move records no sha, so the task drops to %s unless the branch is still at the commit recorded for that state", from, tr.To, w.OnNewCommit))
 		}
 	}
 	return out

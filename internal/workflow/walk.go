@@ -38,7 +38,8 @@ type TryMove struct {
 // TryReport is what Try found.
 type TryReport struct {
 	Moves []TryMove `json:"moves"`
-	// Unreached are declared states no move reaches.
+	// Unreached are declared states that neither a move nor a new commit
+	// reaches; a state only a new commit reaches counts as reached.
 	Unreached []string `json:"unreached"`
 	// DeadEnds are non-final states with no move out.
 	DeadEnds []string `json:"deadEnds"`

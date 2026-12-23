@@ -478,7 +478,7 @@ func TestAuditA4WarnsOnShaBoundEntryWithoutSha(t *testing.T) {
 	var routes []string
 	for _, l := range strings.Split(strings.TrimSpace(errOut.String()), "\n") {
 		rest, ok := strings.CutPrefix(l, "rig workflow validate: warning: ")
-		if !ok || !strings.Contains(l, "drops to r at once") {
+		if !ok || !strings.Contains(l, "the move records no sha, so the task drops to r unless the branch is still at the commit recorded for that state") {
 			t.Fatalf("stderr line %q", l)
 		}
 		route, _, _ := strings.Cut(rest, " enters")
@@ -504,7 +504,7 @@ func TestAuditA4NoWarningForShippedWorkflows(t *testing.T) {
 			f = abs
 		}
 		a, out, errOut := wfApp(t, memstore.New(store.Options{}), f, "")
-		if code := a.run(ctx, []string{"workflow", "validate"}); code != 0 || strings.Contains(errOut.String(), "at once") {
+		if code := a.run(ctx, []string{"workflow", "validate"}); code != 0 || strings.Contains(errOut.String(), "takes no sha") {
 			t.Errorf("%s: exit %d: %s%s", f, code, out, errOut)
 		}
 	}
