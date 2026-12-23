@@ -283,6 +283,14 @@ func TestMoveShaEdgeRecordedIDs(t *testing.T) {
 	}
 }
 
+// A short id an older rig stored is not a commit id to record.
+func TestMoveShaEdgeStoredShortID(t *testing.T) {
+	repo, _ := newRepo(t)
+	m := newShaMoves(t, repo)
+	m.stored("cafe1234")
+	m.moves("free", "cafe12", "cafe12", true)
+}
+
 // Two commits of the repository share the text, one of them recorded.
 func TestMoveShaEdgeAmbiguous(t *testing.T) {
 	// Fixed dates fix the ids: these two messages give d0bcd59d... and d0bc8f1f...
