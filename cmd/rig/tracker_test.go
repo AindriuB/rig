@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1143,5 +1144,298 @@ func TestExecKindAtRepoScopeGlobalCommand(t *testing.T) {
 	spec, err := e.a.trackerSpec(ctx, e.repo)
 	if err != nil || spec.Kind != "exec" || strings.Join(spec.Exec, " ") != prog+" --x" {
 		t.Fatalf("spec %+v, %v", spec, err)
+	}
+}
+
+// parentEnv has tasks for issues 1 and 3, and for issue 2 under issue 1.
+func parentEnv(t *testing.T) (e *trkEnv, s *scripted, child, one, three string) {
+	t.Helper()
+	e = newTrkEnv(t, ghCfg())
+	s = &scripted{issues: map[string]tracker.Issue{}, errs: map[string]error{}}
+	e.tr = s
+	two := issue("2", "Two")
+	two.Parent = &tracker.IssueRef{Key: "1"}
+	s.issues = map[string]tracker.Issue{"1": issue("1", "One"), "2": two, "3": issue("3", "Three")}
+	pull := func(key string) string {
+		var out pulled
+		e.out.Reset()
+		if code := e.json(&out, "tracker", "pull", key); code != 0 {
+			t.Fatalf("pull %s: exit %d: %s", key, code, e.err.String())
+		}
+		return out.Items[0].Task.Short
+	}
+	one = pull("1")
+	child = pull("2")
+	three = pull("3")
+	return e, s, child, one, three
+}
+
+func (e *trkEnv) refreshParent(args ...string) parentRefresh {
+	e.t.Helper()
+	var out parentRefresh
+	e.out.Reset()
+	if code := e.json(&out, append([]string{"tracker", "refresh"}, args...)...); code != 0 {
+		e.t.Fatalf("refresh %v: exit %d: %s", args, code, e.err.String())
+	}
+	return out
+}
+
+// D3: a parent the issue gained after the link is set on a task with none.
+func TestAuditD3RefreshSetsCurrentParent(t *testing.T) {
+	e, s, _, one, three := parentEnv(t)
+	is := s.issues["3"]
+	is.Parent = &tracker.IssueRef{Key: "1"}
+	s.issues["3"] = is
+
+	before := e.eventCount(three)
+	for _, args := range [][]string{{three, "--dry-run"}, {three}} {
+		got := e.refreshParent(args...).Tasks[0]
+		if got.Status != "updated" || !slices.Contains(got.Changed, "parent") || len(got.Warnings) != 0 {
+			t.Fatalf("%v: %+v", args, got)
+		}
+		if args[len(args)-1] == "--dry-run" && (e.parentOf(three) != "" || e.eventCount(three) != before) {
+			t.Fatal("--dry-run wrote")
+		}
+	}
+	p, err := e.st().Task(ctx, one)
+	if err != nil || e.parentOf(three) != p.ID {
+		t.Fatalf("parent %q, want the task %s", e.parentOf(three), one)
+	}
+}
+
+// D3: a parent moved or removed on the tracker is warned about, not applied.
+func TestAuditD3RefreshWarnsMovedParent(t *testing.T) {
+	e, s, child, one, three := parentEnv(t)
+	was, before := e.parentOf(child), e.eventCount(child)
+	for _, tc := range []struct {
+		name  string
+		issue func(*tracker.Issue)
+		want  []string
+	}{
+		{"moved", func(is *tracker.Issue) { is.Parent = &tracker.IssueRef{Key: "3"} },
+			[]string{"under 3", "parent is 1", "rig task parent " + child + " " + three}},
+		{"to an issue with no task", func(is *tracker.Issue) { is.Parent = &tracker.IssueRef{Key: "9"} },
+			[]string{"under 9", "parent is 1", "rig task parent " + child}},
+		{"removed", func(is *tracker.Issue) { is.Parent = nil },
+			[]string{"under no parent", "parent is 1", "rig task parent " + child + " none"}},
+		{"moved to another repository", func(is *tracker.Issue) { is.Parent, is.Foreign = nil, "acme/other#4" },
+			[]string{"under acme/other#4", "parent is 1", "rig task parent " + child + " none"}},
+	} {
+		is := s.issues["2"]
+		tc.issue(&is)
+		s.issues["2"] = is
+		for _, args := range [][]string{{child, "--dry-run"}, {child}} {
+			got := e.refreshParent(args...).Tasks[0]
+			if got.Status != "unchanged" || len(got.Changed) != 0 || len(got.Warnings) != 1 {
+				t.Fatalf("%s %v: %+v", tc.name, args, got)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(got.Warnings[0], w) {
+					t.Fatalf("%s: warning %q lacks %q (parent task %s)", tc.name, got.Warnings[0], w, one)
+				}
+			}
+		}
+		if e.parentOf(child) != was || e.eventCount(child) != before {
+			t.Fatalf("%s: the task was written", tc.name)
+		}
+	}
+}
+
+// D3: no warning for a parent set by hand with no link, or when the tracker
+// cannot report parents at all.
+func TestAuditD3RefreshNoParentWarning(t *testing.T) {
+	e, s, child, _, three := parentEnv(t)
+	local := e.mkTask("local")
+	if code := e.run("task", "parent", three, local.Short); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	if got := e.refreshParent(three).Tasks[0]; len(got.Warnings) != 0 {
+		t.Fatalf("unlinked parent: %+v", got)
+	}
+	e.tr = trackertest.New(tracker.Caps{}, []tracker.Issue{s.issues["1"], issue("2", "Two")}, nil)
+	if got := e.refreshParent(child).Tasks[0]; len(got.Warnings) != 0 {
+		t.Fatalf("no parent capability: %+v", got)
+	}
+}
+
+// AC9: a parent the user cleared stays cleared until a link to a new issue.
+func TestAuditD3ClearedParentStaysCleared(t *testing.T) {
+	e, s, child, one, _ := parentEnv(t)
+	if code := e.run("task", "parent", child, "none"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	for _, args := range [][]string{{child, "--dry-run"}, {child}} {
+		got := e.refreshParent(args...).Tasks[0]
+		if got.Status != "unchanged" || len(got.Changed) != 0 || len(got.Warnings) != 0 || e.parentOf(child) != "" {
+			t.Fatalf("%v: %+v, parent %q", args, got, e.parentOf(child))
+		}
+	}
+	e.err.Reset()
+	if code := e.run("task", "link", child, "2"); code != 0 || e.parentOf(child) != "" || e.err.Len() != 0 {
+		t.Fatalf("repeated link: exit %d, parent %q, stderr %q", code, e.parentOf(child), e.err.String())
+	}
+
+	four := issue("4", "Four")
+	four.Parent = &tracker.IssueRef{Key: "1"}
+	s.issues["4"] = four
+	if code := e.run("task", "link", child, "4"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	p, err := e.st().Task(ctx, one)
+	if err != nil || e.parentOf(child) != p.ID {
+		t.Fatalf("new link: parent %q, want the task %s", e.parentOf(child), one)
+	}
+}
+
+// AC9: a clear made before the latest link event no longer counts on refresh.
+func TestAuditD3ClearBeforeLinkIsForgottenOnRefresh(t *testing.T) {
+	e, s, child, _, _ := parentEnv(t)
+	if code := e.run("task", "parent", child, "none"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	four := issue("4", "Four")
+	four.Parent = &tracker.IssueRef{Key: "9"}
+	s.issues["4"], s.issues["9"] = four, issue("9", "Nine")
+	if code := e.run("task", "link", child, "4"); code != 0 || e.parentOf(child) != "" {
+		t.Fatalf("link: exit %d, parent %q: %s", code, e.parentOf(child), e.err.String())
+	}
+	var out pulled
+	e.out.Reset()
+	if code := e.json(&out, "tracker", "pull", "9"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	nine, err := e.st().Task(ctx, out.Items[0].Task.Short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.refreshParent(child)
+	if got := e.parentOf(child); got != nine.ID {
+		t.Fatalf("parent %q, want the task %s", got, nine.Short)
+	}
+}
+
+// relinking runs relink while the refresh is reading the issue key.
+type relinking struct {
+	tracker.Tracker
+	key    string
+	relink func()
+}
+
+func (r *relinking) Issue(ctx context.Context, k string) (tracker.Issue, error) {
+	if k == r.key && r.relink != nil {
+		f := r.relink
+		r.relink = nil
+		f()
+	}
+	return r.Tracker.Issue(ctx, k)
+}
+
+// A task linked to another issue mid-refresh does not get the old issue's parent.
+func TestAuditD3RefreshRelinkedMidReadSetsNoParent(t *testing.T) {
+	e, s, _, _, three := parentEnv(t)
+	is := s.issues["3"]
+	is.Parent = &tracker.IssueRef{Key: "1"}
+	s.issues["3"], s.issues["5"] = is, issue("5", "Three")
+	r := &relinking{Tracker: s, key: "3"}
+	r.relink = func() {
+		if code := e.run("task", "link", three, "5"); code != 0 {
+			t.Fatal(e.err.String())
+		}
+		e.out.Reset()
+	}
+	e.tr = r
+
+	got := e.refreshParent(three).Tasks[0]
+	if slices.Contains(got.Changed, "parent") || e.parentOf(three) != "" {
+		t.Fatalf("%+v, parent %q", got, e.parentOf(three))
+	}
+	task, err := e.st().Task(ctx, three)
+	if err != nil || task.External.Key != "5" {
+		t.Fatalf("the relink to 5 did not happen: %v", err)
+	}
+}
+
+// AC5: a parent task linked to another tracker project gets no warning.
+func TestAuditD3NoWarningForOtherProjectParent(t *testing.T) {
+	e, _, child, _, _ := parentEnv(t)
+	other := e.mkTask("elsewhere")
+	e.globalConfig(map[string]any{"tracker": map[string]any{"kind": "github", "project": "acme/other"}})
+	if code := e.run("task", "link", other.Short, "3"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	e.globalConfig(map[string]any{"tracker": ghCfg()})
+	if code := e.run("task", "parent", child, other.Short); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	if got := e.refreshParent(child).Tasks[0]; len(got.Warnings) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A parent key the tracker answers that is no key is reported, not compared.
+func TestAuditD3BadParentKey(t *testing.T) {
+	e, s, child, _, _ := parentEnv(t)
+	is := s.issues["2"]
+	is.Parent = &tracker.IssueRef{Key: "a..b"}
+	s.issues["2"] = is
+	got := e.refreshParent(child).Tasks[0]
+	if len(got.Warnings) != 1 || strings.Contains(got.Warnings[0], "rig task parent") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// AC11: an issue moved under an ancestor group's epic is not "under no parent".
+func TestAuditD3GitLabRefreshForeignParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stub glab is a shell script")
+	}
+	const up = "https://gitlab.com/groups/grp/-/epics/7"
+	bin := t.TempDir()
+	script := `#!/bin/sh
+dir=$(dirname "$0")
+parent='"iid":"1","webUrl":"https://gitlab.com/groups/grp/sub/-/epics/1"'
+if [ -f "$dir/moved" ]; then parent='"iid":"7","webUrl":"` + up + `"'; fi
+case "$*" in
+*graphql)
+  case "$(cat)" in
+  *widgetDefinitions*) echo '{"data":{"project":{"workItemTypes":{"nodes":[{"widgetDefinitions":[{"type":"HIERARCHY"}]}]}}}}' ;;
+  *RigGroup*) echo '{"data":{"project":{"group":{"fullPath":"grp/sub"}}}}' ;;
+  *RigEpicRead*) echo '{"data":{"group":{"workItems":{"nodes":[{"id":"gid://gitlab/WorkItem/9","iid":"1","webUrl":"https://gitlab.com/groups/grp/sub/-/epics/1","title":"epic","state":"OPEN","widgets":[]}]}}}}' ;;
+  *RigTypes*) echo '{"data":{"project":{"workItemTypes":{"nodes":[]}}}}' ;;
+  *) echo '{"data":{"project":{"workItems":{"nodes":[{"widgets":[{"type":"HIERARCHY","parent":{'"$parent"'}}]}]}}}}' ;;
+  esac ;;
+*/issues/5*) echo '{"iid":5,"title":"five","state":"opened"}' ;;
+*projects/grp%2Fsub%2Fproj*) echo '{"web_url":"https://gitlab.com/grp/sub/proj"}' ;;
+*user*) echo '{"username":"tester"}' ;;
+*) echo "stub: unexpected: $*" >&2; exit 99 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "glab"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	e := newTrkEnv(t, map[string]any{"kind": "gitlab", "url": "https://gitlab.com", "project": "grp/sub/proj"})
+	e.a.tracker = nil // the real adapter, over the stub glab
+	var short string
+	for _, key := range []string{"epic-1", "5"} {
+		var out pulled
+		e.out.Reset()
+		if code := e.json(&out, "tracker", "pull", key); code != 0 {
+			t.Fatalf("pull %s: exit %d: %s", key, code, e.err.String())
+		}
+		short = out.Items[0].Task.Short
+	}
+	if e.parentOf(short) == "" {
+		t.Fatal("the task for 5 has no parent")
+	}
+	if got := e.refreshParent(short).Tasks[0]; len(got.Warnings) != 0 {
+		t.Fatalf("before the move: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "moved"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := e.refreshParent(short).Tasks[0]
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "is now under "+up) {
+		t.Fatalf("after the move: %+v", got)
 	}
 }
