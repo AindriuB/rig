@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -203,5 +204,35 @@ func TestView(t *testing.T) {
 	b, _ = json.Marshal(w.View(task, ""))
 	if strings.Contains(string(b), `"pr"`) || strings.Contains(string(b), `"headSha"`) || !strings.Contains(string(b), `"reason":"why"`) {
 		t.Fatalf("omitempty: %s", b)
+	}
+}
+
+// Audit A2: the way back from a sha-bound state counts a round, up to the cap.
+func TestAuditA2RoundCapFromShaBoundStates(t *testing.T) {
+	w := fixture(t)
+	for _, from := range []string{"verified", "pr_open", "ci_green", "ready"} {
+		t.Run(from, func(t *testing.T) {
+			task := store.Task{State: from, Shas: map[string]string{from: "s1"}, Counters: map[string]int{"rounds": 3}}
+			tr := only(t, w, from, "implementing")
+			passes := func() bool {
+				for _, r := range w.Check(context.Background(), Env{}, task, nil, tr, Args{}) {
+					if !r.OK {
+						return false
+					}
+				}
+				return true
+			}
+			if !passes() {
+				t.Fatal("refused below the cap")
+			}
+			ev, err := w.Events(task, "s1", tr, "implementing", Args{})
+			if err != nil || len(ev) != 2 || string(ev[1].Data) != `{"counter":"rounds","by":1}` {
+				t.Fatalf("no round counted: %v %v", err, ev)
+			}
+			task.Counters["rounds"] = 4
+			if passes() {
+				t.Fatal("allowed at the cap")
+			}
+		})
 	}
 }

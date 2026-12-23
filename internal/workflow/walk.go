@@ -38,7 +38,8 @@ type TryMove struct {
 // TryReport is what Try found.
 type TryReport struct {
 	Moves []TryMove `json:"moves"`
-	// Unreached are declared states no move reaches.
+	// Unreached are declared states that neither a move nor a new commit
+	// reaches; a state only a new commit reaches counts as reached.
 	Unreached []string `json:"unreached"`
 	// DeadEnds are non-final states with no move out.
 	DeadEnds []string `json:"deadEnds"`
@@ -69,7 +70,12 @@ func assumedGate(kind string) bool {
 
 type step struct {
 	tr Transition
+	// head is the branch head at the move; "" leaves the recorded state.
+	head string
 }
+
+// movedHead is a head no scratch task was moved in at.
+const movedHead = "1111111111111111111111111111111111111111"
 
 var errStop = errors.New("move refused")
 
@@ -84,7 +90,8 @@ type walker struct {
 // Try walks w breadth-first from its initial state in sc, taking every
 // transition. Gates on the outside world (shaIsHead, shaIs, dependsIn,
 // command, evals, claim) are assumed passable; fieldSet, counterBelow
-// and noOpenFindings are met by the scratch task. Hooks never run. A
+// and noOpenFindings are met by the scratch task. A state only a new commit
+// reaches is walked from a sha-bound one. Hooks never run. A
 // workflow whose only problems are states no move reaches is walked all
 // the same, and those states are reported; any other problem is returned
 // as an *InvalidError.
@@ -123,12 +130,25 @@ func (w *Workflow) Try(ctx context.Context, sc Scratch) (TryReport, error) {
 	type item struct {
 		state string
 		path  []step
+		head  string // the head for this state's moves
 	}
 	seen := map[string]bool{w.Initial: true}
 	queue := []item{{state: w.Initial}}
-	for len(queue) > 0 {
+	var bound *item // the first sha-bound state dequeued
+	for {
+		// Only once no move leads anywhere new does a new commit.
+		if len(queue) == 0 {
+			if bound == nil || seen[w.OnNewCommit] {
+				break
+			}
+			seen[w.OnNewCommit] = true
+			queue = []item{{state: w.OnNewCommit, path: bound.path, head: movedHead}}
+		}
 		it := queue[0]
 		queue = queue[1:]
+		if bound == nil && w.States[it.state].ShaBound {
+			bound = &it
+		}
 		for _, tr := range w.Transitions(it.state) {
 			m := TryMove{From: it.state, To: tr.To, Takes: tr.Takes}
 			chk := tr
@@ -146,7 +166,7 @@ func (w *Workflow) Try(ctx context.Context, sc Scratch) (TryReport, error) {
 			if err != nil {
 				return rep, err
 			}
-			_, to, why, err := wk.move(ctx, task.ID, chk)
+			_, to, why, err := wk.move(ctx, task.ID, step{tr: chk, head: it.head})
 			if err != nil {
 				return rep, err
 			}
@@ -159,7 +179,7 @@ func (w *Workflow) Try(ctx context.Context, sc Scratch) (TryReport, error) {
 				}
 				if !seen[to] {
 					seen[to] = true
-					queue = append(queue, item{state: to, path: append(slices.Clone(it.path), step{tr: chk})})
+					queue = append(queue, item{state: to, path: append(slices.Clone(it.path), step{tr: chk, head: it.head})})
 				}
 			}
 			rep.Moves = append(rep.Moves, m)
@@ -202,7 +222,7 @@ func (wk *walker) replay(ctx context.Context, path []step) (store.Task, error) {
 		return t, fmt.Errorf("try: create scratch task: %w", err)
 	}
 	for _, s := range path {
-		_, _, why, err := wk.move(ctx, t.ID, s.tr)
+		_, _, why, err := wk.move(ctx, t.ID, s)
 		if err != nil {
 			return t, err
 		}
@@ -213,9 +233,10 @@ func (wk *walker) replay(ctx context.Context, path []step) (store.Task, error) {
 	return t, nil
 }
 
-// move checks tr's gates and takes it on task ref. why is non-empty when the
+// move checks the step's gates and takes it on task ref. why is non-empty when the
 // move cannot be taken; err is an error of the scratch store.
-func (wk *walker) move(ctx context.Context, ref string, tr Transition) (task store.Task, to, why string, err error) {
+func (wk *walker) move(ctx context.Context, ref string, s step) (task store.Task, to, why string, err error) {
+	tr := s.tr
 	task, err = wk.sc.Update(ctx, ref, func(t store.Task, f []store.Finding) ([]store.Event, error) {
 		to = tr.To
 		if to == Previous {
@@ -235,7 +256,7 @@ func (wk *walker) move(ctx context.Context, ref string, tr Transition) (task sto
 			why = strings.Join(bad, "; ")
 			return nil, errStop
 		}
-		evs, err := wk.w.Events(t, "", tr, to, wk.args)
+		evs, err := wk.w.Events(t, s.head, tr, to, wk.args)
 		if err != nil {
 			why = err.Error()
 			return nil, errStop

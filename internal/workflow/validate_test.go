@@ -233,8 +233,8 @@ func TestValidateRefusesOverlappingRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := `{ "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing" }`
-	old := `{ "from": ["reviewed", "verified", "pr_open", "ci_green", "ready"], "to": "implementing" }`
+	now := `{ "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing",`
+	old := `{ "from": ["reviewed", "verified", "pr_open", "ci_green", "ready"], "to": "implementing",`
 	if !strings.Contains(string(data), now) {
 		t.Fatal("the fixture's from-list transition has changed")
 	}
@@ -327,5 +327,39 @@ func TestHookWhenValidates(t *testing.T) {
 	}
 	if ps := w.Validate(); len(ps) != 1 || ps[0].Path != "hooks[0].when" {
 		t.Fatalf("other: %v", ps)
+	}
+}
+
+// onNewCommitOnly has a state, r, that only a moved head reaches.
+const onNewCommitOnly = `{"name":"x","version":1,"initial":"a",
+ "states":{"a":{},"b":{"shaBound":true},"r":{},"s":{},"z":{"final":true}},
+ "onNewCommit":"r",
+ "transitions":[{"from":"a","to":"b","takes":"sha"},{"from":"b","to":"z"},
+  {"from":"r","to":"b","takes":"sha"},{"from":"r","to":"s"},{"from":"s","to":"z"}],
+ "findings":{"severities":["p1"]}}`
+
+func TestAuditA5OnNewCommitStateIsReached(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "w.json")
+	if err := os.WriteFile(p, []byte(onNewCommitOnly), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuditA5UnreachedShaBoundStateReachesNothing(t *testing.T) {
+	w, err := Parse([]byte(strings.Replace(onNewCommitOnly, `{"from":"a","to":"b","takes":"sha"}`, `{"from":"a","to":"z"}`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range w.Validate() {
+		if strings.HasPrefix(p.Message, "is not reachable") {
+			got = append(got, p.Path)
+		}
+	}
+	if strings.Join(got, " ") != "states.b states.r states.s" {
+		t.Fatalf("unreachable = %v", got)
 	}
 }

@@ -209,3 +209,18 @@ func TestGoldenWidthCheck(t *testing.T) {
 		t.Errorf("100 runes flagged: %v", got)
 	}
 }
+
+func TestAuditA5TreeAndGraphReachOnNewCommitState(t *testing.T) {
+	w, err := Parse([]byte(onNewCommitOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]string{"tree": RenderTree(w), "graph": RenderGraph(w)} {
+		if strings.Contains(out, "unreachable") {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
+	if out := RenderGraph(w); !strings.Contains(out, "● r") || !strings.Contains(out, "● s") {
+		t.Errorf("graph lacks r or s:\n%s", out)
+	}
+}

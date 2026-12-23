@@ -448,3 +448,64 @@ func TestWorkflowShowTreeGraphHookWarnings(t *testing.T) {
 		}
 	}
 }
+
+// Audit A4: a move into a sha-bound state from one that is not, taking no
+// sha, is warned about and changes nothing else.
+func TestAuditA4WarnsOnShaBoundEntryWithoutSha(t *testing.T) {
+	file := writeWF(t, t.TempDir(), "w.json", `{
+  "name": "w", "version": 1, "initial": "a",
+  "states": { "a": {}, "c": {}, "r": {}, "b": { "shaBound": true }, "d": { "shaBound": true }, "z": { "final": true } },
+  "onNewCommit": "r",
+  "transitions": [
+    { "from": ["a", "c"], "to": "b" },
+    { "from": "a", "to": "c" },
+    { "from": "c", "to": "r" },
+    { "from": "a", "to": "d", "takes": "sha" },
+    { "from": "b", "to": "d" },
+    { "from": "d", "to": "z" },
+    { "from": "r", "to": "d", "takes": "reason" },
+    { "from": "r", "to": "$previous" }
+  ]
+}`)
+	a, out, errOut := wfApp(t, memstore.New(store.Options{}), file, "")
+	if code := a.run(ctx, []string{"workflow", "validate", "--json"}); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	var v validateOut
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil || !v.Valid || len(v.Problems) != 0 {
+		t.Fatalf("%v %s", err, out)
+	}
+	var routes []string
+	for _, l := range strings.Split(strings.TrimSpace(errOut.String()), "\n") {
+		rest, ok := strings.CutPrefix(l, "rig workflow validate: warning: ")
+		if !ok || !strings.Contains(l, "the move records no sha, so the task drops to r unless the branch is still at the commit recorded for that state") {
+			t.Fatalf("stderr line %q", l)
+		}
+		route, _, _ := strings.Cut(rest, " enters")
+		routes = append(routes, route)
+	}
+	if got := strings.Join(routes, ", "); got != "a → b, c → b, r → d" {
+		t.Errorf("warned routes = %q", got)
+	}
+}
+
+func TestAuditA4NoWarningForShippedWorkflows(t *testing.T) {
+	files := []string{"basic", filepath.Join("..", "..", "internal", "workflow", "testdata", "review-loop.json")}
+	for _, name := range workflow.Templates() {
+		data, _ := workflow.Template(name)
+		files = append(files, writeWF(t, t.TempDir(), name+".json", string(data)))
+	}
+	for _, f := range files {
+		if f != "basic" {
+			abs, err := filepath.Abs(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f = abs
+		}
+		a, out, errOut := wfApp(t, memstore.New(store.Options{}), f, "")
+		if code := a.run(ctx, []string{"workflow", "validate"}); code != 0 || strings.Contains(errOut.String(), "takes no sha") {
+			t.Errorf("%s: exit %d: %s%s", f, code, out, errOut)
+		}
+	}
+}

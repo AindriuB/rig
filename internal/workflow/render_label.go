@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -99,7 +100,8 @@ func starTargets(w *Workflow) []string {
 }
 
 // stateOrder is the states in display order: those reached depth-first from
-// the initial state, then from each "*" target, and the rest sorted by name.
+// the initial state, then from each "*" target, then from onNewCommit when a
+// sha-bound state is reached, and the rest sorted by name.
 func stateOrder(w *Workflow) (reached, unreachable []string) {
 	seen := map[string]bool{}
 	var visit func(name string)
@@ -127,6 +129,9 @@ func stateOrder(w *Workflow) (reached, unreachable []string) {
 	visit(w.Initial)
 	for _, t := range starTargets(w) {
 		visit(t)
+	}
+	if slices.ContainsFunc(reached, func(n string) bool { return w.States[n].ShaBound }) {
+		visit(w.OnNewCommit)
 	}
 	for name := range w.States {
 		if !seen[name] {

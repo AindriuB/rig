@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -21,6 +22,7 @@ type treeEdge struct {
 // RenderTree draws w as an indented tree from its initial state: each state
 // is expanded once, later edges to it are leaves marked "↩", then come one
 // line per "*" transition, the on-new-commit line and the unreachable states.
+// An onNewCommit state not drawn by then is expanded below its line.
 func RenderTree(w *Workflow) string {
 	drawn := map[string]bool{}
 	children := func(name string) []treeEdge {
@@ -74,6 +76,15 @@ func RenderTree(w *Workflow) string {
 			starLine(w, tr, drawn, children, walk, &lines)
 		}
 	}
+	if l := onNewCommitLine(w); l != "" {
+		_, declared := w.States[w.OnNewCommit]
+		reached, _ := stateOrder(w)
+		if declared && !drawn[w.OnNewCommit] && slices.Contains(reached, w.OnNewCommit) {
+			walk(w.OnNewCommit, l, "  ")
+		} else {
+			lines = append(lines, treeLine{left: l})
+		}
+	}
 	col := 0
 	for _, l := range lines {
 		if l.expanded {
@@ -98,9 +109,6 @@ func RenderTree(w *Workflow) string {
 		out = append(out, text)
 	}
 
-	if l := onNewCommitLine(w); l != "" {
-		out = append(out, l)
-	}
 	if _, unreachable := stateOrder(w); len(unreachable) > 0 {
 		out = append(out, "unreachable: "+strings.Join(unreachable, ", "))
 	}

@@ -23,7 +23,8 @@ repository, so cloning a repository never makes rig run its programs.
 `--tree` prints the states as an indented tree from the initial state, with
 each transition's guards in brackets, its counters in parentheses and the
 program that runs in the right-hand column. A `↩` marks a state already shown
-higher up. `--graph` prints a box-drawing graph of the same states, with the
+higher up. A state that only a new commit reaches is drawn, with its moves,
+under the `on new commit` line. `--graph` prints a box-drawing graph of the same states, with the
 guards under each state and the edges that cross the picture listed at the
 end. The two flags and `--json` are mutually exclusive: giving more than one is
 exit 2. This is the start of `--tree` on the `kit-loop` workflow:
@@ -172,7 +173,8 @@ rules from the rest, list the other states explicitly instead of using `*`.
 
 Validation also requires that every transition names declared states, that no
 transition leaves a final state, and that every state can be reached from
-`initial`. Each problem is reported with its JSON path, for example
+`initial`. A state that only a new commit reaches (`onNewCommit`, from a
+reached sha-bound state) counts as reached. Each problem is reported with its JSON path, for example
 `transitions[3].gates[0].shaIsHead`.
 
 ### Gates
@@ -600,7 +602,7 @@ effect, and each takes `--json` and `--repo <dir>`:
 | Command | Prints | Exit |
 |---|---|---|
 | `rig workflow explain [<file>]` | Each state (initial, final, drop, who, action, sha-bound), each move with its gates in plain words, and each hook. | 0; 2 invalid or error |
-| `rig workflow try [<file>]` | Each move as `ok`, or `unreachable` with why, each state no move reaches, and each non-final state with no way out. | 0 every move can be taken, every state is reached and none is a dead end; 1 otherwise; 2 error |
+| `rig workflow try [<file>]` | Each move as `ok`, or `unreachable` with why, each state that neither a move nor a new commit reaches (one only a new commit reaches counts as reached), and each non-final state with no way out. | 0 every move can be taken, every state is reached and none is a dead end; 1 otherwise; 2 error |
 | `rig workflow diff <file>` | Each non-final task the file would strand, with the reason. | 0 none stranded; 1 some; 2 error |
 
 `try` starts at the initial state and takes every move in turn on a scratch
@@ -652,7 +654,8 @@ uses it keeps its own copy.
       "gates": [{ "shaIs": "verified" }] },
     { "from": "ci_green", "to": "ready" },
     { "from": "ready", "to": "merged", "takes": "sha" },
-    { "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing" },
+    { "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing", "count": "rounds",
+      "gates": [{ "counterBelow": { "counter": "rounds", "max": 4 } }] },
     { "from": "*", "to": "stopped", "takes": "reason" },
     { "from": "stopped", "to": "$previous" }
   ],
@@ -673,7 +676,7 @@ uses it keeps its own copy.
 ```
 
 ```mermaid
-%% alt: States of the review-loop workflow from planned to merged, with the gates on each move, the round counter on reviewed to implementing, a stop route from every non-final state, and stopped returning to the state it left.
+%% alt: States of the review-loop workflow from planned to merged, with the gates on each move, the round counter on each move back to implementing, a stop route from every non-final state, and stopped returning to the state it left.
 stateDiagram-v2
   [*] --> planned
   planned --> implementing: gate dependsIn merged
@@ -685,10 +688,10 @@ stateDiagram-v2
   ci_green --> ready
   ready --> merged: takes sha
   merged --> [*]
-  verified --> implementing: back to implementing
-  pr_open --> implementing: back to implementing
-  ci_green --> implementing: back to implementing
-  ready --> implementing: back to implementing
+  verified --> implementing: counts rounds, gate rounds below 4
+  pr_open --> implementing: counts rounds, gate rounds below 4
+  ci_green --> implementing: counts rounds, gate rounds below 4
+  ready --> implementing: counts rounds, gate rounds below 4
   planned --> stopped: takes reason
   implementing --> stopped: takes reason
   reviewed --> stopped: takes reason
@@ -713,11 +716,10 @@ Reading it through:
   `ready` are sha-bound, so a new commit on the branch drops the task back to
   `implementing` with no one having to notice. `rig task is <t> verified`
   answers "was this verified at the current head?" with one exit code.
-- **Rounds.** `reviewed -> implementing` is the only way back from `reviewed`.
-  It counts a round and is refused once `rounds` reaches 4. The from-list of
-  the plain `-> implementing` transition therefore leaves `reviewed` out: if it
-  were there, the same route would exist twice, and validation would refuse the
-  file, and the round cap could be skipped.
+- **Rounds.** A move back to `implementing`, from `reviewed`, `verified`,
+  `pr_open`, `ci_green` or `ready`, counts a round and is refused once `rounds`
+  reaches 4. A new commit also returns a verified task to `implementing`, with
+  no move, so it is not counted.
 - **Pull request.** `verified -> pr_open` records the pull request number and
   carries `verified`'s sha. `pr_open -> ci_green` needs the sha it is given to
   be the one recorded at `verified`.
