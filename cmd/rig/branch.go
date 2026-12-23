@@ -113,11 +113,10 @@ func taskBranch(ctx context.Context, repo git.Repo, id string) (string, error) {
 }
 
 // findTaskFile is the one task-file lookup `rig push` and `rig task start`
-// share. It looks in docs/plan/tasks of the code repository's main checkout
-// (in a bare layout, the main worktree),
-// then in the enclosing workspace repository's, and returns the first ".md"
-// file, by name, that match accepts (match gets the file name with its
-// extension). inWorkspace says which of the two it came from. The path is
+// share. It looks in docs/plan/tasks of the code repository's own folders
+// (ownFolders), then in the enclosing workspace repository's, and returns the
+// first ".md" file, by name, that match accepts (match gets the file name with
+// its extension). inWorkspace says it came from the workspace. The path is
 // absolute, in the platform's own form.
 func findTaskFile(ctx context.Context, repo git.Repo, match func(name string) bool) (path string, inWorkspace, ok bool, err error) {
 	wts, err := repo.Worktrees(ctx)
@@ -131,19 +130,29 @@ func findTaskFile(ctx context.Context, repo git.Repo, match func(name string) bo
 	if err != nil {
 		return "", false, false, err
 	}
-	first := filepath.FromSlash(wts[0].Path)
-	if main == "" {
-		main = first // bare, with no main worktree
+	top := filepath.FromSlash(wts[0].Path)
+	for _, dir := range ownFolders(main, top) {
+		if p, ok := taskFileIn(dir, match); ok {
+			return p, false, true, nil
+		}
 	}
-	if p, ok := taskFileIn(main, match); ok {
-		return p, false, true, nil
-	}
-	if ws, ok := workspaceMain(ctx, first); ok {
+	if ws, ok := workspaceMain(ctx, top); ok {
 		if p, ok := taskFileIn(ws, match); ok {
 			return p, true, true, nil
 		}
 	}
 	return "", false, false, nil
+}
+
+// ownFolders is where a repository's own task files may be, in order: its main
+// checkout, which is also top, the first worktree git lists. In a bare layout
+// they differ: the main worktree ("" when there is none), then top, which for a
+// bare proj/.git is proj.
+func ownFolders(main, top string) []string {
+	if main == "" || main == top {
+		return []string{top}
+	}
+	return []string{main, top}
 }
 
 // taskFileIn is the first ".md" file under root/docs/plan/tasks, by name,

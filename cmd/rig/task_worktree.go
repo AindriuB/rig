@@ -270,8 +270,8 @@ func (a *app) startTaskFile(ctx context.Context, cmd string, repo git.Repo, top,
 	return "", a.refuse(cmd, "no task file %s in docs/plan/tasks of %s or of its workspace; pass --task-file <path>", want, repo.Dir)
 }
 
-// specFile resolves a spec field to an existing file, relative to the main
-// checkout and then to its workspace, looked up around top (see workspaceMain).
+// specFile resolves a spec field to an existing file, relative to the places
+// findTaskFile looks in, in the same order. top is the first worktree git lists.
 func (a *app) specFile(ctx context.Context, repo git.Repo, top, spec string) (string, bool) {
 	if filepath.IsAbs(spec) {
 		if fi, err := os.Stat(spec); err == nil && fi.Mode().IsRegular() {
@@ -279,7 +279,7 @@ func (a *app) specFile(ctx context.Context, repo git.Repo, top, spec string) (st
 		}
 		return "", false
 	}
-	roots := []string{repo.Dir}
+	roots := ownFolders(repo.Dir, top)
 	if ws, ok := workspaceMain(ctx, top); ok {
 		roots = append(roots, ws)
 	}
