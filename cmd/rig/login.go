@@ -481,6 +481,9 @@ func forgeTargetSource(layers *config.Layers, remote, service string) (forgeTarg
 		return s
 	}
 	cfgKind, cfgHost, remoteHost := str(config.KeyForgeKind), str(config.KeyForgeHost), git.HostOf(remote)
+	if layers.RemoteUnclear() {
+		remoteHost = "" // it may be a password or token
+	}
 	kind := forge.Kind(service)
 	if service == "" {
 		switch {
