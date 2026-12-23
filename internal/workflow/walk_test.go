@@ -117,11 +117,11 @@ func TestTryUnreachedStateNamedByTrackerReport(t *testing.T) {
 
 func TestTryUnreachedStateWithShaBoundInitial(t *testing.T) {
 	rep := tryFile(t, `{"name":"x","version":1,"initial":"a",
- "states":{"a":{"shaBound":true},"b":{},"c":{},"done":{"final":true}},
+ "states":{"a":{"shaBound":true},"b":{},"c":{},"d":{},"done":{"final":true}},
  "onNewCommit":"c",
- "transitions":[{"from":"a","to":"b","takes":"sha"},{"from":"b","to":"done"},{"from":"c","to":"a","takes":"sha"}],
+ "transitions":[{"from":"a","to":"b","takes":"sha"},{"from":"b","to":"done"},{"from":"c","to":"a","takes":"sha"},{"from":"d","to":"done"}],
  "findings":{"severities":["p1"]}}`)
-	if rep.OK() || len(rep.Unreached) != 1 || rep.Unreached[0] != "c" {
+	if rep.OK() || len(rep.Unreached) != 1 || rep.Unreached[0] != "d" {
 		t.Errorf("%+v", rep)
 	}
 }

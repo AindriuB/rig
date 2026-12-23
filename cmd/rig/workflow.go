@@ -244,7 +244,7 @@ func (a *app) workflowValidate(ctx context.Context, args []string) int {
 	}
 
 	if wf != nil {
-		for _, m := range wf.HookWarnings() {
+		for _, m := range append(wf.HookWarnings(), wf.ShaWarnings()...) {
 			_, _ = fmt.Fprintf(a.stderr, "rig workflow validate: warning: %s\n", m)
 		}
 	}

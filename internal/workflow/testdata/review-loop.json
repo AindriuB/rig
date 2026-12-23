@@ -29,7 +29,8 @@
       "gates": [{ "shaIs": "verified" }] },
     { "from": "ci_green", "to": "ready" },
     { "from": "ready", "to": "merged", "takes": "sha" },
-    { "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing" },
+    { "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing", "count": "rounds",
+      "gates": [{ "counterBelow": { "counter": "rounds", "max": 4 } }] },
     { "from": "*", "to": "stopped", "takes": "reason" },
     { "from": "stopped", "to": "$previous" }
   ],

@@ -508,20 +508,26 @@ func validateArgv(add addFunc, base string, argv []string) {
 	}
 }
 
-// unreachable returns the declared states no path of transitions reaches
-// from the initial state, sorted.
+// unreachable returns the declared states neither a path of transitions nor a
+// new commit on a sha-bound state reaches from the initial state, sorted.
 func (w *Workflow) unreachable() []string {
 	seen := map[string]bool{w.Initial: true}
 	queue := []string{w.Initial}
+	// A Previous target is not declared: it returns to a state already reached.
+	reach := func(n string) {
+		if _, ok := w.States[n]; ok && !seen[n] {
+			seen[n] = true
+			queue = append(queue, n)
+		}
+	}
 	for len(queue) > 0 {
 		s := queue[0]
 		queue = queue[1:]
 		for _, tr := range w.Transitions(s) {
-			// A Previous target returns to a state already reached.
-			if _, ok := w.States[tr.To]; ok && !seen[tr.To] {
-				seen[tr.To] = true
-				queue = append(queue, tr.To)
-			}
+			reach(tr.To)
+		}
+		if w.States[s].ShaBound {
+			reach(w.OnNewCommit)
 		}
 	}
 	var out []string

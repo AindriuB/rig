@@ -233,8 +233,8 @@ func TestValidateRefusesOverlappingRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := `{ "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing" }`
-	old := `{ "from": ["reviewed", "verified", "pr_open", "ci_green", "ready"], "to": "implementing" }`
+	now := `{ "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing",`
+	old := `{ "from": ["reviewed", "verified", "pr_open", "ci_green", "ready"], "to": "implementing",`
 	if !strings.Contains(string(data), now) {
 		t.Fatal("the fixture's from-list transition has changed")
 	}

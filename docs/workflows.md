@@ -652,7 +652,8 @@ uses it keeps its own copy.
       "gates": [{ "shaIs": "verified" }] },
     { "from": "ci_green", "to": "ready" },
     { "from": "ready", "to": "merged", "takes": "sha" },
-    { "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing" },
+    { "from": ["verified", "pr_open", "ci_green", "ready"], "to": "implementing", "count": "rounds",
+      "gates": [{ "counterBelow": { "counter": "rounds", "max": 4 } }] },
     { "from": "*", "to": "stopped", "takes": "reason" },
     { "from": "stopped", "to": "$previous" }
   ],
@@ -673,7 +674,7 @@ uses it keeps its own copy.
 ```
 
 ```mermaid
-%% alt: States of the review-loop workflow from planned to merged, with the gates on each move, the round counter on reviewed to implementing, a stop route from every non-final state, and stopped returning to the state it left.
+%% alt: States of the review-loop workflow from planned to merged, with the gates on each move, the round counter on each move back to implementing, a stop route from every non-final state, and stopped returning to the state it left.
 stateDiagram-v2
   [*] --> planned
   planned --> implementing: gate dependsIn merged
@@ -685,10 +686,10 @@ stateDiagram-v2
   ci_green --> ready
   ready --> merged: takes sha
   merged --> [*]
-  verified --> implementing: back to implementing
-  pr_open --> implementing: back to implementing
-  ci_green --> implementing: back to implementing
-  ready --> implementing: back to implementing
+  verified --> implementing: counts rounds, gate rounds below 4
+  pr_open --> implementing: counts rounds, gate rounds below 4
+  ci_green --> implementing: counts rounds, gate rounds below 4
+  ready --> implementing: counts rounds, gate rounds below 4
   planned --> stopped: takes reason
   implementing --> stopped: takes reason
   reviewed --> stopped: takes reason
@@ -713,11 +714,10 @@ Reading it through:
   `ready` are sha-bound, so a new commit on the branch drops the task back to
   `implementing` with no one having to notice. `rig task is <t> verified`
   answers "was this verified at the current head?" with one exit code.
-- **Rounds.** `reviewed -> implementing` is the only way back from `reviewed`.
-  It counts a round and is refused once `rounds` reaches 4. The from-list of
-  the plain `-> implementing` transition therefore leaves `reviewed` out: if it
-  were there, the same route would exist twice, and validation would refuse the
-  file, and the round cap could be skipped.
+- **Rounds.** A move back to `implementing`, from `reviewed`, `verified`,
+  `pr_open`, `ci_green` or `ready`, counts a round and is refused once `rounds`
+  reaches 4. A new commit also returns a verified task to `implementing`, with
+  no move, so it is not counted.
 - **Pull request.** `verified -> pr_open` records the pull request number and
   carries `verified`'s sha. `pr_open -> ci_green` needs the sha it is given to
   be the one recorded at `verified`.
