@@ -944,3 +944,162 @@ func TestLoginForgeNamesHostBeforeAuthLogin(t *testing.T) {
 		t.Fatalf("stderr %q", e.err.String())
 	}
 }
+
+const oldMarker = "MARKER-OLD-TOKEN-2b8e41"
+
+// e6Env holds an old keychain token for a site that accepts only marker.
+func e6Env(t *testing.T) (*loginEnv, *flakyStore, string) {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pw, _ := r.BasicAuth(); pw != marker {
+			w.WriteHeader(401)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	e, kc := logoutEnv(t)
+	e.globalConfig(map[string]any{"tracker": map[string]any{"url": srv.URL}})
+	host := strings.TrimPrefix(srv.URL, "https://")
+	kc.m["jira:"+host] = secret.Secret{User: "u", Token: oldMarker}
+	return e, kc, host
+}
+
+func (e *loginEnv) fileLogin(token string, extra ...string) int {
+	e.t.Helper()
+	e.stdin(token + "\n")
+	return e.run(append([]string{"login", "jira", "--user", "u", "--store", "file"}, extra...)...)
+}
+
+func (e *loginEnv) noTokens() {
+	e.t.Helper()
+	if s := e.out.String() + e.err.String(); strings.Contains(s, marker) || strings.Contains(s, oldMarker) {
+		e.t.Fatalf("token in output:\n%s", s)
+	}
+}
+
+func TestAuditE6FileLoginReplacesKeychainToken(t *testing.T) {
+	e, kc, host := e6Env(t)
+	if code := e.fileLogin(marker); code != 0 {
+		t.Fatalf("exit %d\n%s", code, e.err.String())
+	}
+	e.noTokens()
+	if len(kc.m) != 0 {
+		t.Fatal("keychain still holds an entry")
+	}
+	if _, token, err := e.a.jiraLogin(ctx, host, "", "v3"); err != nil || token != marker {
+		t.Fatalf("tracker commands do not use the new token: %v", err)
+	}
+	if code := e.run("login", "status"); code != 0 || !strings.Contains(e.out.String(), "jira: logged in as u (global file)") {
+		t.Fatalf("exit %d\n%s", code, e.out.String())
+	}
+	e.noTokens()
+}
+
+func TestAuditE6OldEntryKeptWhenNewTokenNotStored(t *testing.T) {
+	e, kc, host := e6Env(t)
+	if code := e.fileLogin("wrong"); code != 1 {
+		t.Fatalf("rejected: exit %d", code)
+	}
+	e.noTokens()
+	if kc.m["jira:"+host].Token != oldMarker {
+		t.Fatal("rejected token: keychain entry changed")
+	}
+	e.a.secrets = func(kind string) (secret.Store, error) {
+		if kind == storeKeychain {
+			return kc, nil
+		}
+		return nil, errors.New("file store is read-only")
+	}
+	if code := e.fileLogin(marker); code != 2 {
+		t.Fatalf("unwritable: exit %d", code)
+	}
+	e.noTokens()
+	if kc.m["jira:"+host].Token != oldMarker {
+		t.Fatal("unwritable file store: keychain entry changed")
+	}
+}
+
+func TestAuditE6OldEntryCannotBeRemoved(t *testing.T) {
+	e, kc, host := e6Env(t)
+	kc.delErr = errors.New("keychain delete refused")
+	if code := e.fileLogin(marker); code != 2 {
+		t.Fatalf("exit %d\n%s", code, e.err.String())
+	}
+	e.noTokens()
+	msg := e.err.String()
+	if strings.Contains(e.out.String(), "Logged in") || !strings.Contains(msg, "older keychain login is still used") || !strings.Contains(msg, "`rig logout jira`") {
+		t.Fatalf("stdout %q stderr %q", e.out.String(), msg)
+	}
+
+	// The command named is the one for the account: --repo and --url.
+	kc.m["jira:"+host+":github.com/acme/rig"] = secret.Secret{User: "u", Token: oldMarker}
+	if code := e.fileLogin(marker, "--repo", "--url", "https://"+host); code != 2 {
+		t.Fatalf("--repo: exit %d\n%s", code, e.err.String())
+	}
+	e.noTokens()
+	if want := "`rig logout jira --repo --url https://" + host + "`"; !strings.Contains(e.err.String(), want) {
+		t.Fatalf("stderr %q", e.err.String())
+	}
+}
+
+func TestAuditE6KeychainCannotBeChecked(t *testing.T) {
+	for _, name := range []string{"open", "read"} {
+		t.Run(name, func(t *testing.T) {
+			e, kc, _ := e6Env(t)
+			if name == "read" {
+				kc.getErr = errors.New("keychain locked\nsecond line")
+			} else {
+				e.a.secrets = func(kind string) (secret.Store, error) {
+					if kind == storeKeychain {
+						return nil, errors.New("secret-tool is not installed")
+					}
+					return e.stores[kind], nil
+				}
+			}
+			if code := e.fileLogin(marker); code != 0 {
+				t.Fatalf("exit %d\n%s", code, e.err.String())
+			}
+			e.noTokens()
+			// The site line, then exactly one line about the keychain.
+			lines := strings.Split(strings.TrimSuffix(e.err.String(), "\n"), "\n")
+			if len(lines) != 2 || !strings.Contains(lines[1], "could not check the keychain for an older login") {
+				t.Fatalf("stderr %q", e.err.String())
+			}
+			if !strings.Contains(e.out.String(), "Logged in") {
+				t.Fatalf("stdout %q", e.out.String())
+			}
+		})
+	}
+}
+
+func TestAuditE6OnlyTheSameAccount(t *testing.T) {
+	e, kc, host := e6Env(t)
+	global, repo := "jira:"+host, "jira:"+host+":github.com/acme/rig"
+	kc.m[repo] = secret.Secret{User: "u", Token: oldMarker}
+	if code := e.fileLogin(marker, "--repo"); code != 0 {
+		t.Fatalf("--repo: exit %d\n%s", code, e.err.String())
+	}
+	if _, ok := kc.m[repo]; ok || kc.m[global].Token != oldMarker {
+		t.Fatal("--repo login: wrong keychain entry removed")
+	}
+	kc.m[repo] = secret.Secret{User: "u", Token: oldMarker}
+	if code := e.fileLogin(marker); code != 0 {
+		t.Fatalf("global: exit %d\n%s", code, e.err.String())
+	}
+	if _, ok := kc.m[global]; ok || kc.m[repo].Token != oldMarker {
+		t.Fatal("global login: wrong keychain entry removed")
+	}
+}
+
+func TestAuditE6KeychainLoginRemovesNothing(t *testing.T) {
+	e, kc, host := e6Env(t)
+	kc.delErr = errors.New("must not delete")
+	e.stores[storeFile].m["jira:"+host] = secret.Secret{User: "u", Token: oldMarker}
+	e.stdin(marker + "\n")
+	if code := e.run("login", "jira", "--user", "u", "--store", "keychain"); code != 0 {
+		t.Fatalf("exit %d\n%s", code, e.err.String())
+	}
+	e.noTokens()
+	if kc.m["jira:"+host].Token != marker || e.stores[storeFile].m["jira:"+host].Token != oldMarker {
+		t.Fatal("--store keychain did not behave as before")
+	}
+}
