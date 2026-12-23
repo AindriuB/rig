@@ -267,3 +267,30 @@ func TestGateCodesByKind(t *testing.T) {
 		t.Fatalf("gateCodes = %v", gateCodes)
 	}
 }
+
+// An older rig stored abbreviated ids; a move now gives the full one.
+func TestShaIsAuditA3Abbreviated(t *testing.T) {
+	w := fixture(t)
+	full := "abc1234" + strings.Repeat("0", 33)
+	other := "abc1234" + strings.Repeat("1", 33)
+	for name, tc := range map[string]struct {
+		recorded, given string
+		ok              bool
+	}{
+		"abbreviated":            {"abc1234", full, true},
+		"abbreviated upper":      {"ABC1234", full, true},
+		"abbreviated sha256":     {"abc1234", full + strings.Repeat("0", 24), true},
+		"other abbreviation":     {"abd1234", full, false},
+		"different full ids":     {other, full, false},
+		"full of another length": {full, full + strings.Repeat("0", 24), false},
+		"too short":              {"abc", full, false},
+		"given not full":         {"abc1234", "abc12345", false},
+	} {
+		tr := Transition{From: []string{"pr_open"}, To: "merged", Gates: []Gate{{Kind: GateShaIs, State: "verified"}}}
+		task := store.Task{Short: "t-main", State: "pr_open", Shas: map[string]string{"verified": tc.recorded}}
+		got := w.Check(ctx, Env{}, task, nil, tr, Args{Sha: tc.given})
+		if len(got) != 1 || got[0].OK != tc.ok {
+			t.Errorf("%s: %+v, want ok=%v", name, got, tc.ok)
+		}
+	}
+}

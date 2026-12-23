@@ -914,3 +914,88 @@ func TestTaskListTreeText(t *testing.T) {
 		t.Fatalf("tree text: %+v", r)
 	}
 }
+
+func TestTaskMoveAuditA3UnusedArgs(t *testing.T) {
+	st := memstore.New(store.Options{Now: tick()})
+	a, _ := workApp(t, st)
+	task := newTask(t, st)
+
+	code, out, errOut := runIn(a, "task", "move", task.Short, "paused", "--sha", "abc1234", "--pr", "7", "--reason", "why")
+	if code != 0 || !strings.HasSuffix(out, "  paused\n") {
+		t.Fatalf("move: %d %q %q", code, out, errOut)
+	}
+	lines := strings.Split(strings.TrimSuffix(errOut, "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("want 3 warnings, got %q", errOut)
+	}
+	for i, flag := range []string{"--sha", "--pr", "--reason"} {
+		if !strings.Contains(lines[i], flag+" is not recorded") {
+			t.Errorf("warning %d: %q", i, lines[i])
+		}
+	}
+
+	// An argument the move takes draws no warning.
+	code, _, errOut = runIn(a, "task", "move", task.Short, "stopped", "--reason", "why")
+	if code != 0 || errOut != "" {
+		t.Errorf("taken reason: %d %q", code, errOut)
+	}
+}
+
+func TestTaskMoveAuditA3ShaArg(t *testing.T) {
+	a, st, task, branch, _ := staleApp(t)
+	head := advance(t, a, branch)
+	gitc(t, a.cwd, "branch", "cafe", head)
+	move := func(to string, more ...string) string {
+		t.Helper()
+		code, _, errOut := runIn(a, append([]string{"task", "move", task.Short, to}, more...)...)
+		if code != 0 {
+			t.Fatalf("move to %s %v: %d %q", to, more, code, errOut)
+		}
+		return errOut
+	}
+	recorded := func() string {
+		t.Helper()
+		got, err := st.Task(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Shas["bound"]
+	}
+
+	// An abbreviated id is recorded in full, the shaIsHead gate judges the
+	// full id, and the task stays bound.
+	if errOut := move("bound", "--sha", head[:8]); errOut != "" || recorded() != head {
+		t.Fatalf("short: recorded %q, stderr %q", recorded(), errOut)
+	}
+	if code, _, e := runIn(a, "task", "is", task.Short, "bound"); code != 0 {
+		t.Fatalf("not bound after a short sha: %d %s", code, e)
+	}
+
+	for _, tc := range []struct {
+		name, sha, want string
+		warn            bool
+	}{
+		{"upper short", strings.ToUpper(head[:10]), head, false},
+		{"full", head, head, false},
+		{"full unknown", strings.Repeat("a", 40), strings.Repeat("a", 40), false},
+		{"HEAD", "HEAD", "HEAD", true},
+		{"branch", branch, branch, true},
+		{"hex branch name", "cafe", "cafe", !strings.HasPrefix(head, "cafe")},
+		{"unknown short", "0000000", "0000000", true},
+	} {
+		if code, _, _ := runIn(a, "task", "is", task.Short, "bound"); code == 0 {
+			move("back")
+		}
+		errOut := move("bound", "--sha", tc.sha)
+		if tc.name == "hex branch name" && !tc.warn {
+			continue
+		}
+		if recorded() != tc.want {
+			t.Errorf("%s: recorded %q, want %q", tc.name, recorded(), tc.want)
+		}
+		n := strings.Count(errOut, "not a full commit id")
+		if tc.warn && (n != 1 || strings.Count(errOut, "\n") != 1) || !tc.warn && errOut != "" {
+			t.Errorf("%s: stderr %q", tc.name, errOut)
+		}
+	}
+}
