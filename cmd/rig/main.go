@@ -66,7 +66,7 @@ type app struct {
 	// jsonErr says a failure of this run is also printed as a JSON document.
 	jsonErr bool
 	// waitGrace and waitPause pace `pr wait` while a pull request has no
-	// checks; zero is the default.
+	// checks or a commit no matching run; zero is the default.
 	waitGrace, waitPause time.Duration
 }
 
@@ -181,7 +181,9 @@ Branches and pull requests:
   rig pr open                               Open a pull request
       --head <branch> --title <text> [--base <branch>] [--body <text>] [--draft] [--repo <dir>]
   rig pr wait                               Wait for CI on a pull request or run to finish
-      <pr-number | --run <run-id>> [--repo <dir>]
+      <pr-number | --run <run-id> | --commit <rev>> [--repo <dir>]
+      [--workflow <file or name>] [--event <event>] [--branch <name>]
+      (--commit waits up to 3 min for its run; GitHub needs --workflow, GitLab takes none)
 
 Tracker:
   rig tracker pull                          Import tracker issues as tasks

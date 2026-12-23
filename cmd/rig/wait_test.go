@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,5 +236,35 @@ func TestLogTail(t *testing.T) {
 func TestPrWaitDefaultTimeout(t *testing.T) {
 	if defaultWaitSecs != 3600 {
 		t.Fatalf("defaultWaitSecs = %d, want 3600", defaultWaitSecs)
+	}
+}
+
+func TestWaitByCommitGoesOnAsRun(t *testing.T) {
+	sha := strings.Repeat("AB12", 10)
+	f := &forgetest.Forge{CommitRuns: []forge.Run{{ID: 7}}, Wait: forge.WaitResult{Green: true}}
+	r := waitWith(t, f, time.Minute, time.Millisecond, nil, "--commit", sha)
+	if r != (result{0, "CI green: run 7\n", ""}) {
+		t.Fatalf("%+v", r)
+	}
+	want := []string{"Runs " + strings.ToLower(sha) + " ", "WaitChecks {PR:0 Run:7}"}
+	if !slices.Equal(f.Calls, want) {
+		t.Fatalf("calls = %q, want %q", f.Calls, want)
+	}
+}
+
+func TestWaitByCommitLooksAgain(t *testing.T) {
+	f := &forgetest.Forge{}
+	r := waitWith(t, f, 20*time.Millisecond, time.Millisecond, nil, "--commit", strings.Repeat("a", 64), "--workflow", "ci.yml")
+	want := "ci-wait: no run of ci.yml appeared on aaaaaaa after waiting 20ms\n"
+	if r != (result{2, "", want}) || len(f.Calls) < 2 {
+		t.Fatalf("%+v, calls %d", r, len(f.Calls))
+	}
+}
+
+func TestWaitByCommitForgeError(t *testing.T) {
+	f := &forgetest.Forge{RunsErr: errors.New("gh failed: no")}
+	r := waitWith(t, f, time.Minute, time.Millisecond, nil, "--commit", strings.Repeat("a", 40))
+	if r != (result{2, "", "ci-wait: gh failed: no\n"}) || len(f.Calls) != 1 {
+		t.Fatalf("%+v, calls %q", r, f.Calls)
 	}
 }

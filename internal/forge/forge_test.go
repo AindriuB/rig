@@ -47,3 +47,30 @@ func TestKindForHost(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchRun(t *testing.T) {
+	runs := []Run{
+		{ID: 5, File: "ci.yml", Workflow: "CI", Event: "push", Branch: "v1"},
+		{ID: 4, File: "release.yaml", Workflow: "Release", Event: "release", Branch: "v1"},
+		{ID: 3, File: "release.yaml", Workflow: "Release", Event: "push", Branch: "main"},
+		{ID: 2, File: "release.yaml", Workflow: "Release", Event: "push", Branch: "v1"},
+		{ID: 1, File: "release.yaml", Workflow: "Release", Event: "push", Branch: "v1"},
+	}
+	for _, tc := range []struct {
+		filter RunFilter
+		want   int64 // 0 means no match
+	}{
+		{RunFilter{}, 5},
+		{RunFilter{Workflow: "release.yaml"}, 4},
+		{RunFilter{Workflow: "Release", Event: "push"}, 3},
+		{RunFilter{Workflow: "release.yaml", Event: "push", Branch: "v1"}, 2},
+		{RunFilter{Branch: "v2"}, 0},
+		{RunFilter{Workflow: "release"}, 0},
+		{RunFilter{Workflow: "release.yml"}, 0},
+	} {
+		got, ok := MatchRun(runs, tc.filter)
+		if got.ID != tc.want || ok != (tc.want != 0) {
+			t.Errorf("MatchRun(%+v) = %d, %v; want %d", tc.filter, got.ID, ok, tc.want)
+		}
+	}
+}

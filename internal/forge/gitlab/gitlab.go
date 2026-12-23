@@ -383,6 +383,26 @@ func (c *Client) pipeline(ctx context.Context, t forge.WaitTarget) (pipelineJSON
 	return *m.HeadPipeline, nil
 }
 
+// Runs lists the pipelines on a commit. GitLab has no workflows.
+func (c *Client) Runs(ctx context.Context, sha, workflow string) ([]forge.Run, error) {
+	if workflow != "" {
+		return nil, errors.New("GitLab has no workflows: leave --workflow out")
+	}
+	var ps []struct {
+		ID     int64  `json:"id"`
+		Ref    string `json:"ref"`
+		Source string `json:"source"`
+	}
+	if err := c.api(ctx, "projects/:id/pipelines?sha="+sha+"&per_page=100", &ps); err != nil {
+		return nil, err
+	}
+	out := make([]forge.Run, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, forge.Run{ID: p.ID, Event: p.Source, Branch: p.Ref})
+	}
+	return out, nil
+}
+
 var jobLinkRE = regexp.MustCompile(`/-/jobs/([0-9]+)`)
 
 // FailedLogs returns each failed job's trace as job<TAB>-<TAB>line. A check

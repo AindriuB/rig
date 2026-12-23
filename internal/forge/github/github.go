@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -362,6 +363,75 @@ func (c *Client) waitRun(ctx context.Context, run string) (forge.WaitResult, err
 		}
 	}
 	return res, nil
+}
+
+// Runs lists the workflow runs on a commit. A workflow named by its name, not
+// its file, is looked up by workflow_id: a run's own name may be its run-name.
+func (c *Client) Runs(ctx context.Context, sha, workflow string) ([]forge.Run, error) {
+	if workflow == "" {
+		return nil, errors.New("GitHub needs --workflow <file or name> with --commit")
+	}
+	var v struct {
+		WorkflowRuns []struct {
+			ID         int64  `json:"id"`
+			Path       string `json:"path"`
+			Event      string `json:"event"`
+			HeadBranch string `json:"head_branch"`
+			WorkflowID int64  `json:"workflow_id"`
+		} `json:"workflow_runs"`
+	}
+	if err := c.api(ctx, "repos/{owner}/{repo}/actions/runs?head_sha="+sha+"&per_page=100", &v); err != nil {
+		return nil, err
+	}
+	var names map[int64]string
+	if !forge.IsWorkflowFile(workflow) && len(v.WorkflowRuns) > 0 {
+		var err error
+		if names, err = c.workflowNames(ctx); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]forge.Run, 0, len(v.WorkflowRuns))
+	for _, r := range v.WorkflowRuns {
+		file, _, _ := strings.Cut(r.Path, "@")
+		out = append(out, forge.Run{ID: r.ID, File: path.Base(file), Workflow: names[r.WorkflowID],
+			Event: r.Event, Branch: r.HeadBranch})
+	}
+	return out, nil
+}
+
+// workflowNames maps every workflow's id to its name.
+func (c *Client) workflowNames(ctx context.Context) (map[int64]string, error) {
+	names := map[int64]string{}
+	for page := 1; ; page++ {
+		var v struct {
+			Workflows []struct {
+				ID   int64  `json:"id"`
+				Name string `json:"name"`
+			} `json:"workflows"`
+		}
+		if err := c.api(ctx, "repos/{owner}/{repo}/actions/workflows?per_page=100&page="+strconv.Itoa(page), &v); err != nil {
+			return nil, err
+		}
+		for _, w := range v.Workflows {
+			names[w.ID] = w.Name
+		}
+		if len(v.Workflows) < 100 {
+			return names, nil
+		}
+	}
+}
+
+// api runs `gh api <endpoint>` and decodes the JSON into v. gh fills
+// {owner} and {repo} from the repository.
+func (c *Client) api(ctx context.Context, endpoint string, v any) error {
+	res, err := c.gh(ctx, "api", endpoint)
+	if err != nil {
+		return fail(err, res.Stderr)
+	}
+	if err := json.Unmarshal(res.Stdout, v); err != nil {
+		return fmt.Errorf("gh api %s: unreadable JSON: %w", endpoint, err)
+	}
+	return nil
 }
 
 var jobLinkRE = regexp.MustCompile(`/actions/runs/[0-9]+/job/([0-9]+)`)

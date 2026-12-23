@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `rig pr wait --commit <rev> --workflow <file or name>` finds the CI run of a commit, waits up to three minutes for it to appear, then waits for it as `--run <id>` does. `--event` and `--branch` narrow the match. GitHub needs `--workflow`; GitLab finds the pipeline by commit and takes none. `rig features` lists it as `wait-commit`.
+
 ## [1.2.2] - 2026-12-22
 
 ### Fixed

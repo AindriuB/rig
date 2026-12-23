@@ -41,7 +41,7 @@ func (f *flagSet) boolean(name string) *bool {
 var knownOptions = map[string]bool{
 	"--actor": true, "--all": true, "--apply": true, "--base": true, "--blocking": true,
 	"--body": true, "--body-file": true, "--branch": true, "--budget": true, "--check": true,
-	"--children": true, "--claim": true, "--comment": true, "--draft": true, "--dropped": true,
+	"--children": true, "--claim": true, "--comment": true, "--commit": true, "--draft": true, "--dropped": true, "--event": true,
 	"--criterion": true, "--dry-run": true, "--evidence": true, "--expect": true, "--fetch": true,
 	"--field": true, "--findings": true, "--flake": true, "--force": true, "--format": true,
 	"--from": true, "--global": true, "--graph": true, "--head": true, "--help": true,
@@ -57,7 +57,7 @@ var knownOptions = map[string]bool{
 	"--state": true, "--status": true, "--store": true, "--summary": true, "--task": true,
 	"--task-file": true, "--template": true, "--text": true, "--title": true, "--to": true,
 	"--token": true, "--tree": true, "--url": true, "--user": true, "--verdict": true,
-	"--version": true, "--who": true, "--worktree": true, "-h": true,
+	"--version": true, "--who": true, "--workflow": true, "--worktree": true, "-h": true,
 }
 
 // shownOption is how an unknown option appears in an error. The value after
