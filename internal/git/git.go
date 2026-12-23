@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/AindriuB/rig/internal/proc"
 )
@@ -404,7 +403,7 @@ func (r Repo) outsidePushURLs(ctx context.Context, remote string) ([]string, err
 }
 
 func cannotRead(remote string, res proc.Result, err error) error {
-	reason := failureLines(string(res.Stderr), nil)
+	reason := failureLines(string(res.Stderr))
 	if len(reason) == 0 {
 		return fmt.Errorf("cannot read the remote %s: %w", remote, err)
 	}
@@ -417,7 +416,8 @@ func cannotRead(remote string, res proc.Result, err error) error {
 // carries no `+`, so it can never force. Tags do not follow.
 //
 // Push does not decide whether the branch may be pushed; the caller does.
-// urls are the remote's push URLs, whose credentials are kept out of the error.
+// urls are the remote's push URLs: when one holds credentials, the error carries
+// nothing that git wrote.
 func (r Repo) Push(ctx context.Context, remote, branch string, urls ...string) error {
 	if remote == "" || strings.HasPrefix(remote, "-") {
 		return fmt.Errorf("git push: invalid remote %q", remote)
@@ -430,11 +430,13 @@ func (r Repo) Push(ctx context.Context, remote, branch string, urls ...string) e
 	}
 	ref := "refs/heads/" + branch
 	args := []string{"push", "--no-follow-tags", "--set-upstream", "--", remote, ref + ":" + ref}
+	// Decided from the addresses alone, before git runs.
+	withhold := slices.ContainsFunc(urls, holdsCredentials)
 	res, err := r.runWith(ctx, untraced(pushTimeout), args...)
 	if err == nil {
 		return nil
 	}
-	return pushError(res, err, urls)
+	return pushError(res, err, withhold)
 }
 
 // traceVars are git's variables that name a trace target.
@@ -463,32 +465,44 @@ func untraced(timeout time.Duration) proc.Options {
 	return o
 }
 
-// withheld is printed in place of git's text when an address is unclear.
-const withheld = `git's message is not shown, because an address of origin holds an "@", "/", "?" or "#" ` +
-	`that may be part of a user name, password or token; write such a character percent-encoded ("@" is %40), ` +
-	`or run "git push" to see the message`
+// withheld is printed in place of git's text when an address holds credentials.
+const withheld = "git's message is not shown, because an address of origin may hold a user name, " +
+	`password or token; run "git push" to see it`
 
-// unclear reports whether git may read the address's credentials otherwise
-// than the user meant, so that any part of it may show in what git prints.
-func unclear(address string) bool {
-	_, rest, ok := strings.Cut(address, "://")
-	if !ok {
+var (
+	helperRE  = regexp.MustCompile(`^[A-Za-z0-9+.-]+::`)
+	encodedRE = regexp.MustCompile(`(?i)%(40|3a|2f|3f|23|25)`)
+	plainRE   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*$`)
+	scpRE     = regexp.MustCompile(`^[^@/:#%]+@[^@/:]+:[^@]*$`)
+)
+
+// holdsCredentials reads an address by the task file's table, first row that
+// fits. It fails closed: only what the table calls clean is clean.
+func holdsCredentials(address string) bool {
+	scheme, rest, isURL := strings.Cut(address, "://")
+	switch {
+	case helperRE.MatchString(address),
+		strings.Contains(address, "?"), encodedRE.MatchString(address),
+		isURL && (strings.Contains(address, "#") || !plainRE.MatchString(scheme)):
+		return true
+	case !strings.Contains(address, "@"):
 		return false
+	case isURL:
+		user := rest[:strings.LastIndex(rest, "@")]
+		ssh := slices.Contains([]string{"ssh", "git+ssh", "ssh+git"}, strings.ToLower(scheme))
+		return user == "" || strings.ContainsAny(user, "@:/%") || user != "git" && !ssh
 	}
-	_, query, _ := strings.Cut(rest, "?")
-	at := strings.LastIndex(rest, "@")
-	return at >= 0 && strings.ContainsAny(rest[:at], "@/?#") || strings.Contains(query, "#")
+	return !scpRE.MatchString(address)
 }
 
 // pushError words a failed push from what git wrote.
-func pushError(res proc.Result, err error, urls []string) error {
+func pushError(res proc.Result, err error, withhold bool) error {
 	lines := []string{withheld}
-	// Decided from the addresses alone, before git's text is looked at.
-	if !slices.ContainsFunc(urls, unclear) {
+	if !withhold {
 		// Some versions of git leave a pre-push hook's stdout on stdout.
 		stdout := whole(res.Stdout, res.StdoutTruncated)
 		stderr := whole(res.Stderr, res.StderrTruncated)
-		lines = failureLines(string(stdout)+"\n"+string(stderr), urls)
+		lines = failureLines(string(stdout) + "\n" + string(stderr))
 		if res.StdoutTruncated || res.StderrTruncated {
 			lines = append(lines, "(git's output was too long; the rest is not shown)")
 		}
@@ -536,11 +550,11 @@ const (
 	maxLineLen = 500 // characters
 )
 
-// failureLines picks the lines of git's output that give a reason, without
-// credentials. Unknown lines stay.
-func failureLines(out string, urls []string) []string {
+// failureLines picks the lines of git's output that give a reason, redacted.
+// Unknown lines stay.
+func failureLines(out string) []string {
 	// Redact before splitting and cutting, so no half of a secret is left.
-	raw := strings.Split(strings.ReplaceAll(redact(out, urls), "\r", "\n"), "\n")
+	raw := strings.Split(strings.ReplaceAll(redact(out), "\r", "\n"), "\n")
 	var all []string
 	for _, l := range raw {
 		if l = strings.TrimRight(l, " \t"); l != "" {
@@ -583,9 +597,8 @@ func failureLines(out string, urls []string) []string {
 }
 
 var (
-	schemeRE  = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
-	authRE    = regexp.MustCompile(`(?i)authorization:[ \t]*([^\r\n]*[^ \t\r\n])`)
-	escapedRE = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+	schemeRE = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
+	authRE   = regexp.MustCompile(`(?i)authorization:[ \t]*([^\r\n]*[^ \t\r\n])`)
 )
 
 // hidden is a stretch of text to be replaced by with.
@@ -594,10 +607,10 @@ type hidden struct {
 	with     string
 }
 
-// redact removes credentials from text: in every URL all up to the last "@" and
-// all after the first "?", Authorization header values, and the secrets of urls.
-// All are found in the text as given and replaced in one pass.
-func redact(text string, urls []string) string {
+// redact removes from text, in every URL, all up to the last "@" and all after
+// the first "?", and Authorization header values. All are found in the text as
+// given and replaced in one pass.
+func redact(text string) string {
 	var spans []hidden
 	// Every scheme://, so that a URL inside another one is covered too.
 	for _, m := range schemeRE.FindAllStringIndex(text, -1) {
@@ -616,16 +629,6 @@ func redact(text string, urls []string) string {
 	}
 	for _, m := range authRE.FindAllStringSubmatchIndex(text, -1) {
 		spans = append(spans, hidden{m[2], m[3], "<redacted>"})
-	}
-	for _, s := range secrets(urls) {
-		for from := 0; ; from++ {
-			i := strings.Index(text[from:], s)
-			if i < 0 {
-				break
-			}
-			from += i
-			spans = append(spans, hidden{from, from + len(s), "<redacted>"})
-		}
 	}
 	return replace(text, spans)
 }
@@ -649,58 +652,6 @@ func replace(text string, spans []hidden) string {
 	}
 	b.WriteString(text[done:])
 	return b.String()
-}
-
-// minSecret is the length below which anything but a whole password is too
-// likely to be an ordinary word to hide outside its URL.
-const minSecret = 4
-
-// secrets are the strings of urls to hide wherever they stand, each as written
-// and percent-decoded. All before the last "@" is the userinfo.
-func secrets(urls []string) []string {
-	var found []string
-	add := func(s string, shortest int) {
-		decoded := escapedRE.ReplaceAllStringFunc(s, func(e string) string {
-			b, _ := strconv.ParseUint(e[1:], 16, 8)
-			return string([]byte{byte(b)})
-		})
-		for _, f := range []string{s, decoded} {
-			if f != "" && utf8.RuneCountInString(f) >= shortest {
-				found = append(found, f)
-			}
-		}
-	}
-	for _, u := range urls {
-		scheme, rest, ok := strings.Cut(u, "://")
-		if !ok {
-			continue
-		}
-		var user, password string
-		if at := strings.LastIndex(rest, "@"); at >= 0 {
-			user, password, _ = strings.Cut(rest[:at], ":")
-		}
-		add(password, 1)
-		var values []string
-		// A remote helper's "<name>::" may stand before the scheme.
-		scheme = scheme[strings.LastIndex(scheme, ":")+1:]
-		if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
-			values = append(values, user)
-		}
-		if _, query, ok := strings.Cut(rest, "?"); ok {
-			if !strings.Contains(query, "=") {
-				values = append(values, query)
-			}
-			for _, part := range strings.Split(query, "&") {
-				if _, value, ok := strings.Cut(part, "="); ok {
-					values = append(values, value)
-				}
-			}
-		}
-		for _, v := range values {
-			add(v, minSecret)
-		}
-	}
-	return found
 }
 
 // UnlandedCount is the number of commits reachable from tip but not from ref.

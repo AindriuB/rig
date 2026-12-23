@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +23,7 @@ func TestPushReasonChoosesLines(t *testing.T) {
 		{"To without a ref line, and a carriage return", "To /x\rsomething new\n", "To /x\nsomething new"},
 		{"nothing", "\n\n", ""},
 	} {
-		if got := strings.Join(failureLines(c.stderr, nil), "\n"); got != c.want {
+		if got := strings.Join(failureLines(c.stderr), "\n"); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -35,106 +34,62 @@ func TestPushReasonCuts(t *testing.T) {
 	for i := 1; i <= 25; i++ {
 		fmt.Fprintf(&b, "line %d\n", i)
 	}
-	got := failureLines(b.String(), nil)
+	got := failureLines(b.String())
 	if len(got) != 21 || got[0] != "(5 earlier lines not shown)" || got[1] != "line 6" || got[20] != "line 25" {
 		t.Errorf("got %q", got)
 	}
 	long := strings.Repeat("é", 600)
-	if got := failureLines(long, nil); len(got) != 1 || got[0] != strings.Repeat("é", 500) {
+	if got := failureLines(long); len(got) != 1 || got[0] != strings.Repeat("é", 500) {
 		t.Errorf("long line: %d lines, %d bytes", len(got), len(got[0]))
 	}
 	// A secret that straddles the cut is removed first, not left half printed.
-	got = failureLines(strings.Repeat("a", 495)+"not-a-real-token", []string{"http://not-a-real-token@h/r"})
+	got = failureLines(strings.Repeat("a", 475) + " Authorization: not-a-real-token")
 	if strings.Contains(got[0], "not-a") {
-		t.Errorf("straddling secret: %q", got[0][480:])
+		t.Errorf("straddling secret: %q", got[0][470:])
 	}
 }
 
 func TestPushReasonRedacts(t *testing.T) {
-	for _, c := range []struct {
-		name, in, want string
-		urls           []string
-	}{
-		{"user in any URL", "at 'http://not-a-real-token@h:1/r': no", "at 'http://h:1/r': no", nil},
-		{"two @", "ssh://a@b:not-a-real-token@h/r", "ssh://h/r", nil},
-		{"query", "'http://h/n.git?private_token=not-a-real-token/' not found", "'http://h/n.git?<redacted>' not found", nil},
-		{"password as written and decoded", "a%2Db a-b", "<redacted> <redacted>", []string{"ssh://u:a%2Db@h/r"}},
-		{"password with a space", "p: not a token", "p: <redacted>", []string{"http://u:not a token@h/r"}},
-		{"http user without a password", "user toke", "user <redacted>", []string{"https://toke:@h/r"}},
-		{"ssh user is not a secret", "git@h", "git@h", []string{"ssh://git@h/r"}},
-		{"scp-like and paths have none", "git@h:o/r /tmp/r", "git@h:o/r /tmp/r", []string{"git@h:o/r", "/tmp/r"}},
+	for _, c := range []struct{ name, in, want string }{
+		{"user in any URL", "at 'http://not-a-real-token@h:1/r': no", "at 'http://h:1/r': no"},
+		{"two @", "ssh://a@b:not-a-real-token@h/r", "ssh://h/r"},
+		{"query", "'http://h/n.git?private_token=not-a-real-token/' not found", "'http://h/n.git?<redacted>' not found"},
 		{"URL nested in a path", "'http://h/https://not-a-real-token@h.invalid/n.git/' not found",
-			"'http://h.invalid/n.git/' not found", nil},
-		{"two URLs in one word", "http://h/a,http://u:not-a-real-token@h/b", "http://h/b", nil},
-		{"URL nested in a query", "http://h/a?x=http://u:not-a-real-token@h/b end", "http://<redacted> end", nil},
-		{"@ inside a query", "'http://h/n.git?email=a@b&t=not-a-real-token' x", "'http://<redacted>' x", nil},
-		{"slash before the @", "'http://u:abc/not-a-real-token@h/r'", "'http://h/r'", nil},
-		{"? before the @", "'http://u:ab?not-a-real-token@h/r'", "'http://<redacted>'", nil},
-		{"# before the @", "'http://not-a-real-token#x@h/r'", "'http://h/r'", nil},
-		{"user beside a password", "with user 'not-a-real-token'", "with user '<redacted>'",
-			[]string{"http://not-a-real-token:x-oauth-basic@h/r"}},
-		{"user beside a password, decoded", "user a-bc", "user <redacted>", []string{"https://a%2Dbc:pass@h/r"}},
-		{"the user git is public", "git: <pw>", "git: <pw>", []string{"http://git:not-a-real-token@h/r"}},
-		{"query value outside a URL", "GET /n.git?private_token=not-a-real-token/info/refs",
-			"GET /n.git?private_token=<redacted>/info/refs", []string{"http://h/n.git?a=1&private_token=not-a-real-token"}},
-		{"query without =", "GET /n.git?not-a-real-token/x", "GET /n.git?<redacted>/x", []string{"http://h/n.git?not-a-real-token"}},
-		{"short query value", "abc 'http://h/r?v=abc'", "abc 'http://h/r?<redacted>'", []string{"http://h/r?v=abc"}},
+			"'http://h.invalid/n.git/' not found"},
+		{"two URLs in one word", "http://h/a,http://u:not-a-real-token@h/b", "http://h/b"},
+		{"URL nested in a query", "http://h/a?x=http://u:not-a-real-token@h/b end", "http://<redacted> end"},
+		{"@ inside a query", "'http://h/n.git?email=a@b&t=not-a-real-token' x", "'http://<redacted>' x"},
+		{"slash before the @", "'http://u:abc/not-a-real-token@h/r'", "'http://h/r'"},
+		{"? before the @", "'http://u:ab?not-a-real-token@h/r'", "'http://<redacted>'"},
+		{"# before the @", "'http://not-a-real-token#x@h/r'", "'http://h/r'"},
 		{"Authorization header", "=> Send header: Authorization: Basic not-a-real-token\r\nnext",
-			"=> Send header: Authorization: <redacted>\r\nnext", nil},
+			"=> Send header: Authorization: <redacted>\r\nnext"},
 		{"HTTP/2 authorization header", "[HTTP/2] [1] [authorization: Bearer not-a-real-token]",
-			"[HTTP/2] [1] [authorization: <redacted>", nil},
-		{"placeholder is not rewritten", "a red cat", "a <redacted> cat", []string{"http://u:red@h/r"}},
-		{"overlapping occurrences", "ababa", "<redacted>", []string{"ssh://u:aba@h/r"}},
+			"[HTTP/2] [1] [authorization: <redacted>"},
+		{"URL in a header", "authorization: see http://u:not-a-real-token@h/r?x", "authorization: <redacted>"},
 	} {
-		if got := redact(c.in, c.urls); got != c.want {
+		if got := redact(c.in); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
 }
 
-func TestPushReasonChoosesSecrets(t *testing.T) {
-	for _, c := range []struct {
-		url  string
-		want []string
-	}{
-		{"https://token@h/r", []string{"token"}},
-		{"https://tok@h/r", nil},
-		{"http://git@h/r", nil},
-		{"http://u:git@h/r", []string{"git"}},
-		{"ssh://token@h/r", nil},
-		{"ssh://u:pw@h/r", []string{"pw"}},
-		{"HTTPS://user:pw@h/r", []string{"pw", "user"}},
-		{"http://u:a%2Db@h/r", []string{"a%2Db", "a-b"}},
-		{"http://h/r?a=long&b=abc&bare", []string{"long"}},
-		{"http://h/r?t=ab%2Dcd", []string{"ab%2Dcd", "ab-cd"}},
-		{"http://h/r?whole", []string{"whole"}},
-		{"foo::https://user@h/r", []string{"user"}},
-		{"a::b::HTTP://user:pw@h/r", []string{"pw", "user"}},
-		{"foo::ssh://user@h/r", nil},
-		{"git@h:o/r", nil},
-	} {
-		got := secrets([]string{c.url})
-		slices.Sort(got)
-		got = slices.Compact(got)
-		slices.Sort(c.want)
-		if !slices.Equal(got, c.want) {
-			t.Errorf("%s: got %q, want %q", c.url, got, c.want)
-		}
-	}
-}
-
 func TestPushReasonTimeoutText(t *testing.T) {
-	err := pushError(proc.Result{Stderr: []byte("one http://not-a-real-token@h/r\n")}, proc.ErrTimeout, nil)
+	err := pushError(proc.Result{Stderr: []byte("one http://not-a-real-token@h/r\n")}, proc.ErrTimeout, false)
 	if got := err.Error(); got != "git push: one http://h/r: timed out" || !errors.Is(err, proc.ErrTimeout) {
 		t.Errorf("one line: %q", got)
 	}
-	err = pushError(proc.Result{Stderr: []byte("one\ntwo\n")}, proc.ErrTimeout, nil)
+	err = pushError(proc.Result{Stderr: []byte("one\ntwo\n")}, proc.ErrTimeout, false)
 	if got := err.Error(); got != "git push: timed out:\n  one\n  two" {
 		t.Errorf("two lines: %q", got)
 	}
 }
 
-// A push that really runs out of time prints no credential.
+// The message for an address that holds credentials, as the task file words it.
+const fixedMessage = "git's message is not shown, because an address of origin may hold a user name, " +
+	`password or token; run "git push" to see it`
+
+// A push that really runs out of time prints only the fixed message.
 func TestPushReasonDeadlineHidesCredentials(t *testing.T) {
 	repo, remote := newRepo(t)
 	sh(t, repo, "checkout", "-q", "-b", "task/07-foo")
@@ -143,97 +98,146 @@ func TestPushReasonDeadlineHidesCredentials(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := "#!/bin/sh\necho 'http://u:not-a-real-token@h/r' >&2\necho not-a-real-token >&2\nsleep 60\n"
+	marker := filepath.Join(t.TempDir(), "ran")
+	body := "#!/bin/sh\n: > '" + filepath.ToSlash(marker) + "'\necho not-a-real-token >&2\nsleep 60\n"
 	if err := os.WriteFile(hook, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	short, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := Repo{Dir: repo}.Push(short, "origin", "task/07-foo", "http://u:not-a-real-token@h/r", remote)
+	err := Repo{Dir: repo}.Push(short, "origin", "task/07-foo", remote, "http://u:not-a-real-token@h.invalid/r")
 	if !errors.Is(err, proc.ErrTimeout) {
 		t.Fatalf("err = %v, want a timeout", err)
 	}
-	if got := err.Error(); strings.Contains(got, "not-a-real-token") || !strings.Contains(got, "<redacted>") {
+	if got := err.Error(); got != "git push: "+fixedMessage+": git timed out" {
 		t.Errorf("got %q", got)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("the hook did not run: %v", err)
 	}
 }
 
-// The message an address git may read otherwise gets, as the task file words it.
-const fixedMessage = `git's message is not shown, because an address of origin holds an "@", "/", "?" or "#" ` +
-	`that may be part of a user name, password or token; write such a character percent-encoded ("@" is %40), ` +
-	`or run "git push" to see the message`
-
-func rejected(stderr string, urls ...string) string {
-	return pushError(proc.Result{Stderr: []byte(stderr)}, &proc.ExitError{Code: 1}, urls).Error()
+func TestPushReasonReadsAddresses(t *testing.T) {
+	for want, addresses := range map[bool][]string{
+		false: {
+			"https://h/p", "https://git@h/p", "HTTP://git@h/p", "ssh://git@h:22/p", "ssh://anyname@h/p",
+			"SSH://anyname@h/p", "git+ssh://anyname@h/p", "ssh+git://anyname@h/p", "git://git@h/p",
+			"https://h/p%20q", "https://git@h/p%20q", "git@h:p", "anyname@h:o/r", "git@h:p#1", "git@h:",
+			"/tmp/r", "../r", "origin.git", `C:\repos\r`, "C:/repos/r", "file:///tmp/r",
+		},
+		true: {
+			// Row 1, a remote helper.
+			"foo::bar", "foo::https://h/p",
+			// Row 2, a query or an encoded delimiter.
+			"https://h/p?t=x", "/tmp/r?x", "https://h/p%40q", "git@h:p%3aq", "/tmp/%2F", "https://h/%3f",
+			"https://h/%23", "https://h/%25", "https://h/p#f",
+			// Row 3, no plain scheme.
+			"1http://h/p", "://h/p", "u@h:x://y", "e:/h://p",
+			// Row 5 does not hold.
+			"https://token@h/p", "https://Git@h/p", "http://u:pw@h/p", "ssh://u:pw@h/p", "ssh://u:@h/p",
+			"ssh://@h/p", "git://name@h/p", "file://name@h/p", "https://h/a@b", "ssh://git@h/a@b",
+			"ssh://a@b@h/p",
+			// Rows 6 and 7.
+			"u:pw@h:p", "token@h/p", "@h:p", "a@b@h:p", "a/b@h:p", "a#b@h:p", "a%b@h:p", "git@:p",
+			"e:/pw@h:path", "/tmp/a@b", `C:\a@b`,
+		},
+	} {
+		for _, a := range addresses {
+			if got := holdsCredentials(a); got != want {
+				t.Errorf("%q: got %v", a, got)
+			}
+		}
+	}
 }
 
-// Each separator at every position of a password, a lone user name and a query
-// value. By the rule, any of them in the userinfo gets the fixed message, and in
-// a query only "@" and "#" do; "/" and "?" there are read as the user meant.
+// The addresses are built from their secrets, so the test knows which hold one.
+// git may run no transport here: a push fails before any connection or lookup.
 func TestPushReasonFixedMessage(t *testing.T) {
-	const fake = "not-a-real-token"
-	cases := 0
-	for _, kind := range []struct {
-		name, before, after, fixedFor string
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	dir, _ := newRepo(t)
+	sh(t, dir, "checkout", "-q", "-b", "task/07-foo")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "none") // after newRepo, which pushes
+	repo := Repo{Dir: dir}
+	push := func(address string) string {
+		t.Helper()
+		sh(t, dir, "config", "remote.origin.url", address)
+		urls, err := repo.PushURLs(ctx, "origin")
+		if err != nil {
+			t.Fatalf("%q: %v", address, err)
+		}
+		err = repo.Push(ctx, "origin", "task/07-foo", urls...)
+		if !errors.Is(err, ErrRejected) {
+			t.Fatalf("%q: %v", address, err)
+		}
+		return err.Error()
+	}
+
+	const password, name, token = "not-a-password", "not-a-user", "not-a-real-token"
+	forms := []struct {
+		before, secret, after string
+		held                  bool // false: a name that is no credential there
 	}{
-		{"password", "http://user:", "@h.invalid/n.git", "@/?#"},
-		{"lone user name", "http://", "@h.invalid/n.git", "@/?#"},
-		{"query value", "http://h.invalid/n.git?t=", "", "@#"},
-	} {
-		for _, sep := range "@/?#" {
-			for i := 0; i <= len(fake); i++ {
+		{"http://u:", password, "@127.0.0.1/r", true},
+		{"https://u:", password, "@127.0.0.1/r", true},
+		{"ssh://u:", password, "@127.0.0.1/r", true},
+		{"git://u:", password, "@127.0.0.1/r", true},
+		{"file://u:", password, "@127.0.0.1/r", true},
+		{"foo::https://u:", password, "@127.0.0.1/r", true},
+		{"1http://u:", password, "@127.0.0.1/r", true},
+		{"u:", password, "@127.0.0.1:path", true},
+		{"u:", password, "@127.0.0.1:x://y", true},
+		{"e:/", password, "@127.0.0.1:path", true},
+		{"http://", name, "@127.0.0.1/r", true},
+		{"https://", token, "@127.0.0.1/r", true},
+		{"http://127.0.0.1/r?t=", token, "", true},
+		{"foo::http://", token, "@127.0.0.1/r", true},
+		{"", token, "@127.0.0.1/r", true},
+		{"ssh://", name, "@127.0.0.1/r", false},
+		{"git://", name, "@127.0.0.1/r", false},
+		{"file://", name, "@127.0.0.1/r", false},
+		{"", name, "@127.0.0.1:path", false},
+	}
+	cases, pushed := 0, 0
+	for _, f := range forms {
+		for _, sep := range []string{"@", ":", "/", "?", "#", "%", "%40", "%3A", "%2F", "%3F", "%23", "%25"} {
+			for i := 0; i <= len(f.secret); i++ {
+				address := f.before + f.secret[:i] + sep + f.secret[i:] + f.after
+				// A ":" in a name makes what follows it a password.
+				if !f.held && sep != ":" && sep != "%3A" {
+					continue
+				}
 				cases++
-				secret := fake[:i] + string(sep) + fake[i:]
-				url := kind.before + secret + kind.after
-				got := rejected("secret "+secret+"\nat '"+url+"'\n", url)
-				if strings.ContainsRune(kind.fixedFor, sep) {
-					if got != "push rejected: "+fixedMessage {
-						t.Errorf("%s %q: got %q", kind.name, secret, got)
+				if !holdsCredentials(address) {
+					t.Errorf("called clean: %q", address)
+				} else if cases%31 == 0 {
+					pushed++
+					if got := push(address); got != "push rejected: "+fixedMessage {
+						t.Errorf("%q: got %q", address, got)
 					}
-				} else if !strings.Contains(got, "secret <redacted>") || strings.Contains(got, secret) {
-					t.Errorf("%s %q: want git's reason, hidden: %q", kind.name, secret, got)
 				}
 			}
 		}
 	}
-	t.Logf("%d cases", cases)
-}
-
-func TestPushReasonWhichAddressesGetTheFixedMessage(t *testing.T) {
-	for _, c := range []struct {
-		name  string
-		fixed bool
-		urls  []string
-	}{
-		{"percent-encoded", false, []string{"http://u%40v:a%2Fb%3F%23@h/n.git"}},
-		{"an @ in the path", true, []string{"http://h/a@b.git"}},
-		{"a # after the first ?", true, []string{"http://h/n.git?a=1#b"}},
-		{"a # without a ?", false, []string{"http://h/n.git#b"}},
-		{"the second address", true, []string{"/tmp/r", "ssh://u:a/b@h/r"}},
-		{"behind a helper", true, []string{"foo::http://u:a?b@h/r"}},
-		{"no ://", false, []string{"git@h:o/a@b?c#d"}},
-	} {
-		got := rejected("the reason\n", c.urls...)
-		if want := "push rejected: the reason"; !c.fixed && got != want {
-			t.Errorf("%s: got %q", c.name, got)
-		} else if c.fixed && got != "push rejected: "+fixedMessage {
-			t.Errorf("%s: got %q", c.name, got)
+	for _, address := range []string{"e:/not-a-password@127.0.0.1:path", "u:not-a-password@127.0.0.1:x://y"} {
+		if got := push(address); got != "push rejected: "+fixedMessage {
+			t.Errorf("%q: got %q", address, got)
 		}
 	}
-	got := rejected("secret us@er a/b?#\n", "http://us%40er:a%2Fb%3F%23@h/n.git")
-	if got != "push rejected: secret <redacted> <redacted>" {
-		t.Errorf("decoded: got %q", got)
+	for _, address := range []string{
+		"https://127.0.0.1/p", "https://git@127.0.0.1/p", "ssh://git@127.0.0.1:22/p",
+		"ssh://anyname@127.0.0.1/p", "git@127.0.0.1:p", "/nowhere/p", `C:\nowhere\p`,
+	} {
+		if got := push(address); !strings.Contains(got, "not allowed") {
+			t.Errorf("%q: want git's reason: %q", address, got)
+		}
 	}
-	err := pushError(proc.Result{Stderr: []byte("not-a-real-token\n")}, proc.ErrTimeout, []string{"http://u:a/not-a-real-token@h/r"})
-	if err.Error() != "git push: "+fixedMessage+": timed out" || !errors.Is(err, proc.ErrTimeout) {
-		t.Errorf("timeout: got %q", err)
-	}
+	t.Logf("%d addresses, %d pushed", cases, pushed)
 }
 
 // A stream cut at rig's limit may end in half a secret.
 func TestPushReasonCutStream(t *testing.T) {
 	const note = "(git's output was too long; the rest is not shown)"
-	urls := []string{"http://u:not-a-real-token@h/r"}
 	for _, c := range []struct {
 		name, want string
 		res        proc.Result
@@ -244,7 +248,7 @@ func TestPushReasonCutStream(t *testing.T) {
 			StdoutTruncated: true, Stderr: []byte("err")}},
 		{"no whole line", note, proc.Result{Stderr: []byte("secret not-a-re"), StderrTruncated: true}},
 	} {
-		got := pushError(c.res, &proc.ExitError{Code: 1}, urls).Error()
+		got := pushError(c.res, &proc.ExitError{Code: 1}, false).Error()
 		if got = strings.TrimPrefix(strings.TrimPrefix(got, "push rejected:"), "\n "); strings.TrimPrefix(got, " ") != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}

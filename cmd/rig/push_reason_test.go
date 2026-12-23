@@ -194,17 +194,26 @@ func gitHTTP(t *testing.T, remote string) (host string) {
 	return strings.TrimPrefix(s.URL, "http://")
 }
 
-func TestPushReasonHidesCredentials(t *testing.T) {
-	check := func(t *testing.T, repo string) string {
-		t.Helper()
-		got := pushFails(t, repo)
-		if strings.Contains(got, fakeToken) {
-			t.Errorf("the token is printed: %q", got)
-		}
-		return got
-	}
+// withheld is all a failed push prints when an address of origin holds credentials.
+const withheld = "rig push: task/07-foo: push rejected: git's message is not shown, because an address of origin " +
+	"may hold a user name, password or token; run \"git push\" to see it\n"
 
-	// The server turns the request down before any hook runs.
+// failingHook makes pre-push run body and fail; the returned check shows it ran.
+func failingHook(t *testing.T, repo, body string) (ran func()) {
+	t.Helper()
+	marker := filepath.Join(t.TempDir(), "ran")
+	writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push",
+		": > '"+filepath.ToSlash(marker)+"'\n"+body+"\nexit 1")
+	return func() {
+		t.Helper()
+		if _, err := os.Stat(marker); err != nil {
+			t.Errorf("the hook did not run: %v", err)
+		}
+	}
+}
+
+// The server turns the request down before any hook runs.
+func TestPushReasonHidesCredentials(t *testing.T) {
 	for _, c := range []struct {
 		name, url string
 		status    int // 0 drops the connection
@@ -212,16 +221,11 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 		{"user name", "http://" + fakeToken + "@HOST/n.git", http.StatusUnauthorized},
 		{"query string", "http://HOST/n.git?private_token=" + fakeToken, http.StatusNotFound},
 		{"query string, connection dropped", "http://HOST/n.git?private_token=" + fakeToken, 0},
-		{"@ inside the query", "http://HOST/n.git?email=a@b&t=" + fakeToken, http.StatusNotFound},
-		{"unparsable credential URL", "http://user:" + fakeToken + "@HOST/a%0a.git", http.StatusUnauthorized},
-		{"password with a slash", "http://user:abc/" + fakeToken + "@HOST/n.git", http.StatusNotFound},
-		{"password with a question mark", "http://user:abc?" + fakeToken + "@HOST/n.git", http.StatusNotFound},
-		{"password with a hash", "http://user:abc#" + fakeToken + "@HOST/n.git", http.StatusNotFound},
-		{"URL nested in the path", "http://HOST/https://" + fakeToken + "@h.invalid/n.git", http.StatusNotFound},
+		{"password", "http://user:" + fakeToken + "@HOST/a%0a.git", http.StatusUnauthorized},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, _ := reasonRepo(t)
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if c.status == 0 {
 					panic(http.ErrAbortHandler)
 				}
@@ -232,20 +236,21 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 			}))
 			t.Cleanup(s.Close)
 			gitc(t, repo, "remote", "set-url", "origin", strings.Replace(c.url, "HOST", strings.TrimPrefix(s.URL, "http://"), 1))
-			check(t, repo)
+			if got := pushFails(t, repo); got != withheld {
+				t.Errorf("got %q", got)
+			}
 		})
 	}
+}
 
-	// A hook repeats the URL, the bare secret and its decoded form.
-	for _, c := range []struct{ name, userinfo, via, hook string }{
-		{"hook prints the URL", "user:" + fakeToken, "url", `echo "$2" >&2`},
-		{"hook prints a pushurl", "user:" + fakeToken, "pushurl", `echo "$2"`},
-		{"hook prints a rewritten URL", "user:" + fakeToken, "insteadOf", `echo "$2" >&2`},
-		{"hook prints the password", "user:" + fakeToken, "url", "echo 'secret " + fakeToken + "' >&2"},
-		{"hook prints the password of the second push URL", "user:" + fakeToken, "second pushurl", "echo 'secret " + fakeToken + "' >&2"},
-		{"hook prints the decoded password", "user:not%2Da-real-token", "url", "echo 'secret " + fakeToken + "' >&2"},
-		{"hook prints the user name", fakeToken, "url", "echo 'user " + fakeToken + "' >&2"},
-		{"hook prints an Authorization header", "user:pass", "url", "echo 'Authorization: Basic " + fakeToken + "' >&2"},
+// Neither git's text nor a hook's is printed, whatever the hook repeats.
+func TestPushReasonFixedMessage(t *testing.T) {
+	for _, c := range []struct{ name, userinfo, via string }{
+		{"url", "user:" + fakeToken, "url"},
+		{"pushurl", "user:" + fakeToken, "pushurl"},
+		{"rewritten url", "user:" + fakeToken, "insteadOf"},
+		{"second of two addresses", "user:" + fakeToken, "second pushurl"},
+		{"lone user name", fakeToken, "url"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, remote := reasonRepo(t)
@@ -262,25 +267,44 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 				gitc(t, repo, "remote", "set-url", "origin", "short:r")
 				gitc(t, repo, "config", "url."+url+".insteadOf", "short:r")
 			}
-			writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push", c.hook+"\necho reached-the-hook >&2\nexit 1")
-			if got := check(t, repo); !strings.Contains(got, "reached-the-hook") {
-				t.Errorf("the hook did not run: %q", got)
+			ran := failingHook(t, repo, "echo \"$2\"\necho 'secret "+fakeToken+"' >&2")
+			if got := pushFails(t, repo); got != withheld {
+				t.Errorf("got %q", got)
 			}
+			ran()
 		})
 	}
 }
 
-// git is a user name in both push URLs, beside a password in one.
-func TestPushReasonKeepsTheNameGit(t *testing.T) {
-	repo, remote := reasonRepo(t)
-	at := "@" + gitHTTP(t, remote) + "/" + filepath.Base(remote)
-	gitc(t, repo, "config", "--add", "remote.origin.pushurl", "http://git"+at)
-	gitc(t, repo, "config", "--add", "remote.origin.pushurl", "http://git:"+fakeToken+at)
-	writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push",
-		"echo 'run git fetch first' >&2\necho 'secret "+fakeToken+"' >&2\nexit 1")
+// For a clean origin git's and the hook's text is shown, without what another
+// URL or an Authorization header in it holds.
+func TestPushReasonHidesInAnyText(t *testing.T) {
+	repo, _ := reasonRepo(t)
+	ran := failingHook(t, repo, "echo 'at http://user:"+fakeToken+"@h.invalid/r?t="+fakeToken+"' >&2\n"+
+		"echo 'Authorization: Basic "+fakeToken+"' >&2")
 	got := pushFails(t, repo)
-	if !strings.Contains(got, "\n  run git fetch first\n") || strings.Contains(got, fakeToken) {
+	if !strings.Contains(got, "\n  at http://h.invalid/r?<redacted>\n  Authorization: <redacted>\n") {
 		t.Errorf("got %q", got)
+	}
+	ran()
+}
+
+// The name git alone is public; a password beside it is not.
+func TestPushReasonTheNameGit(t *testing.T) {
+	for name, c := range map[string]struct{ userinfo, want string }{
+		"alone":           {"git", "rig push: task/07-foo: push rejected: reached-the-hook\n"},
+		"with a password": {"git:" + fakeToken, withheld},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, remote := reasonRepo(t)
+			gitc(t, repo, "remote", "set-url", "origin",
+				"http://"+c.userinfo+"@"+gitHTTP(t, remote)+"/"+filepath.Base(remote))
+			ran := failingHook(t, repo, "echo reached-the-hook >&2")
+			if got := pushFails(t, repo); got != c.want {
+				t.Errorf("got %q", got)
+			}
+			ran()
+		})
 	}
 }
 
@@ -345,75 +369,40 @@ func TestPushReasonOriginInUserConfig(t *testing.T) {
 			}
 		})
 	}
-	// The hook repeats the URL git uses and the bare secret.
-	for _, via := range []string{"url", "pushurl", "insteadOf", "pushInsteadOf"} {
-		t.Run(via+" with credentials", func(t *testing.T) {
-			repo, remote := reasonRepo(t)
-			gitc(t, repo, "remote", "remove", "origin")
-			url := "http://user:" + fakeToken + "@" + gitHTTP(t, remote) + "/" + filepath.Base(remote)
-			set := userConfig(t)
-			switch via {
-			case "url", "pushurl":
-				set("remote.origin."+via, url)
-			default:
-				set("remote.origin.url", "short:r")
-				set("url."+url+"."+via, "short:r")
-			}
-			writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push",
-				"echo \"$2\" >&2\necho 'secret "+fakeToken+"' >&2\necho reached-the-hook >&2\nexit 1")
-			if got := pushFails(t, repo); strings.Contains(got, fakeToken) || !strings.Contains(got, "reached-the-hook") {
-				t.Errorf("got %q", got)
-			}
-		})
-	}
-}
-
-// An address git may read otherwise than the user meant: none of git's or a
-// hook's text is printed.
-func TestPushReasonFixedMessage(t *testing.T) {
-	const want = "rig push: task/07-foo: push rejected: git's message is not shown, because an address of origin " +
-		`holds an "@", "/", "?" or "#" that may be part of a user name, password or token; write such a character ` +
-		`percent-encoded ("@" is %40), or run "git push" to see the message` + "\n"
-	for _, c := range []struct{ name, userinfo, path, hook string }{
-		{"hook prints the address", "user:abc/" + fakeToken, "", `echo "$2" >&2`},
-		{"hook prints the password", "user:abc@" + fakeToken, "", "echo 'secret abc@" + fakeToken + "'"},
-		{"second of two addresses", "user:abc?" + fakeToken, "", "echo 'secret " + fakeToken + "' >&2"},
-		{"an @ in the path of a valid address", "", "/a@b", "echo reached-the-hook >&2"},
+	// A failed push reads the address from that config too.
+	for _, c := range []struct{ name, via, userinfo, want string }{
+		{"url with credentials", "url", "user:" + fakeToken + "@", withheld},
+		{"pushurl with credentials", "pushurl", "user:" + fakeToken + "@", withheld},
+		{"insteadOf with credentials", "insteadOf", "user:" + fakeToken + "@", withheld},
+		{"pushInsteadOf with credentials", "pushInsteadOf", "user:" + fakeToken + "@", withheld},
+		{"url without credentials", "url", "", "rig push: task/07-foo: push rejected: reached-the-hook\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, remote := reasonRepo(t)
-			url := "http://" + c.userinfo + "@HOST/n.git"
-			if c.userinfo == "" {
-				url = "http://" + gitHTTP(t, remote) + "/" + filepath.Base(remote) + c.path
+			gitc(t, repo, "remote", "remove", "origin")
+			url := "http://" + c.userinfo + gitHTTP(t, remote) + "/" + filepath.Base(remote)
+			set := userConfig(t)
+			switch c.via {
+			case "url", "pushurl":
+				set("remote.origin."+c.via, url)
+			default:
+				set("remote.origin.url", "short:r")
+				set("url."+url+"."+c.via, "short:r")
 			}
-			if c.name == "second of two addresses" {
-				gitc(t, repo, "config", "--add", "remote.origin.pushurl", filepath.ToSlash(remote))
-				gitc(t, repo, "config", "--add", "remote.origin.pushurl", url)
-			} else {
-				gitc(t, repo, "remote", "set-url", "origin", url)
-			}
-			writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push", c.hook+"\nexit 1")
-			if got := pushFails(t, repo); got != want {
+			ran := failingHook(t, repo, "echo reached-the-hook >&2")
+			if got := pushFails(t, repo); got != c.want {
 				t.Errorf("got %q", got)
 			}
+			ran()
 		})
 	}
-	// git takes the part before the first "/" for the host, and ssh lowers it.
-	t.Run("ssh prints part of it as a host", func(t *testing.T) {
-		repo, _ := reasonRepo(t)
-		t.Setenv("GIT_SSH_COMMAND", `f() { echo "$@" | tr A-Z a-z >&2; exit 1; }; f`)
-		t.Setenv("GIT_SSH_VARIANT", "simple")
-		gitc(t, repo, "remote", "set-url", "origin", "ssh://Not-A-Real-Token/x@h.invalid/r")
-		if got := pushFails(t, repo); got != want {
-			t.Errorf("got %q", got)
-		}
-	})
 }
 
 // git's tracing would print addresses and headers beside the reason.
 func TestPushReasonNoTrace(t *testing.T) {
 	const want = "rig push: task/07-foo: push rejected: reached-the-hook\n"
 	failing := func(t *testing.T) string {
+		t.Helper()
 		repo, remote := reasonRepo(t)
 		gitc(t, repo, "remote", "set-url", "origin", "http://"+gitHTTP(t, remote)+"/"+filepath.Base(remote))
 		writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push", "echo reached-the-hook >&2\nexit 1")
