@@ -237,7 +237,7 @@ func TestTaskUnknownFlagAndUsage(t *testing.T) {
 
 func TestTaskNew(t *testing.T) {
 	e := newTaskEnv(t)
-	got := e.newTask("first", "--body", "Hello", "--field", "owner=ann", "--field", "tags=x,y", "--field", "tags=z", "--field", "size=3", "--field", "kind=b")
+	got := e.newTask("first", "--body", "Hello", "--field", "owner=ann", "--field", `tags=["x","y"]`, "--field", "tags=z", "--field", "size=3", "--field", "kind=b")
 	if got["state"] != "open" || got["body"] != "Hello" || got["title"] != "Title first" {
 		t.Fatalf("task: %v", got)
 	}
@@ -614,7 +614,7 @@ func (e *taskEnv) editWith(t *testing.T, env map[string]string, ref string) resu
 // AC5: edit writes one field event per changed value and nothing else.
 func TestTaskEdit(t *testing.T) {
 	e := newTaskEnv(t)
-	task := e.newTask("ed", "--body", "old body", "--field", "owner=ann", "--field", "tags=a,b")
+	task := e.newTask("ed", "--body", "old body", "--field", "owner=ann", "--field", `tags=["a","b"]`)
 	id := task["id"].(string)
 	before := len(e.kinds(id))
 
@@ -634,7 +634,7 @@ func TestTaskEdit(t *testing.T) {
 	}
 
 	// Title, a list and a new field: three events; the state is untouched.
-	file := "# Renamed\n\n## body\n\nnew body\n\n## kind\n\nb\n\n## owner\n\nann\n\n## tags\n\na, b, c\n"
+	file := "# Renamed\n\n## body\n\nnew body\n\n## kind\n\nb\n\n## owner\n\nann\n\n## tags\n\n[\"a\",\"b\",\"c\"]\n"
 	mid := len(e.kinds(id))
 	r = e.editWith(t, map[string]string{"RIG_EDIT_WRITE": file}, "ed")
 	if r.code != 0 || len(e.kinds(id)) != mid+3 || countKind(e.kinds(id), "field") != 4 {

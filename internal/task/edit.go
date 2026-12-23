@@ -36,10 +36,14 @@ func editTitle(t store.Task) string {
 }
 
 // editSection is the text of one "## <name>" section as EditFile writes it.
-func editSection(t store.Task, name string, render func(any) string) string {
+// render writes the values workflow.EditListText does not.
+func editSection(wf *workflow.Workflow, t store.Task, name string, render func(any) string) string {
 	v := t.Body
 	if name != "body" {
-		v = render(t.Fields[name])
+		var ok bool
+		if v, ok = workflow.EditListText(wf.Fields[name], t.Fields[name]); !ok {
+			v = render(t.Fields[name])
+		}
 	}
 	return escapeLines(strings.Trim(v, "\n"))
 }
@@ -52,7 +56,7 @@ func EditFile(wf *workflow.Workflow, t store.Task, render func(any) string) stri
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n", editTitle(t))
 	for _, n := range append([]string{"body"}, sortedNames(wf.Fields)...) {
-		fmt.Fprintf(&b, "\n## %s\n\n%s\n", n, editSection(t, n, render))
+		fmt.Fprintf(&b, "\n## %s\n\n%s\n", n, editSection(wf, t, n, render))
 	}
 	return b.String()
 }
@@ -103,7 +107,7 @@ func ParseEdit(wf *workflow.Workflow, t store.Task, text string, render func(any
 	for n, ls := range sections {
 		raw := strings.Trim(strings.Join(ls, "\n"), "\n")
 		// The section as EditFile wrote it (with its line end), in LF.
-		if raw == strings.Trim(strings.ReplaceAll(editSection(t, n, render)+"\n", "\r\n", "\n"), "\n") {
+		if raw == strings.Trim(strings.ReplaceAll(editSection(wf, t, n, render)+"\n", "\r\n", "\n"), "\n") {
 			continue
 		}
 		raw = unescapeLines(raw)

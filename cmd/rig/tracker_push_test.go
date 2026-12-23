@@ -1810,7 +1810,7 @@ func mappedEnv(t *testing.T) *pushEnv {
 	return e
 }
 
-var unsentFields = []string{"ac=one,two", "prio=high", "tags=x,y"}
+var unsentFields = []string{`ac=["one","two"]`, "prio=high", `tags=["x","y"]`}
 
 // assigns is the fake tracker once a person has set the assignee on issues.
 type assigns struct {
