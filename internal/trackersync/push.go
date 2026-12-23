@@ -4,12 +4,52 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/tracker"
+	"github.com/AindriuB/rig/internal/workflow"
 )
+
+// sameType reports whether two type names are the same type. Case is ignored:
+// GitLab answers in lower case.
+func sameType(a, b string) bool { return strings.EqualFold(a, b) }
+
+// typeLevel is the level of the tracker's issue type name, preferring an
+// exact match.
+func typeLevel(levels map[string]*int, name string) (*int, bool) {
+	if l, ok := levels[name]; ok {
+		return l, true
+	}
+	for n, l := range levels {
+		if sameType(n, name) {
+			return l, true
+		}
+	}
+	return nil, false
+}
+
+// ownType is the workflow's spelling of a task's own type, when it is in
+// tracker.push.types or tracker.push.levels, ignoring case. Levels count
+// because push itself writes them to the task.
+func ownType(wf *workflow.Workflow, own string) (string, bool) {
+	var types []string
+	if wf.Tracker != nil {
+		types = wf.Tracker.Push.Types
+	}
+	names := slices.Concat(types, wf.PushLevels())
+	if slices.Contains(names, own) {
+		return own, true
+	}
+	for _, n := range names {
+		if sameType(n, own) {
+			return n, true
+		}
+	}
+	return "", false
+}
 
 // Push is the algorithm behind `rig tracker push`: it selects the tasks,
 // types them, and creates their issues, parents first. It writes no output:
@@ -67,12 +107,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 	}
 	memo := map[string]lvl{}
 	levelIndex := func(name string) int {
-		for li, l := range levels {
-			if l == name {
-				return li
-			}
-		}
-		return -1
+		return slices.IndexFunc(levels, func(l string) bool { return sameType(l, name) })
 	}
 	var levelOf func(t store.Task, seen map[string]bool) lvl
 	levelOf = func(t store.Task, seen map[string]bool) lvl {
@@ -128,8 +163,8 @@ func Push(ctx context.Context, input Input) (Result, error) {
 		own, _ := t.Fields["type"].(string)
 		switch {
 		case own != "":
-			if in.Workflow.PushTypeAllowed(own) {
-				s.typ = own
+			if name, ok := ownType(in.Workflow, own); ok {
+				s.typ = name
 			} else {
 				refuse(t, "type %q is not in tracker.push.types", own)
 			}
@@ -237,7 +272,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 		if p := inRun[s.parentTask]; p != nil {
 			parentType = p.typ
 		}
-		if plv, ok := level[parentType]; ok && parentType != "" && lv != nil && plv != nil && *lv >= *plv {
+		if plv, ok := typeLevel(level, parentType); ok && parentType != "" && lv != nil && plv != nil && *lv >= *plv {
 			refuse(s.task, "type %q is not below its parent's type %q", s.typ, parentType)
 		}
 	}
@@ -425,7 +460,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 				if caps.Parent {
 					attach = parentKey
 				}
-				if err := pushRecord(ctx, in, s, found, found.Rev != "", "", attach); err != nil {
+				if err := pushRecord(ctx, in, s, nil, found, found.Rev != "", "", attach); err != nil {
 					stop(i, s, "found %s but could not link it: %v", found.Key, err)
 					break
 				}
@@ -465,7 +500,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 				stop(i, s, "%v", err)
 				break
 			}
-			if err := pushRecord(ctx, in, s, issue, issue.Rev != "", "", parentKey); err != nil {
+			if err := pushRecord(ctx, in, s, &ni, issue, issue.Rev != "", "", parentKey); err != nil {
 				stop(i, s, "created %s (%v) but could not link it: %v", issue.Key, cerr, err)
 				break
 			}
@@ -483,7 +518,7 @@ func Push(ctx context.Context, input Input) (Result, error) {
 			stop(i, s, "%v", err)
 			break
 		}
-		if err := pushRecord(ctx, in, s, issue, true, parentKey, ""); err != nil {
+		if err := pushRecord(ctx, in, s, &ni, issue, true, parentKey, ""); err != nil {
 			stop(i, s, "created %s but could not link it: %v; a re-run finds it by %s", issue.Key, err, s.marker)
 			break
 		}

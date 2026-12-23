@@ -1782,3 +1782,541 @@ func TestTrackerPushResumeSurvivesRefreshDuringAttach(t *testing.T) {
 		t.Fatalf("link %+v", x)
 	}
 }
+
+// mappedWorkflow maps a field for every attribute beyond title and body.
+func mappedWorkflow(t *testing.T) string {
+	t.Helper()
+	wf := `{
+  "name": "pw", "version": 1, "initial": "todo",
+  "states": {"todo": {"action": "start"}, "done": {"final": true}},
+  "transitions": [{"from": "todo", "to": "done"}],
+  "fields": {"ac": {"type": "list"}, "tags": {"type": "list"}, "prio": {"type": "string"},
+    "who": {"type": "string"}, "type": {"type": "string"}},
+  "tracker": {"push": {"levels": ["Epic", "Story"], "types": ["Bug"]},
+    "map": {"title": "title", "body": "description", "ac": "acceptance", "tags": "labels",
+      "prio": "priority", "who": "assignee", "type": "type"}}
+}`
+	path := filepath.Join(t.TempDir(), "mapped.json")
+	if err := os.WriteFile(path, []byte(wf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func mappedEnv(t *testing.T) *pushEnv {
+	t.Helper()
+	e := newPushEnv(t, pushCaps)
+	e.envVars["RIG_WORKFLOW"] = mappedWorkflow(t)
+	return e
+}
+
+var unsentFields = []string{"ac=one,two", "prio=high", "tags=x,y"}
+
+// assigns is the fake tracker once a person has set the assignee on issues.
+type assigns struct {
+	*trackertest.Tracker
+	who string
+}
+
+func (a assigns) Issue(ctx context.Context, key string) (tracker.Issue, error) {
+	is, err := a.Tracker.Issue(ctx, key)
+	is.Assignee, is.Rev = a.who, is.Rev+"+assigned"
+	return is, err
+}
+
+func (e *pushEnv) refreshRowOf(t *testing.T, short string) refreshRow {
+	t.Helper()
+	var out refreshed
+	e.err.Reset()
+	if code := e.json(&out, "tracker", "refresh", short); code != 0 || len(out.Tasks) != 1 {
+		t.Fatalf("refresh: %d %s %+v", code, e.err.String(), out)
+	}
+	return out.Tasks[0]
+}
+
+func (e *pushEnv) fieldsOf(short string) map[string]any {
+	e.t.Helper()
+	tk, err := e.st().Task(ctx, short)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return tk.Fields
+}
+
+func wantUnsentKept(t *testing.T, f map[string]any) {
+	t.Helper()
+	got, _ := json.Marshal([]any{f["ac"], f["prio"], f["tags"]})
+	if string(got) != `[["one","two"],"high",["x","y"]]` {
+		t.Fatalf("ac, prio, tags = %s", got)
+	}
+}
+
+// AC1, AC2, AC3, AC6: fields push did not send survive a refresh and stay
+// the task's; fields the task had empty are the tracker's.
+func TestTrackerPushAuditD1KeepsUnsentFields(t *testing.T) {
+	e := mappedEnv(t)
+	epic := e.task("epic", "", unsentFields...)
+	e.pushJSON(t, 0, epic)
+	if r := e.refreshRowOf(t, epic); r.Status != "unchanged" {
+		t.Fatalf("%+v", r)
+	}
+	wantUnsentKept(t, e.fieldsOf(epic))
+	if got := strings.Join(e.linkOf(epic).Owned, ","); got != "body,title,type,who" {
+		t.Fatalf("owned %s", got)
+	}
+	if code := e.run("task", "set", epic, "--field", "prio=low"); code != 0 {
+		t.Fatalf("set prio: %d %s", code, e.err.String())
+	}
+	if code := e.run("task", "set", epic, "--field", "title=other"); code != 1 {
+		t.Fatalf("set title: %d %s", code, e.err.String())
+	}
+	e.tr = assigns{e.fk, "sam"}
+	if r := e.refreshRowOf(t, epic); strings.Join(r.Changed, ",") != "who" || e.fieldsOf(epic)["who"] != "sam" {
+		t.Fatalf("%+v %v", r, e.fieldsOf(epic))
+	}
+}
+
+// noTypes is a tracker that lists no issue types, so push sends none.
+type noTypes struct{ *trackertest.Tracker }
+
+func (noTypes) IssueTypes(context.Context) ([]tracker.IssueType, error) {
+	return nil, tracker.ErrUnsupported
+}
+
+// AC4: a sent type and sent acceptance are owned; an unsent type is not.
+func TestTrackerPushAuditD1OwnsSentFields(t *testing.T) {
+	e := mappedEnv(t)
+	short := e.task("bug", "", "type=Bug")
+	e.pushJSON(t, 0, short)
+	if got := strings.Join(e.linkOf(short).Owned, ","); got != "ac,body,prio,tags,title,type,who" {
+		t.Fatalf("owned %s", got)
+	}
+
+	e = mappedEnv(t)
+	e.tr = noTypes{e.fk}
+	short = e.task("bug", "", "type=Bug")
+	e.pushJSON(t, 0, short)
+	if r := e.refreshRowOf(t, short); r.Status != "unchanged" || e.fieldsOf(short)["type"] != "Bug" {
+		t.Fatalf("%+v %v", r, e.fieldsOf(short))
+	}
+
+	e = &pushEnv{trkEnv: newTrkEnv(t, map[string]any{"kind": "jira", "url": "https://acme.example.com", "project": "RIG",
+		"jira": map[string]any{"acceptanceField": "customfield_10020"}})}
+	_ = e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "t"})
+	e.envVars["RIG_WORKFLOW"] = mappedWorkflow(t)
+	e.fk = trackertest.New(pushCaps, nil, nil)
+	e.fk.Types = pushTypes
+	e.tr = e.fk
+	short = e.task("epic", "", "ac=one,two")
+	e.pushJSON(t, 0, short)
+	if !slices.Contains(e.linkOf(short).Owned, "ac") {
+		t.Fatalf("owned %v", e.linkOf(short).Owned)
+	}
+}
+
+// AC5: the snapshot of a create, a marker-found link and a resume holds the
+// link's owned fields, and the refresh after it writes nothing.
+func TestTrackerPushAuditD1SnapshotMatchesOwned(t *testing.T) {
+	quiet := func(t *testing.T, e *pushEnv, short string) {
+		t.Helper()
+		x := e.linkOf(short)
+		var snap []string
+		for name := range x.Snapshot {
+			snap = append(snap, name)
+		}
+		slices.Sort(snap)
+		if !slices.Equal(snap, x.Owned) || slices.Contains(x.Owned, "prio") {
+			t.Fatalf("snapshot %v, owned %v", snap, x.Owned)
+		}
+		n := len(e.taskEvents(short))
+		e.refreshRowOf(t, short)
+		if evs := e.taskEvents(short); len(evs) != n {
+			t.Fatalf("refresh wrote %v", evs[n:])
+		}
+		wantUnsentKept(t, e.fieldsOf(short))
+	}
+	t.Run("create", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.task("epic", "", unsentFields...)
+		e.pushJSON(t, 0, short)
+		quiet(t, e, short)
+	})
+	t.Run("found", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.task("epic", "", unsentFields...)
+		e.fk.FailCreateN = 1
+		e.pushJSON(t, 2, short)
+		made := issue("77", "Title epic")
+		made.Description, made.Type, made.Rev = "Body epic", "Epic", "r1"
+		made.Labels = []string{e.marker("epic")}
+		e.fk = trackertest.New(pushCaps, []tracker.Issue{made}, nil)
+		e.fk.Types = pushTypes
+		e.tr = e.fk
+		if got := statusOf(t, e.pushJSON(t, 0, short)); got != "linked" {
+			t.Fatalf("status %q", got)
+		}
+		quiet(t, e, short)
+	})
+	t.Run("resume", func(t *testing.T) {
+		e := mappedEnv(t)
+		epic := e.task("epic", "")
+		short := e.task("story", epic, unsentFields...)
+		e.pushJSON(t, 0, epic)
+		e.fk.FailCreateReadN = 2
+		e.pushJSON(t, 2, short)
+		e.pushJSON(t, 0, short)
+		quiet(t, e, short)
+	})
+}
+
+// jiraMappedEnv is mappedEnv on a jira that takes acceptance.
+func jiraMappedEnv(t *testing.T) *pushEnv {
+	t.Helper()
+	e := &pushEnv{trkEnv: newTrkEnv(t, map[string]any{"kind": "jira", "url": "https://acme.example.com", "project": "RIG",
+		"jira": map[string]any{"acceptanceField": "customfield_10020"}})}
+	_ = e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "t"})
+	e.envVars["RIG_WORKFLOW"] = mappedWorkflow(t)
+	e.fk = trackertest.New(pushCaps, nil, nil)
+	e.fk.Types = pushTypes
+	e.tr = e.fk
+	return e
+}
+
+// foundAfterFailure fails a push after its intent, sets field on the task,
+// then retries against a tracker holding the issue the first push made.
+func (e *pushEnv) foundAfterFailure(t *testing.T, key, field string, holds func(*tracker.Issue)) string {
+	t.Helper()
+	short := e.task("epic", "")
+	e.fk.FailCreateN = 1
+	e.pushJSON(t, 2, short)
+	if code := e.run("task", "set", short, "--field", field); code != 0 {
+		t.Fatalf("set: %d %s", code, e.err.String())
+	}
+	made := issue(key, "Title epic")
+	made.Description, made.Type = "Body epic", "Epic"
+	made.Labels = []string{e.marker("epic")}
+	holds(&made)
+	e.fk = trackertest.New(pushCaps, []tracker.Issue{made}, nil)
+	e.fk.Types = pushTypes
+	e.tr = e.fk
+	if got := statusOf(t, e.pushJSON(t, 0, short)); got != "linked" {
+		t.Fatalf("status %q", got)
+	}
+	return short
+}
+
+// AC4: on the found-by-marker path, sent is what the found issue holds.
+func TestTrackerPushAuditD1FoundOwnsWhatTheIssueHolds(t *testing.T) {
+	check := func(t *testing.T, e *pushEnv, short, name string, owned bool, want string) {
+		t.Helper()
+		if got := e.linkOf(short).Owned; slices.Contains(got, name) != owned {
+			t.Fatalf("owned %v", got)
+		}
+		e.refreshRowOf(t, short)
+		if got, _ := json.Marshal(e.fieldsOf(short)[name]); string(got) != want {
+			t.Fatalf("%s = %s", name, got)
+		}
+	}
+	t.Run("acceptance the issue lacks", func(t *testing.T) {
+		e := jiraMappedEnv(t)
+		short := e.foundAfterFailure(t, "RIG-7", "ac=one", func(*tracker.Issue) {})
+		check(t, e, short, "ac", false, `["one"]`)
+	})
+	t.Run("acceptance the issue holds", func(t *testing.T) {
+		e := jiraMappedEnv(t)
+		short := e.foundAfterFailure(t, "RIG-7", "ac=one", func(is *tracker.Issue) { is.Acceptance = []string{"one"} })
+		check(t, e, short, "ac", true, `["one"]`)
+	})
+	t.Run("type the issue does not have", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.foundAfterFailure(t, "77", "type=Bug", func(*tracker.Issue) {})
+		check(t, e, short, "type", false, `"Bug"`)
+	})
+	t.Run("other attribute in another case", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.foundAfterFailure(t, "77", "prio=high", func(is *tracker.Issue) { is.Priority = "High" })
+		check(t, e, short, "prio", false, `"high"`)
+	})
+}
+
+// AC2, AC6: title and body stay owned on a found issue that holds the old value.
+func TestTrackerPushAuditD1FoundOwnsTitleAndBody(t *testing.T) {
+	for _, name := range []string{"title", "body"} {
+		t.Run(name, func(t *testing.T) {
+			e := mappedEnv(t)
+			short := e.foundAfterFailure(t, "77", name+"=Edited", func(*tracker.Issue) {})
+			if got := e.linkOf(short).Owned; !slices.Contains(got, name) {
+				t.Fatalf("owned %v", got)
+			}
+		})
+	}
+}
+
+// AC2: a mapped field holding an empty string or list counts as empty.
+func TestTrackerPushAuditD1OwnsBlankFields(t *testing.T) {
+	e := mappedEnv(t)
+	short := e.task("epic", "", "ac=", "prio=", "tags=")
+	e.pushJSON(t, 0, short)
+	if got := strings.Join(e.linkOf(short).Owned, ","); got != "ac,body,prio,tags,title,type,who" {
+		t.Fatalf("owned %s", got)
+	}
+}
+
+// reworded is a tracker that answers a create with acceptance in its own form.
+type reworded struct{ *trackertest.Tracker }
+
+func (r reworded) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
+	is, err := r.Tracker.Create(ctx, ni)
+	is.Acceptance = []string{"reworded"}
+	return is, err
+}
+
+// AC5: push leaves a task's acceptance alone when the tracker rewords it.
+func TestTrackerPushAuditD1KeepsSentAcceptance(t *testing.T) {
+	e := jiraMappedEnv(t)
+	e.tr = reworded{e.fk}
+	short := e.task("epic", "", "ac=one")
+	e.pushJSON(t, 0, short)
+	if got, _ := json.Marshal(e.fieldsOf(short)["ac"]); string(got) != `["one"]` {
+		t.Fatalf("ac = %s", got)
+	}
+}
+
+// AC7: with no map, linking a found issue writes no field event for an empty body.
+func TestTrackerPushAuditD1UnmappedWritesNoBody(t *testing.T) {
+	e := newPushEnv(t, pushCaps)
+	short := e.task("epic", "")
+	if code := e.run("task", "set", short, "--field", "body="); code != 0 {
+		t.Fatalf("set: %d %s", code, e.err.String())
+	}
+	e.fk.FailCreateN = 1
+	e.pushJSON(t, 2, short)
+	made := issue("77", "Title epic")
+	made.Description, made.Rev = "from the tracker", "r1"
+	made.Labels = []string{e.marker("epic")}
+	e.fk = trackertest.New(pushCaps, []tracker.Issue{made}, nil)
+	e.fk.Types = pushTypes
+	e.tr = e.fk
+	n := len(e.taskEvents(short))
+	e.pushJSON(t, 0, short)
+	for _, ev := range e.taskEvents(short)[n:] {
+		if ev.Kind == store.KindField {
+			t.Fatalf("field event %s", ev.Data)
+		}
+	}
+}
+
+// AC9: a type in neither list is refused, with or without a tracker section.
+func TestTrackerPushAuditD1RefusesUnlistedType(t *testing.T) {
+	for _, levels := range []string{`["Epic"]`, ""} {
+		e := newPushEnv(t, pushCaps)
+		e.envVars["RIG_WORKFLOW"] = pushWorkflow(t, levels)
+		short := e.task("epic", "", "type=Story")
+		e.err.Reset()
+		if code := e.run("tracker", "push", short); code != 1 || len(e.fk.Created) != 0 ||
+			!strings.Contains(e.err.String(), `type "Story" is not in tracker.push.types`) {
+			t.Fatalf("levels %q: exit %d, creates %d: %s", levels, code, len(e.fk.Created), e.err.String())
+		}
+	}
+}
+
+// duringCreate runs do while the create is in flight.
+type duringCreate struct {
+	*trackertest.Tracker
+	do func()
+}
+
+func (d duringCreate) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
+	d.do()
+	return d.Tracker.Create(ctx, ni)
+}
+
+// AC1, AC4: owned is computed from the task as it is when the link is
+// recorded, and a type is sent only if the task still holds it.
+func TestTrackerPushAuditD1SetDuringCreate(t *testing.T) {
+	for _, c := range []struct{ name, field, value string }{
+		{"unsent field", "prio", "high"},
+		{"type changed", "type", "Bug"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := mappedEnv(t)
+			short := e.task("epic", "")
+			e.tr = duringCreate{e.fk, func() {
+				if code := e.run("task", "set", short, "--field", c.field+"="+c.value); code != 0 {
+					t.Errorf("set: %d %s", code, e.err.String())
+				}
+				e.out.Reset() // the hook's own output is not the push's
+			}}
+			e.pushJSON(t, 0, short)
+			if got := e.linkOf(short).Owned; slices.Contains(got, c.field) {
+				t.Fatalf("owned %v", got)
+			}
+			e.refreshRowOf(t, short)
+			if got := e.fieldsOf(short)[c.field]; got != c.value {
+				t.Fatalf("%s = %v", c.field, got)
+			}
+		})
+	}
+}
+
+// lowerTypes returns issue types in lower case, as GitLab does.
+type lowerTypes struct{ *trackertest.Tracker }
+
+func (l lowerTypes) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issue, error) {
+	is, err := l.Tracker.Create(ctx, ni)
+	is.Type = strings.ToLower(is.Type)
+	return is, err
+}
+
+func (l lowerTypes) Issue(ctx context.Context, key string) (tracker.Issue, error) {
+	is, err := l.Tracker.Issue(ctx, key)
+	is.Type = strings.ToLower(is.Type)
+	return is, err
+}
+
+func (l lowerTypes) Search(ctx context.Context, q tracker.Query) ([]tracker.IssueRef, error) {
+	refs, err := l.Tracker.Search(ctx, q)
+	for i := range refs {
+		refs[i].Type = strings.ToLower(refs[i].Type)
+	}
+	return refs, err
+}
+
+// AC9: a type push wrote from tracker.push.levels is accepted again, in any
+// letter case, and sent in the workflow's spelling.
+func TestTrackerPushAuditD1RepushesLevelType(t *testing.T) {
+	for _, c := range []struct {
+		name, written string
+		lower         bool
+	}{{"as sent", "Epic", false}, {"lower case", "epic", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := mappedEnv(t)
+			if c.lower {
+				e.tr = lowerTypes{e.fk}
+			}
+			short := e.task("epic", "")
+			e.pushJSON(t, 0, short)
+			if got := e.fieldsOf(short)["type"]; got != c.written {
+				t.Fatalf("type %v", got)
+			}
+			if code := e.run("task", "unlink", short); code != 0 {
+				t.Fatalf("unlink: %d %s", code, e.err.String())
+			}
+			var dry pushJSON
+			if code := e.json(&dry, "tracker", "push", short, "--dry-run"); code != 0 || len(dry.Pushed) != 1 || dry.Pushed[0].Payload["type"] != "Epic" {
+				t.Fatalf("dry run: %d %s %+v", code, e.err.String(), dry)
+			}
+			e.pushJSON(t, 0, short)
+			if !slices.Contains(e.linkOf(short).Owned, "type") {
+				t.Fatalf("owned %v", e.linkOf(short).Owned)
+			}
+		})
+	}
+}
+
+// quietRefresh fails unless a refresh reports unchanged and writes no event.
+func (e *pushEnv) quietRefresh(t *testing.T, short string) {
+	t.Helper()
+	n := len(e.taskEvents(short))
+	if r := e.refreshRowOf(t, short); r.Status != "unchanged" || len(e.taskEvents(short)) != n {
+		t.Fatalf("refresh wrote: %+v", r)
+	}
+}
+
+func (e *pushEnv) wantOwnedType(t *testing.T, short, want string) {
+	t.Helper()
+	if got := e.linkOf(short).Owned; !slices.Contains(got, "type") {
+		t.Fatalf("owned %v", got)
+	}
+	if got := e.fieldsOf(short)["type"]; got != want {
+		t.Fatalf("type %v", got)
+	}
+}
+
+// AC9: an untyped child is levelled from a parent type in any letter case,
+// whether the parent is pushed in the same run or already linked.
+func TestTrackerPushAuditD1LevelsChildOfRespelledParent(t *testing.T) {
+	e := mappedEnv(t)
+	e.tr = lowerTypes{e.fk}
+	epic := e.task("epic", "")
+	e.pushJSON(t, 0, epic)
+	e.task("story", epic)
+	if code := e.run("tracker", "push", epic, "--tree"); code != 0 || len(e.fk.Created) != 2 || e.fk.Created[1].Type != "Story" {
+		t.Fatalf("linked parent: %d %s %+v", code, e.err.String(), e.fk.Created)
+	}
+
+	e = mappedEnv(t)
+	e.tr = lowerTypes{e.fk}
+	epic = e.task("epic", "", "type=epic")
+	e.task("story", epic)
+	if code := e.run("tracker", "push", epic, "--tree"); code != 0 || len(e.fk.Created) != 2 || e.fk.Created[1].Type != "Story" {
+		t.Fatalf("own type: %d %s %+v", code, e.err.String(), e.fk.Created)
+	}
+}
+
+// AC9: a child is not created at or above its parent's level, however the
+// tracker spells the parent's type.
+func TestTrackerPushAuditD1RefusesChildAtRespelledParentLevel(t *testing.T) {
+	e := mappedEnv(t)
+	e.tr = lowerTypes{e.fk}
+	epic := e.task("epic", "")
+	e.pushJSON(t, 0, epic)
+	child := e.task("story", epic, "type=Epic")
+	e.err.Reset()
+	if code := e.run("tracker", "push", child); code != 1 || len(e.fk.Created) != 1 ||
+		!strings.Contains(e.err.String(), "is not below its parent's type") {
+		t.Fatalf("exit %d, creates %d: %s", code, len(e.fk.Created), e.err.String())
+	}
+}
+
+// AC4, AC5: a type set by hand and sent in the workflow's spelling is owned,
+// and the task takes the spelling the tracker answers with.
+func TestTrackerPushAuditD1OwnsTypeSentInWorkflowSpelling(t *testing.T) {
+	e := mappedEnv(t)
+	short := e.task("epic", "", "type=epic")
+	e.pushJSON(t, 0, short)
+	e.wantOwnedType(t, short, "Epic")
+	e.quietRefresh(t, short)
+}
+
+// AC4, AC5: the same when the tracker answers in lower case, on a create and
+// on an issue found by its marker.
+func TestTrackerPushAuditD1TakesTrackerTypeSpelling(t *testing.T) {
+	t.Run("created", func(t *testing.T) {
+		e := mappedEnv(t)
+		e.tr = lowerTypes{e.fk}
+		short := e.task("bug", "", "type=Bug")
+		e.pushJSON(t, 0, short)
+		e.wantOwnedType(t, short, "bug")
+		e.quietRefresh(t, short)
+	})
+	t.Run("found", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.foundAfterFailure(t, "77", "type=Epic", func(is *tracker.Issue) { is.Type = "epic" })
+		e.wantOwnedType(t, short, "epic")
+		e.quietRefresh(t, short)
+	})
+	t.Run("found but unreadable", func(t *testing.T) {
+		e := mappedEnv(t)
+		short := e.task("epic", "")
+		e.fk.FailCreateN = 1
+		e.pushJSON(t, 2, short)
+		if code := e.run("task", "set", short, "--field", "type=Epic"); code != 0 {
+			t.Fatalf("set: %d %s", code, e.err.String())
+		}
+		made := issue("77", "Title epic")
+		made.Type, made.Labels = "epic", []string{e.marker("epic")}
+		e.tr = unreadable{trackertest.New(pushCaps, []tracker.Issue{made}, nil)}
+		if got := statusOf(t, e.pushJSON(t, 0, short)); got != "linked" {
+			t.Fatalf("status %q", got)
+		}
+		e.wantOwnedType(t, short, "epic")
+	})
+}
+
+// unreadable is a tracker whose issues can be searched but not read.
+type unreadable struct{ *trackertest.Tracker }
+
+func (unreadable) Issue(context.Context, string) (tracker.Issue, error) {
+	return tracker.Issue{}, errors.New("cannot read")
+}
