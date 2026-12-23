@@ -638,8 +638,8 @@ func secrets(urls []string) []string {
 			}
 		}
 	}
-	// git may read one of these alone, as a host, a port or a path.
-	separator := func(r rune) bool { return strings.ContainsRune("/?#", r) }
+	// git may read a part between two of these alone, as a user, host, port or path.
+	separator := func(r rune) bool { return strings.ContainsRune("@:/?#", r) }
 	for _, u := range urls {
 		scheme, rest, ok := strings.Cut(u, "://")
 		if !ok {

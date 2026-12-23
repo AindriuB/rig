@@ -111,7 +111,7 @@ func TestPushReasonChoosesSecrets(t *testing.T) {
 		{"http://h/r?t=a%2Db#frag", []string{"a%2Db#frag", "a-b#frag", "a%2Db", "frag"}},
 		{"http://h/r?whole", []string{"whole"}},
 		{"http://h/r?email=a@b&t=token", []string{"h/r?email=a", "email=a", "token"}},
-		{"http://u:ab/cdef?ghij#klmn@h/r", []string{"ab/cdef?ghij#klmn", "cdef", "ghij", "klmn", "ghij#klmn@h/r", "klmn@h"}},
+		{"http://u:ab/cdef?ghij#klmn@h/r", []string{"ab/cdef?ghij#klmn", "cdef", "ghij", "klmn", "ghij#klmn@h/r"}},
 		{"ssh://u:abcd/efgh@h/r", []string{"abcd/efgh", "abcd", "efgh"}},
 		{"http://not/a-real-token@h/r", []string{"not/a-real-token", "a-real-token"}},
 		{"git@h:o/r", nil},
@@ -159,4 +159,40 @@ func TestPushReasonDeadlineHidesCredentials(t *testing.T) {
 	if got := err.Error(); strings.Contains(got, "not-a-real-token") || !strings.Contains(got, "<redacted>") {
 		t.Errorf("got %q", got)
 	}
+}
+
+// Every separator, alone and in pairs, at every position of a secret.
+func TestPushReasonHidesEveryPart(t *testing.T) {
+	const fake, separators = "not-a-real-token", "@:/?#"
+	secretsToTry := []string{"ab@not-a-real-token/x"}
+	for i := 0; i <= len(fake); i++ {
+		for _, a := range separators {
+			secretsToTry = append(secretsToTry, fake[:i]+string(a)+fake[i:])
+			for j := i; j <= len(fake); j++ {
+				for _, b := range separators {
+					secretsToTry = append(secretsToTry, fake[:i]+string(a)+fake[i:j]+string(b)+fake[j:])
+				}
+			}
+		}
+	}
+	for _, kind := range []struct{ name, before string }{{"password", "http://user:"}, {"lone user name", "http://"}} {
+		failed := 0
+		for _, secret := range secretsToTry {
+			parts := strings.FieldsFunc(secret, func(r rune) bool { return strings.ContainsRune(separators, r) })
+			url := kind.before + secret + "@h.invalid/n.git"
+			got := redact(strings.Join(append([]string{url, secret}, parts...), "\n"), []string{url})
+			for _, part := range append(parts, secret) {
+				if len(part) >= 4 && strings.Contains(got, part) {
+					if failed++; failed <= 3 {
+						t.Errorf("%s %q: %q is left in %q", kind.name, secret, part, got)
+					}
+					break
+				}
+			}
+		}
+		if failed > 0 {
+			t.Errorf("%s: %d of %d cases leak", kind.name, failed, len(secretsToTry))
+		}
+	}
+	t.Logf("%d cases", 2*len(secretsToTry))
 }
