@@ -230,3 +230,19 @@ func TestAuditC4LeaseWithNoMachineJudgedByProcess(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// A first look at another machine's old lease refuses: this machine may just
+// have woken, and the holder's next beat may be seconds away.
+func TestAuditC4WatchFirstLookRefuses(t *testing.T) {
+	for name, start := range map[string]uint64{"pid runs here": ownStart(t), "pid does not": ownStart(t) + 1} {
+		dir := t.TempDir()
+		writeLease(t, dir, "chat", Holder{PID: os.Getpid(), Start: start, Token: "x", Machine: "there", Beat: time.Now().Add(-time.Hour)})
+		var he *HeldError
+		if _, err := Acquire(dir, "chat", "here"); !errors.As(err, &he) {
+			t.Errorf("%s: a first look took the lease: %v", name, err)
+		}
+		if h, _, _ := Inspect(dir, "chat", "here"); h == nil || h.Token != "x" {
+			t.Errorf("%s: the lease was rewritten: %+v", name, h)
+		}
+	}
+}
