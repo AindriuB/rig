@@ -538,6 +538,9 @@ func (a *app) taskMove(ctx context.Context, args []string) int {
 		}
 		return a.storeFail("task move", err)
 	}
+	for _, msg := range res.warnings {
+		_, _ = fmt.Fprintf(a.stderr, "rig task move: warning: %s\n", msg)
+	}
 	hookErrs := []string{}
 	for _, he := range res.hookErrors {
 		hookErrs = append(hookErrs, he.Error())

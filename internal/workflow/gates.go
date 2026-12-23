@@ -145,7 +145,7 @@ func (w *Workflow) check(ctx context.Context, env Env, t store.Task, findings []
 			return false, "no sha given"
 		case want == "":
 			return false, fmt.Sprintf("no sha recorded entering %s", g.State)
-		case want != args.Sha:
+		case want != args.Sha && !abbreviates(want, args.Sha):
 			return false, fmt.Sprintf("sha %s is not the sha recorded entering %s, %s", args.Sha, g.State, want)
 		}
 		return true, ""
@@ -228,6 +228,14 @@ func (w *Workflow) check(ctx context.Context, env Env, t store.Task, findings []
 		return true, ""
 	}
 	return false, fmt.Sprintf("unknown gate %q", g.Kind)
+}
+
+// abbreviates reports whether short is an abbreviation of the full commit id
+// full. Older rigs recorded a sha as typed.
+func abbreviates(short, full string) bool {
+	// 4 is the shortest abbreviation git resolves.
+	return len(short) >= 4 && len(short) < 40 && (len(full) == 40 || len(full) == 64) &&
+		strings.HasPrefix(full, strings.ToLower(short))
 }
 
 // fromState is the state the transition leaves: its one from-state, as
