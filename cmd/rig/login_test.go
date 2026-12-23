@@ -596,6 +596,13 @@ func (s *flakyStore) Delete(ctx context.Context, a string) error {
 	return s.memStore.Delete(ctx, a)
 }
 
+// readOnlyStore opens but cannot be written, as the real file store fails.
+type readOnlyStore struct{ *memStore }
+
+func (readOnlyStore) Set(context.Context, string, secret.Secret) error {
+	return errors.New("file store is read-only")
+}
+
 const logoutAcct = "jira:acme.atlassian.net"
 
 // logoutEnv wires a flaky keychain and the memory file store.
@@ -1007,7 +1014,7 @@ func TestAuditE6OldEntryKeptWhenNewTokenNotStored(t *testing.T) {
 		if kind == storeKeychain {
 			return kc, nil
 		}
-		return nil, errors.New("file store is read-only")
+		return readOnlyStore{e.stores[storeFile]}, nil
 	}
 	if code := e.fileLogin(marker); code != 2 {
 		t.Fatalf("unwritable: exit %d", code)
