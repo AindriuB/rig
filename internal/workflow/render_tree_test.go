@@ -176,3 +176,18 @@ func TestRenderTreeStarSubtree(t *testing.T) {
 		t.Errorf("unexpected unreachable:\n%s", out)
 	}
 }
+
+func TestAuditA5TreeDrawsOnNewCommitStates(t *testing.T) {
+	w, err := Parse([]byte(onNewCommitOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range strings.Split(RenderTree(w), "\n") {
+		got = append(got, strings.Join(strings.Fields(l), " "))
+	}
+	want := "on new commit → r -\n├─ b [takes sha] ↩\n└─ s -\n└─ z ↩\n"
+	if out := strings.Join(got, "\n"); !strings.HasSuffix(out, want) {
+		t.Errorf("want suffix:\n%s\ngot:\n%s", want, out)
+	}
+}
