@@ -198,7 +198,7 @@ func (a *app) findingAdd(ctx context.Context, args []string) int {
 		// A repeated list field appends; any other keeps its last value.
 		if prev, ok := fields[name].([]string); ok {
 			if next, ok := v.([]string); ok {
-				v = slices.Concat(prev, next)
+				v = append(append([]string{}, prev...), next...)
 			}
 		}
 		fields[name] = v
