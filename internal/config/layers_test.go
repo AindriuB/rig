@@ -652,6 +652,17 @@ func TestFlatKeyAloneStillRead(t *testing.T) {
 	}
 }
 
+// With no nested twin, the first spelling in byte order wins on every open.
+func TestAuditE2TwoFlatSpellingsReadTheSame(t *testing.T) {
+	e := newEnv(t)
+	e.global(t, `{"tracker.jira.api":"v2","tracker":{"jira.api":"v3"}}`)
+	for i := 0; i < 100; i++ {
+		if v, _ := open(t, e).Get(KeyTrackerJiraAPI); v.Value != "v3" {
+			t.Fatalf("open %d: Get = %+v, want v3", i, v)
+		}
+	}
+}
+
 func TestNoRemoteReadsNoRepoSection(t *testing.T) {
 	e := newEnv(t)
 	e.global(t, `{"repos":{"":{"workflow":"wf"}}}`)
