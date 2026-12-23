@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -335,13 +336,45 @@ var plainBranchRE = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 // ErrRejected reports a push the remote, or a local hook, turned down.
 var ErrRejected = errors.New("push rejected")
 
+// ErrNoRemote and ErrNoURL are PushURLs' answers for a remote git cannot push to.
+var (
+	ErrNoRemote = errors.New("no such remote")
+	ErrNoURL    = errors.New("remote has no URL")
+)
+
+// PushURLs is where `git push <remote>` would send. git answers with the
+// remote's name when there is no URL, so a URL spelled that way counts as none.
+func (r Repo) PushURLs(ctx context.Context, remote string) ([]string, error) {
+	res, err := r.run(ctx, queryTimeout, "remote", "get-url", "--push", "--all", "--", remote)
+	var ee *proc.ExitError
+	if errors.As(err, &ee) && ee.Code == 2 {
+		return nil, ErrNoRemote
+	}
+	if err != nil {
+		reason := failureLines(string(res.Stderr), nil)
+		if len(reason) == 0 {
+			return nil, fmt.Errorf("cannot read the remote %s: %w", remote, err)
+		}
+		return nil, fmt.Errorf("cannot read the remote %s%s", remote, withColon(reason))
+	}
+	urls := strings.Split(strings.TrimRight(string(res.Stdout), "\r\n"), "\n")
+	for i := range urls {
+		urls[i] = strings.TrimSuffix(urls[i], "\r")
+	}
+	if len(urls) == 1 && (urls[0] == remote || urls[0] == "") {
+		return nil, ErrNoURL
+	}
+	return urls, nil
+}
+
 // Push sends one local branch to the branch of the same name on remote and
 // sets it as the upstream. The refspec is spelled out in full, so neither
 // `push.default` nor a configured `remote.<name>.push` can widen it, and it
 // carries no `+`, so it can never force. Tags do not follow.
 //
 // Push does not decide whether the branch may be pushed; the caller does.
-func (r Repo) Push(ctx context.Context, remote, branch string) error {
+// urls are the remote's push URLs, whose credentials are kept out of the error.
+func (r Repo) Push(ctx context.Context, remote, branch string, urls ...string) error {
 	if remote == "" || strings.HasPrefix(remote, "-") {
 		return fmt.Errorf("git push: invalid remote %q", remote)
 	}
@@ -354,14 +387,151 @@ func (r Repo) Push(ctx context.Context, remote, branch string) error {
 	ref := "refs/heads/" + branch
 	args := []string{"push", "--no-follow-tags", "--set-upstream", "--", remote, ref + ":" + ref}
 	res, err := r.run(ctx, pushTimeout, args...)
+	if err == nil {
+		return nil
+	}
+	// Some versions of git leave a pre-push hook's stdout on stdout.
+	out := append(append(res.Stdout, '\n'), res.Stderr...)
+	return pushError(out, err, urls)
+}
+
+// pushError words a failed push from what git wrote.
+func pushError(out []byte, err error, urls []string) error {
+	lines := failureLines(string(out), urls)
 	var ee *proc.ExitError
-	if errors.As(err, &ee) {
-		return fmt.Errorf("%w: %s", ErrRejected, lastLine(res.Stderr))
+	switch {
+	case errors.As(err, &ee):
+		return fmt.Errorf("%w%s", ErrRejected, withColon(lines))
+	case len(lines) == 0:
+		return fmt.Errorf("git push: %w", err)
+	case len(lines) == 1:
+		return fmt.Errorf("git push: %s: %w", lines[0], err)
 	}
-	if err != nil {
-		return wrap(args, res, err)
+	return fmt.Errorf("git push: %w:%s", err, listed(lines))
+}
+
+func withColon(lines []string) string {
+	switch len(lines) {
+	case 0:
+		return ""
+	case 1:
+		return ": " + lines[0]
 	}
-	return nil
+	return ":" + listed(lines)
+}
+
+// listed is one line after a space, or each of several on its own line.
+func listed(lines []string) string {
+	if len(lines) == 1 {
+		return " " + lines[0]
+	}
+	return "\n  " + strings.Join(lines, "\n  ")
+}
+
+const (
+	maxLines   = 20
+	maxLineLen = 500 // characters
+)
+
+// failureLines picks the lines of git's output that give a reason, without
+// credentials. Unknown lines stay.
+func failureLines(out string, urls []string) []string {
+	// Redact before splitting and cutting, so no half of a secret is left.
+	raw := strings.Split(strings.ReplaceAll(redact(out, urls), "\r", "\n"), "\n")
+	var all []string
+	for _, l := range raw {
+		if l = strings.TrimRight(l, " \t"); l != "" {
+			all = append(all, l)
+		}
+	}
+	var lines, summary []string
+	for i := 0; i < len(all); i++ {
+		l, next := all[i], ""
+		if i+1 < len(all) {
+			next = all[i+1]
+		}
+		switch {
+		case strings.HasPrefix(l, "hint:"):
+		case l == "Please make sure you have the correct access rights" && next == "and the repository exists.":
+			i++
+		case strings.HasPrefix(l, "To ") && strings.HasPrefix(next, " ! ["):
+		case strings.HasPrefix(l, "error: failed to push some refs to "):
+			summary = append(summary, l)
+		default:
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		lines = summary
+	}
+	dropped := max(0, len(lines)-maxLines)
+	lines = lines[dropped:]
+	for i, l := range lines {
+		if r := []rune(l); len(r) > maxLineLen {
+			lines[i] = string(r[:maxLineLen])
+		}
+	}
+	if dropped > 0 {
+		lines = append([]string{fmt.Sprintf("(%d earlier lines not shown)", dropped)}, lines...)
+	}
+	return lines
+}
+
+var (
+	// urlRE splits a URL into scheme, userinfo (dropped), the rest and query.
+	urlRE     = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)(?:[^/?#\s]*@)?([^\s?]*)(\?\S*)?`)
+	escapedRE = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+)
+
+// redact removes credentials from text: the userinfo and query of any URL, and
+// the secrets of urls wherever they stand.
+func redact(text string, urls []string) string {
+	text = urlRE.ReplaceAllStringFunc(text, func(u string) string {
+		m := urlRE.FindStringSubmatch(u)
+		if m[3] == "" {
+			return m[1] + m[2]
+		}
+		// The quote or colon that closes the URL in a message is not the query.
+		end := m[3][len(strings.TrimRight(m[3], `'":,.)`)):]
+		return m[1] + m[2] + "?<redacted>" + end
+	})
+	var secrets []string
+	for _, u := range urls {
+		if s := secret(u); s != "" {
+			decoded := escapedRE.ReplaceAllStringFunc(s, func(e string) string {
+				b, _ := strconv.ParseUint(e[1:], 16, 8)
+				return string([]byte{byte(b)})
+			})
+			secrets = append(secrets, s, decoded)
+		}
+	}
+	// Longest first, so one secret inside another leaves nothing behind.
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	for _, s := range secrets {
+		text = strings.ReplaceAll(text, s, "<redacted>")
+	}
+	return text
+}
+
+// secret is the password in a URL, or for http and https without one the user
+// name, which is then often a token. It is "" when there is neither.
+func secret(u string) string {
+	scheme, rest, ok := strings.Cut(u, "://")
+	if !ok {
+		return ""
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return ""
+	}
+	user, password, _ := strings.Cut(rest[:at], ":")
+	if password == "" && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
+		return user
+	}
+	return password
 }
 
 // UnlandedCount is the number of commits reachable from tip but not from ref.
