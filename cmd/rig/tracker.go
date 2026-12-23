@@ -575,13 +575,82 @@ func (a *app) planRefresh(t store.Task, issue tracker.Issue, values map[string]a
 	if err != nil {
 		return p, err
 	}
-	sync, err := store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{At: a.now().UTC(), Rev: issue.Rev, Values: values})
+	sync, err := store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{At: a.now().UTC(), Rev: issue.Rev, Values: values, Parent: trackerParent(ext, issue)})
 	if err != nil {
 		return p, err
 	}
 	evs = append(evs, sync)
 	p.events = evs
 	return p, nil
+}
+
+// trackerParent is the `parent` of a snapshot of is, read for the link x: nil
+// when is names none, as also from a tracker that cannot report parents.
+func trackerParent(x *store.External, is tracker.Issue) *store.TrackerParent {
+	p := &store.TrackerParent{Kind: x.Kind, Host: x.Host, Project: x.Project, Child: x.Key}
+	switch {
+	case is.Parent != nil:
+		if checkIssueKey("parent", is.Parent.Key) != nil {
+			return nil
+		}
+		p.Issue = is.Parent.Key
+	case is.Foreign != "":
+		p.Foreign = is.Foreign
+	default:
+		return nil
+	}
+	return p
+}
+
+// parentRecorded reports whether the link already names key as a parent the
+// tracker showed.
+func parentRecorded(x *store.External, key string) bool {
+	return x.SawParent(key) || strings.EqualFold(x.ParentKey, key)
+}
+
+// parentSync is a tracker-sync that records the parent key. It repeats the
+// whole snapshot, as older rigs replace theirs with it.
+func (a *app) parentSync(x *store.External, key string) (store.Event, error) {
+	return store.NewEvent(store.KindTrackerSync, store.TrackerSyncData{
+		At: a.now().UTC(), Rev: x.Rev, Values: x.Snapshot,
+		Parent: &store.TrackerParent{Kind: x.Kind, Host: x.Host, Project: x.Project, Child: x.Key, Issue: key},
+	})
+}
+
+// attachPending reports whether push has yet to attach the issue of x to the
+// parent parentKey.
+func attachPending(x *store.External, log []store.Event, l trackerLink, parentKey string) bool {
+	if strings.EqualFold(x.ParentKey, parentKey) {
+		return false
+	}
+	_, ok := pendingAttach(log, l, x.Key)
+	return ok
+}
+
+// parentSeen reports whether the tracker showed t's issue under the issue pt is
+// linked to now, under t's current link. log is t's log.
+func parentSeen(ctx context.Context, w *work, t, pt store.Task, log []store.Event) (bool, error) {
+	x, px := t.External, pt.External
+	if x.Kind != px.Kind || !strings.EqualFold(x.Host, px.Host) || !strings.EqualFold(x.Project, px.Project) {
+		return false, nil
+	}
+	if parentRecorded(x, px.Key) {
+		return true, nil
+	}
+	// An older rig's intake recorded only the parent task, so it counts until
+	// either task has a link event.
+	linked := func(e store.Event) bool { return e.Kind == store.KindExternal && e.V == store.Version }
+	var created store.CreatedData
+	older := len(log) > 0 && log[0].Kind == store.KindCreated && json.Unmarshal(log[0].Data, &created) == nil &&
+		created.External != nil && created.Parent == pt.ID && (created.Snapshot == nil || created.Snapshot.Parent == nil)
+	if !older || slices.ContainsFunc(log, linked) {
+		return false, nil
+	}
+	plog, err := w.st.Events(ctx, pt.ID)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(plog, func(e store.Event) bool { return linked(e) && e.Time.After(log[0].Time) }), nil
 }
 
 // parentFor is the id of the task that the issue parentKey is linked to
@@ -615,7 +684,7 @@ func parentCleared(log []store.Event) bool {
 }
 
 // resolveParent links t to the task for the issue parentKey, once that parent
-// is in the store. A parent that would make a cycle is a warning, and no
+// is in the store, and records the parent if the link does not name it yet. A parent that would make a cycle is a warning, and no
 // parent is set. A parent the user cleared is left alone. With dry it writes nothing. It adds "parent" to res.Changed
 // when the parent is, or would be, set.
 func (a *app) resolveParent(ctx context.Context, w *work, t store.Task, parentKey string, dry bool, res *refreshTask) error {
@@ -651,8 +720,19 @@ func (a *app) resolveParent(ctx context.Context, w *work, t store.Task, parentKe
 				return nil, nil
 			}
 			ev, err := store.NewEvent(store.KindParent, store.ParentData{Task: id})
-			applied = err == nil
-			return []store.Event{ev}, err
+			if err != nil {
+				return nil, err
+			}
+			evs := []store.Event{ev}
+			if !parentRecorded(cur.External, parentKey) {
+				sync, err := a.parentSync(cur.External, parentKey)
+				if err != nil {
+					return nil, err
+				}
+				evs = append(evs, sync)
+			}
+			applied = true
+			return evs, nil
 		})
 		if err != nil {
 			return err
@@ -674,18 +754,27 @@ func (a *app) refreshParent(ctx context.Context, w *work, tr tracker.Tracker, sp
 			return nil
 		}
 	}
-	if t.Parent != "" {
-		return a.parentDrift(ctx, w, tr, spec, t, issue, res)
+	// The task is judged as it is now that the issue has been read.
+	cur, err := w.st.Task(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	if _, same := store.Linked(t.External, []store.Task{cur}); !same {
+		return nil
+	}
+	if cur.Parent != "" {
+		return a.parentDrift(ctx, w, tr, spec, cur, issue, dry, res)
 	}
 	if issue.Parent == nil {
 		return nil
 	}
-	return a.resolveParent(ctx, w, t, issue.Parent.Key, dry, res)
+	return a.resolveParent(ctx, w, cur, issue.Parent.Key, dry, res)
 }
 
-// parentDrift warns when t's parent task is linked to the same tracker and the
-// issue is no longer under that task's issue. The parent is never moved.
-func (a *app) parentDrift(ctx context.Context, w *work, tr tracker.Tracker, spec trackerSpec, t store.Task, issue tracker.Issue, res *refreshTask) error {
+// parentDrift compares the issue's parent with t's parent task, when that is
+// linked to the same tracker. It warns of a difference, and records a parent
+// seen for the first time. The parent is never moved.
+func (a *app) parentDrift(ctx context.Context, w *work, tr tracker.Tracker, spec trackerSpec, t store.Task, issue tracker.Issue, dry bool, res *refreshTask) error {
 	tasks, err := w.st.Tasks(ctx, store.TaskFilter{})
 	if err != nil {
 		return err
@@ -695,29 +784,101 @@ func (a *app) parentDrift(ctx context.Context, w *work, tr tracker.Tracker, spec
 		return nil
 	}
 	pt := tasks[i]
-	under, to := "no parent", "none"
+	key := pt.External.Key
+	if issue.Parent != nil && strings.EqualFold(issue.Parent.Key, key) {
+		if dry || parentRecorded(t.External, issue.Parent.Key) {
+			return nil
+		}
+		return a.recordParent(ctx, w, spec, t, issue.Parent.Key)
+	}
+	log, err := w.st.Events(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	seen, err := parentSeen(ctx, w, t, pt, log)
+	if err != nil {
+		return err
+	}
+	warn := func(format string, args ...any) {
+		res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...))
+	}
+	notChecked := func(err error) {
+		warn("the parent of %s was not checked against %s (task %s): %v", t.External.Key, key, pt.Short, err)
+	}
+	is := "is"
+	if seen {
+		is = "is now"
+	}
+	moved := func(under, to string) {
+		warn("%s %s under %s, but the task's parent is %s (task %s); to move it run rig task parent %s %s",
+			t.External.Key, is, under, key, pt.Short, t.Short, to)
+	}
 	switch {
 	case issue.Parent != nil:
-		if strings.EqualFold(issue.Parent.Key, pt.External.Key) {
-			return nil
-		}
-		under, to = issue.Parent.Key, "<the task for "+issue.Parent.Key+">"
+		under := issue.Parent.Key
 		link := *t.External
-		link.Key = issue.Parent.Key
+		link.Key = under
 		if nt, ok := store.Linked(&link, tasks); ok {
-			to = nt.Short
-		}
-	case issue.Foreign != "":
-		under = mdLine(issue.Foreign)
-	default:
-		// A tracker that cannot report parents says nothing by giving none.
-		if caps, err := tr.Capabilities(ctx); err == nil && !caps.Parent {
+			if err := store.CheckParent(t.ID, nt.ID, tasks); err != nil {
+				warn("%s %s under %s, but the task's parent is %s (task %s); task %s cannot be the parent: %v",
+					t.External.Key, is, under, key, pt.Short, nt.Short, err)
+				return nil
+			}
+			moved(under, nt.Short)
 			return nil
+		}
+		// A Jira issue that moved has a new key: it may be the same parent.
+		if t.External.Kind == config.TrackerJira {
+			_, err := tr.Issue(ctx, key)
+			var renamed *jiratracker.MovedError
+			switch {
+			case errors.As(err, &renamed):
+				if strings.EqualFold(renamed.Got, under) {
+					warn("%s is under %s, the new key of the parent %s (task %s); run rig task link %s %s",
+						t.External.Key, under, key, pt.Short, pt.Short, under)
+					return nil
+				}
+			case err != nil:
+				notChecked(err)
+				return nil
+			}
+		}
+		moved(under, "<the task for "+under+">")
+	case issue.Foreign != "":
+		moved(mdLine(issue.Foreign), "none")
+	default:
+		pending := attachPending(t.External, log, spec.Link, key)
+		if !pending && !seen {
+			return nil
+		}
+		caps, err := tr.Capabilities(ctx)
+		switch {
+		case err != nil:
+			notChecked(err)
+		case !caps.Parent:
+			// A tracker that cannot report parents says nothing by giving none.
+		case pending:
+			warn("%s is not attached to its parent %s (task %s) yet; run rig tracker push %s",
+				t.External.Key, key, pt.Short, t.Short)
+		default:
+			moved("no parent", "none")
 		}
 	}
-	res.Warnings = append(res.Warnings, fmt.Sprintf("%s is now under %s, but the task's parent is %s (task %s); to move it run rig task parent %s %s",
-		t.External.Key, under, pt.External.Key, pt.Short, t.Short, to))
 	return nil
+}
+
+// recordParent records that the tracker showed t's issue under key, its parent
+// task's issue, unless an attach is pending or t changed meanwhile.
+func (a *app) recordParent(ctx context.Context, w *work, spec trackerSpec, t store.Task, key string) error {
+	_, _, err := w.st.UpdateLog(ctx, t.ID, func(cur store.Task, _ []store.Finding, log []store.Event) ([]store.Event, error) {
+		if _, same := store.Linked(t.External, []store.Task{cur}); !same || cur.Parent != t.Parent ||
+			parentRecorded(cur.External, key) || attachPending(cur.External, log, spec.Link, key) {
+			return nil, nil
+		}
+		sync, err := a.parentSync(cur.External, key)
+		return []store.Event{sync}, err
+	})
+	return err
 }
 
 // linkMismatch says how a task's link differs from the configured tracker, or

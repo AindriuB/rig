@@ -249,6 +249,14 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 					return nil, err
 				}
 				evs = append(evs, ev)
+				// A planned sync already carries the parent.
+				if len(plan.events) == 0 && !parentRecorded(cur.External, data.ParentKey) {
+					sync, err := a.parentSync(cur.External, data.ParentKey)
+					if err != nil {
+						return nil, err
+					}
+					evs = append(evs, sync)
+				}
 			}
 		}
 		return evs, nil

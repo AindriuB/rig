@@ -63,6 +63,9 @@ type NewTask struct {
 	External *External
 	// Snapshot is the tracker's values for the owned fields.
 	Snapshot map[string]any
+	// SnapshotParent is the parent the tracker showed for the issue, recorded
+	// in the snapshot. Parent is the parent task.
+	SnapshotParent *TrackerParent
 	// BranchTemplate, when set, is expanded ({short}, {slug}, {id}, {key})
 	// into the task's Branch, replacing Branch.
 	BranchTemplate string

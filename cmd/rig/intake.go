@@ -212,6 +212,7 @@ func intake(ctx context.Context, a *app, st store.Store, tr tracker.Tracker, wf 
 			link.ParentKey = p.Key
 		}
 	}
+	n.SnapshotParent = trackerParent(link, issue)
 
 	t, err := st.CreateTask(ctx, n)
 	if errors.Is(err, store.ErrLinked) {

@@ -22,6 +22,7 @@ const (
 )
 
 // groupPath returns the project's direct group path, or "" when it has none.
+// A failed lookup is returned and not kept.
 func (t *Tracker) groupPath(ctx context.Context) (string, error) {
 	t.gmu.Lock()
 	defer t.gmu.Unlock()
@@ -36,11 +37,10 @@ func (t *Tracker) groupPath(ctx context.Context) (string, error) {
 		}
 	}
 	err := t.graphql(ctx, groupQuery, map[string]any{"path": t.project}, &data)
-	switch {
-	case errors.Is(err, errGraphQL):
-	case err != nil:
+	if err != nil {
 		return "", err
-	case data.Project != nil && data.Project.Group != nil:
+	}
+	if data.Project != nil && data.Project.Group != nil {
 		t.group = data.Project.Group.FullPath
 	}
 	t.groupLoaded = true

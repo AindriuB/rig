@@ -481,12 +481,20 @@ func cutPrefixFold(s, prefix string) (string, bool) {
 	return s[len(prefix):], true
 }
 
-// parentRef gives a parent as a ref, or else its web URL for Issue.Foreign.
+// parentRef gives a parent as a ref, or else what names it for Issue.Foreign:
+// its web URL, or its type and number.
 func (t *Tracker) parentRef(w workItemRef) (*tracker.IssueRef, string) {
 	if r, ok := t.workItem(w); ok {
 		return &r, ""
 	}
-	return nil, w.WebURL
+	if w.WebURL != "" {
+		return nil, w.WebURL
+	}
+	typ := strings.ToLower(w.WorkItemType.Name)
+	if typ == "" {
+		typ = "work item"
+	}
+	return nil, typ + " #" + w.IID
 }
 
 // family returns the parent and children of one issue; foreign is the parent's
@@ -558,9 +566,12 @@ func (t *Tracker) Issue(ctx context.Context, key string) (tracker.Issue, error) 
 		return tracker.Issue{}, err
 	}
 	if h {
-		parent, foreign, _, _, err := t.family(ctx, key)
+		parent, foreign, _, found, err := t.family(ctx, key)
 		if err != nil {
 			return tracker.Issue{}, err
+		}
+		if !found { // the issue exists, so this says nothing about its parent
+			return tracker.Issue{}, fmt.Errorf("gitlab tracker: issue %s: GitLab returned no work item, so its parent was not read", key)
 		}
 		out.Parent, out.Foreign = parent, foreign
 	}
