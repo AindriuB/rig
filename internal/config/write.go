@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -186,12 +188,15 @@ func dropFlat(m map[string]any, parts []string, joined bool) bool {
 }
 
 // pruneRepos drops this repository's section, and repos itself, when empty.
+// An empty section stays while another differs from it only in case, or that
+// one's values would take effect.
 func pruneRepos(raw map[string]any, key string) {
 	repos, ok := raw["repos"].(map[string]any)
 	if !ok {
 		return
 	}
-	if s, ok := repos[key].(map[string]any); ok && len(s) == 0 {
+	twin := func(k string) bool { return k != key && strings.EqualFold(k, key) }
+	if s, ok := repos[key].(map[string]any); ok && len(s) == 0 && !slices.ContainsFunc(slices.Collect(maps.Keys(repos)), twin) {
 		delete(repos, key)
 	}
 	if len(repos) == 0 {
