@@ -68,6 +68,13 @@ func EditFile(wf *workflow.Workflow, t store.Task, render func(any) string) stri
 // alone unless the user touched it. A section that is missing leaves its field
 // alone.
 func ParseEdit(wf *workflow.Workflow, t store.Task, text string, render func(any) string) (map[string]any, error) {
+	changed, _, err := ParseEditPlain(wf, t, text, render)
+	return changed, err
+}
+
+// ParseEditPlain is ParseEdit, and also gives the item of each changed paths
+// field whose section held a plain value (see workflow.PlainPathItem).
+func ParseEditPlain(wf *workflow.Workflow, t store.Task, text string, render func(any) string) (changed map[string]any, plain map[string]string, err error) {
 	known := map[string]bool{"body": true}
 	for n := range wf.Fields {
 		known[n] = true
@@ -82,7 +89,7 @@ func ParseEdit(wf *workflow.Workflow, t store.Task, text string, render func(any
 		if name, ok := strings.CutPrefix(l, "## "); ok && known[strings.TrimSpace(name)] {
 			cur = strings.TrimSpace(name)
 			if _, dup := sections[cur]; dup {
-				return nil, fmt.Errorf("section %q appears twice", cur)
+				return nil, nil, fmt.Errorf("section %q appears twice", cur)
 			}
 			sections[cur] = []string{}
 			continue
@@ -91,16 +98,16 @@ func ParseEdit(wf *workflow.Workflow, t store.Task, text string, render func(any
 			if h, ok := strings.CutPrefix(l, "# "); ok && !sawTitle {
 				title, sawTitle = strings.TrimRight(h, "\r"), true
 			} else if strings.TrimSpace(l) != "" && !sawTitle {
-				return nil, errors.New("the first line must be \"# <title>\"")
+				return nil, nil, errors.New("the first line must be \"# <title>\"")
 			}
 			continue
 		}
 		sections[cur] = append(sections[cur], l)
 	}
 	if !sawTitle || strings.TrimSpace(title) == "" {
-		return nil, errors.New("the title line \"# <title>\" is missing or empty")
+		return nil, nil, errors.New("the title line \"# <title>\" is missing or empty")
 	}
-	changed := map[string]any{}
+	changed, plain = map[string]any{}, map[string]string{}
 	if title != editTitle(t) {
 		changed["title"] = strings.TrimSpace(title)
 	}
@@ -121,11 +128,14 @@ func ParseEdit(wf *workflow.Workflow, t store.Task, text string, render func(any
 		}
 		v, err := workflow.ParseFieldValue(f, raw)
 		if err != nil {
-			return nil, fmt.Errorf("section %q: %w", n, err)
+			return nil, nil, fmt.Errorf("section %q: %w", n, err)
 		}
 		if !SameValue(CurrentValue(t, n), v) {
 			changed[n] = v
+			if item, ok := workflow.PlainPathItem(f, raw); ok {
+				plain[n] = item
+			}
 		}
 	}
-	return changed, nil
+	return changed, plain, nil
 }

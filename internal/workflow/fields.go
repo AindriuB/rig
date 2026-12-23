@@ -69,6 +69,16 @@ func ParseFieldValue(f Field, raw string) (any, error) {
 	return nil, fmt.Errorf("unknown field type %q", f.Type)
 }
 
+// PlainPathItem is the one item ParseFieldValue stores for a plain value of a
+// paths field. ok is false for any other type, a JSON array and an empty value.
+func PlainPathItem(f Field, raw string) (item string, ok bool) {
+	item = strings.TrimSpace(raw)
+	if f.Type != TypePaths || item == "" || strings.HasPrefix(item, "[") {
+		return "", false
+	}
+	return item, true
+}
+
 // EditListText is the edit-file text of a stored list or paths value, which
 // ParseFieldValue reads back as the same items. ok is false for any other
 // type or value.

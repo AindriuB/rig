@@ -219,6 +219,7 @@ func (a *app) taskNew(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.storeFail("task new", err)
 	}
+	a.warnPaths(ctx, "task new", w, fieldValues(w.wf.Fields, rep["--field"]), false)
 	return a.printTask(ctx, "task new", w, t, *asJSON)
 }
 
@@ -593,6 +594,7 @@ func (a *app) taskSet(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.storeFail("task set", err)
 	}
+	a.warnPaths(ctx, "task set", w, fieldValues(w.wf.Fields, rep["--field"]), false)
 	return a.printTask(ctx, "task set", w, after, *asJSON)
 }
 
@@ -814,7 +816,7 @@ func (a *app) taskEdit(ctx context.Context, args []string) int {
 	if err != nil {
 		return kept("%v", err)
 	}
-	changed, err := parseEdit(w.wf, t, string(b))
+	changed, plain, err := task.ParseEditPlain(w.wf, t, string(b), renderValue)
 	if err != nil {
 		return kept("the file does not parse: %v", err)
 	}
@@ -828,6 +830,7 @@ func (a *app) taskEdit(ctx context.Context, args []string) int {
 		return kept("%v", err)
 	}
 	_ = os.Remove(path)
+	a.warnPaths(ctx, "task edit", w, editValues(plain), true)
 	return a.printTask(ctx, "task edit", w, after, *asJSON)
 }
 
