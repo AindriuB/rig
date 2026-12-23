@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -26,7 +28,12 @@ type Client struct {
 	Timeout time.Duration
 	// Poll is the pause between looks at a pull request's checks.
 	Poll time.Duration
+
+	// repo is where api sends its requests, once resolve has found it.
+	repo *repository
 }
+
+type repository struct{ host, owner, name string }
 
 var _ forge.Forge = (*Client)(nil)
 
@@ -380,7 +387,7 @@ func (c *Client) Runs(ctx context.Context, sha, workflow string) ([]forge.Run, e
 			WorkflowID int64  `json:"workflow_id"`
 		} `json:"workflow_runs"`
 	}
-	if err := c.api(ctx, "repos/{owner}/{repo}/actions/runs?head_sha="+sha+"&per_page=100", &v); err != nil {
+	if err := c.api(ctx, "actions/runs?head_sha="+sha+"&per_page=100", &v); err != nil {
 		return nil, err
 	}
 	var names map[int64]string
@@ -409,7 +416,7 @@ func (c *Client) workflowNames(ctx context.Context) (map[int64]string, error) {
 				Name string `json:"name"`
 			} `json:"workflows"`
 		}
-		if err := c.api(ctx, "repos/{owner}/{repo}/actions/workflows?per_page=100&page="+strconv.Itoa(page), &v); err != nil {
+		if err := c.api(ctx, "actions/workflows?per_page=100&page="+strconv.Itoa(page), &v); err != nil {
 			return nil, err
 		}
 		for _, w := range v.Workflows {
@@ -421,10 +428,45 @@ func (c *Client) workflowNames(ctx context.Context) (map[int64]string, error) {
 	}
 }
 
-// api runs `gh api <endpoint>` and decodes the JSON into v. gh fills
-// {owner} and {repo} from the repository.
+// resolve asks gh which repository it works on. `gh api` fills {owner} and
+// {repo} but keeps its default host, and `repo view` ignores GH_REPO.
+func (c *Client) resolve(ctx context.Context) (repository, error) {
+	if c.repo != nil {
+		return *c.repo, nil
+	}
+	args := []string{"repo", "view"}
+	if r := os.Getenv("GH_REPO"); r != "" {
+		args = append(args, r)
+	}
+	res, err := c.gh(ctx, append(args, "--json", "url")...)
+	if err != nil {
+		return repository{}, fail(err, res.Stderr)
+	}
+	var v struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(res.Stdout, &v); err != nil {
+		return repository{}, fmt.Errorf("gh repo view: unreadable JSON: %w", err)
+	}
+	u, err := url.Parse(v.URL)
+	if err == nil {
+		owner, name, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+		if u.Host != "" && owner != "" && name != "" {
+			c.repo = &repository{host: u.Host, owner: owner, name: name}
+			return *c.repo, nil
+		}
+	}
+	return repository{}, fmt.Errorf("gh repo view: unreadable repository URL %q", v.URL)
+}
+
+// api gets an endpoint under the repository and decodes the JSON into v.
 func (c *Client) api(ctx context.Context, endpoint string, v any) error {
-	res, err := c.gh(ctx, "api", endpoint)
+	r, err := c.resolve(ctx)
+	if err != nil {
+		return err
+	}
+	endpoint = "repos/" + r.owner + "/" + r.name + "/" + endpoint
+	res, err := c.gh(ctx, "api", "--hostname", r.host, endpoint)
 	if err != nil {
 		return fail(err, res.Stderr)
 	}
