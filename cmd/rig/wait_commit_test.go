@@ -16,6 +16,10 @@ import (
 const ghStub = `#!/bin/sh
 echo "$*" >> "$STUB/calls"
 case "$*" in
+"repo view "*|"api --hostname "*) # as gh does, colour the JSON when told to
+  [ -n "$GH_FORCE_TTY$CLICOLOR_FORCE" ] && { printf '\033[1;37m{\033[m\n'; exit 0; } ;;
+esac
+case "$*" in
 "repo view "*)
   [ -f "$STUB/norepo" ] && { echo 'no git remotes found' >&2; exit 1; }
   if [ -f "$STUB/repo" ]; then cat "$STUB/repo"; else echo '{"url":"https://github.com/o/r"}'; fi ;;
@@ -64,7 +68,10 @@ func newCommitEnv(t *testing.T, host string) *commitEnv {
 	e := &commitEnv{t: t, repo: repo, sha: gitc(t, repo, "rev-parse", "HEAD"), stub: t.TempDir()}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("STUB", e.stub)
-	t.Setenv("GH_REPO", "") // the caller's must not reach the adapter
+	// The caller's must not reach the adapter or the stubs.
+	for _, k := range []string{"GH_REPO", "GH_FORCE_TTY", "CLICOLOR_FORCE"} {
+		t.Setenv(k, "")
+	}
 	return e
 }
 
@@ -274,6 +281,21 @@ func TestWaitCommitWorkflowName(t *testing.T) {
 	r := e.wait(30*time.Millisecond, nil, "--commit", e.sha, "--workflow", "a run-name")
 	if r.code != 2 || !strings.HasPrefix(r.errOut, "ci-wait: no run of a run-name appeared on ") {
 		t.Errorf("run-name: %+v", r)
+	}
+}
+
+func TestWaitCommitForcedColour(t *testing.T) {
+	for name, value := range map[string]string{"GH_FORCE_TTY": "120", "CLICOLOR_FORCE": "1"} {
+		t.Run(name, func(t *testing.T) {
+			e := newCommitEnv(t, "github.com")
+			t.Setenv(name, value)
+			e.runs("runs", ghRun(5, ".github/workflows/release.yml", "push", "v1", 2))
+			e.put("workflows.1", `{"workflows":[{"id":2,"name":"Release it"}]}`)
+			r := e.wait(time.Minute, nil, "--commit", e.sha, "--workflow", "Release it")
+			if r != (result{0, "CI green: run 5\n", ""}) {
+				t.Errorf("%+v, calls %q", r, e.calls())
+			}
+		})
 	}
 }
 
