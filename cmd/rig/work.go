@@ -165,6 +165,8 @@ type moveResult struct {
 	view       workflow.TaskView
 	gates      []workflow.GateResult
 	hookErrors []error
+	// warnings say what of the arguments was not recorded as meant.
+	warnings []string
 }
 
 // move takes the task ref names to the state to through one transition, its
@@ -218,6 +220,28 @@ func (w *work) moveOnce(ctx context.Context, ref, to string, args workflow.Args)
 		return moveResult{}, &refusal{reason: fmt.Sprintf("no transition from %s to %s", from, to), code: errcode.NoTransition, task: t.Slug}
 	}
 
+	// The gates and the record both take the full id.
+	var warnings []string
+	if tr.Takes == workflow.TakesSha && args.Sha != "" && !task.FullCommitID(args.Sha) {
+		if full, ok := w.fullCommit(ctx, args.Sha); ok {
+			args.Sha = full
+		} else {
+			warnings = append(warnings, fmt.Sprintf("--sha %q is not a full commit id; recorded as given", args.Sha))
+		}
+	}
+	for _, u := range []struct {
+		flag, takes string
+		given       bool
+	}{
+		{"--sha", workflow.TakesSha, args.Sha != ""},
+		{"--pr", workflow.TakesPR, args.PR != 0},
+		{"--reason", workflow.TakesReason, args.Reason != ""},
+	} {
+		if u.given && tr.Takes != u.takes {
+			warnings = append(warnings, fmt.Sprintf("%s is not recorded: the move from %s to %s does not take it", u.flag, from, to))
+		}
+	}
+
 	env, deps := w.recordingEnv()
 	gates := w.wf.Check(ctx, env, t, findings, tr, args)
 	for _, g := range gates {
@@ -268,7 +292,22 @@ func (w *work) moveOnce(ctx context.Context, ref, to string, args workflow.Args)
 	if w.hooks != nil {
 		hookErrs = w.hooks.take()
 	}
-	return moveResult{view: w.wf.View(after, head), gates: gates, hookErrors: hookErrs}, nil
+	return moveResult{view: w.wf.View(after, head), gates: gates, hookErrors: hookErrs, warnings: warnings}, nil
+}
+
+// fullCommit returns the full id of the one commit the hex id abbrev names.
+// HEAD and branch names are not resolved: they name the caller's checkout.
+func (w *work) fullCommit(ctx context.Context, abbrev string) (string, bool) {
+	abbrev = strings.ToLower(abbrev)
+	if strings.Trim(abbrev, "0123456789abcdef") != "" {
+		return "", false
+	}
+	// The prefix check rejects a ref whose name looks like an id.
+	oid, ok, err := w.repo.CommitOf(ctx, abbrev)
+	if err != nil || !ok || !strings.HasPrefix(oid, abbrev) {
+		return "", false
+	}
+	return oid, true
 }
 
 // releaseOnRefusal releases claim id after move refused ref's move to `to`.

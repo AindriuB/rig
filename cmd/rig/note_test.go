@@ -148,3 +148,18 @@ func TestNoteListMissingObject(t *testing.T) {
 		t.Errorf("list: %d %q\n%s", code, e, out)
 	}
 }
+
+func TestNoteAuditF2EmptyTask(t *testing.T) {
+	st := memstore.New(store.Options{Now: tick()})
+	a, _ := workApp(t, st)
+	code, out, e := runIn(a, "note", "add", "", "--kind", "k", "--text", "t", "--json")
+	if code != 2 || !strings.Contains(out, `"code":"usage"`) {
+		t.Errorf("empty task: %d %s %s", code, out, e)
+	}
+	if ns, err := st.Notes(ctx, store.NoteFilter{}); err != nil || len(ns) != 0 {
+		t.Errorf("notes after the refusal: %v %v", ns, err)
+	}
+	if code, out, e := runIn(a, "note", "add", "--kind", "k", "--text", "t"); code != 0 {
+		t.Errorf("repository note: %d %s %s", code, out, e)
+	}
+}
