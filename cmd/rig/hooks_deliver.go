@@ -35,16 +35,11 @@ var (
 	// repository root.
 	deliverRunner = func(dir string) workflow.Runner { return workflow.ProcRunner{Dir: dir} }
 	// deliverSleep waits d, or returns false when ctx ends first.
-	deliverSleep = func(ctx context.Context, d time.Duration) bool {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return false
-		case <-t.C:
-			return true
-		}
-	}
+	deliverSleep = sleepFor
+	// lookSleep is the pause between two passes of --follow, and between two
+	// looks at a lease being watched; lookNow is the clock of those looks.
+	lookSleep = sleepFor
+	lookNow   = time.Now
 	// leaseTouchEvery is how often a held lease's heartbeat is rewritten.
 	leaseTouchEvery = 30 * time.Second
 	// afterCursorSave runs after a delivered event's cursor save succeeded and
@@ -53,6 +48,17 @@ var (
 	// onLease sees every lease the runner takes.
 	onLease = func(_ string, _ *hookstate.Lease) {}
 )
+
+func sleepFor(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return ctx.Err() == nil
+	}
+}
 
 // retryWait is the wait after the n-th failed attempt (n from 1): 1 s,
 // doubling, never more than 5 min.
@@ -155,10 +161,8 @@ func (d *deliverer) follow(ctx context.Context) int {
 					cancel()
 					return
 				}
-				select {
-				case <-ctx.Done():
+				if !lookSleep(ctx, followEvery) {
 					return
-				case <-time.After(followEvery):
 				}
 			}
 		}()

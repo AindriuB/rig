@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -206,6 +209,82 @@ func TestAuditC4SkipRefusesAnotherMachinesLease(t *testing.T) {
 	if r.code != 1 || !strings.Contains(r.errOut, "stop that runner first") {
 		t.Fatalf("skip = %+v", r)
 	}
+}
+
+// AC14: a dead holder; the event written during the wait is not lost.
+func TestAuditC4WatchSkipWaitsThenSkips(t *testing.T) {
+	e := newParkedEnv(t)
+	e.foreignLease(t, time.Hour, 1)
+	elapsed := simLooks(t, 1, func(at time.Duration) {
+		if at == 20*time.Second {
+			e.note(e.a)
+		}
+	})
+	r := e.mustRig("hooks", "skip", "q", e.idsA[1])
+	if elapsed() != hookstate.WatchFor || strings.Count(r.errOut, "watching") != 1 {
+		t.Fatalf("skipped after %v: %+v", elapsed(), r)
+	}
+	e.pass()
+	if got, want := e.fake.events(), e.ids(e.a)[2:]; len(want) != 2 || !eq(got, want) {
+		t.Fatalf("delivered %v, want %v", got, want)
+	}
+}
+
+// AC14
+func TestAuditC4WatchSkipRefusesWhenLeaseChanges(t *testing.T) {
+	e := newParkedEnv(t)
+	e.foreignLease(t, time.Hour, 1)
+	before, _ := os.ReadFile(e.statePath())
+	elapsed := simLooks(t, 1, func(at time.Duration) {
+		if at == 20*time.Second {
+			e.foreignLease(t, 30*time.Minute, 1)
+		}
+	})
+	r := e.rig("hooks", "skip", "q", e.idsA[1])
+	if r.code != 1 || !strings.Contains(r.errOut, "stop that runner first") || elapsed() != 20*time.Second {
+		t.Fatalf("after %v: %+v", elapsed(), r)
+	}
+	e.assertNoWrite(before)
+}
+
+// AC14: the holder delivers the parked event and stops during the wait, so
+// the state read before it is out of date.
+func TestAuditC4WatchSkipReadsStateAfterTheWait(t *testing.T) {
+	e := newParkedEnv(t)
+	e.foreignLease(t, time.Hour, 1)
+	var before []byte
+	simLooks(t, 1, func(at time.Duration) {
+		if at != 20*time.Second {
+			return
+		}
+		if err := os.Remove(filepath.Join(filepath.Dir(e.statePath()), "q.lease")); err != nil {
+			t.Error(err)
+		}
+		e.mustRig("hooks", "retry", "q")
+		e.pass()
+		before, _ = os.ReadFile(e.statePath())
+	})
+	r := e.rig("hooks", "skip", "q", e.idsA[1])
+	if r.code != 1 || !strings.Contains(r.errOut, "is not parked for hook q") {
+		t.Fatalf("%+v", r)
+	}
+	e.assertNoWrite(before)
+}
+
+// AC14: an interrupted wait skips nothing and says so.
+func TestAuditC4WatchSkipInterrupted(t *testing.T) {
+	e := newParkedEnv(t)
+	e.foreignLease(t, time.Hour, 1)
+	before, _ := os.ReadFile(e.statePath())
+	ctx, cancel := context.WithCancel(context.Background())
+	simLooks(t, 1, func(time.Duration) { cancel() })
+	var errOut bytes.Buffer
+	a := &app{stdout: io.Discard, stderr: &errOut, cwd: e.repo, now: tick(), getenv: func(k string) string { return e.env[k] }}
+	a.store = a.openStore
+	if code := a.run(ctx, []string{"hooks", "skip", "q", e.idsA[1], "--repo", e.repo}); code != 2 || e.leaseToken() != "x" {
+		t.Fatalf("exit %d, lease %q: %s", code, e.leaseToken(), errOut.String())
+	}
+	e.assertNoWrite(before)
 }
 
 // AC3 / the runner race: skip refuses while a live runner holds the lease.
