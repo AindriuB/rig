@@ -657,3 +657,279 @@ func TestReportIfLinkedLinkedTask(t *testing.T) {
 		t.Fatal("no report event written")
 	}
 }
+
+// d4Tracker is reportRec with a live status a test can override or break, and
+// a count of the reads.
+type d4Tracker struct {
+	*reportRec
+	reads    int
+	live     *string // when set, the status Issue reports
+	issueErr error
+}
+
+func (d *d4Tracker) Issue(ctx context.Context, key string) (tracker.Issue, error) {
+	d.reads++
+	if d.issueErr != nil {
+		return tracker.Issue{}, d.issueErr
+	}
+	is, err := d.reportRec.Issue(ctx, key)
+	if d.live != nil {
+		is.Status = *d.live
+	}
+	return is, err
+}
+
+type d4Env struct {
+	*reportEnv
+	d4 *d4Tracker
+}
+
+// newD4Env maps a and b to one status, gives c none, and has a sha-bound
+// state that shares its status with onNewCommit.
+func newD4Env(t *testing.T, caps tracker.Caps) *d4Env {
+	t.Helper()
+	wf := filepath.Join(t.TempDir(), "d4.json")
+	body := `{
+  "name": "d4", "version": 1, "initial": "todo", "branch": "task/{short}-{slug}",
+  "states": {
+    "todo": { "action": "start" }, "a": { "action": "x" }, "b": { "action": "x" }, "c": { "action": "x" },
+    "d": { "action": "x" }, "bound": { "action": "x", "shaBound": true }, "back": { "action": "x" }
+  },
+  "onNewCommit": "back",
+  "transitions": [
+    { "from": "*", "to": "a" }, { "from": "*", "to": "b" }, { "from": "*", "to": "c" }, { "from": "*", "to": "d" },
+    { "from": "a", "to": "bound", "takes": "sha" }, { "from": "bound", "to": "back" }
+  ],
+  "tracker": { "report": { "status": { "a": "In Progress", "b": "In Progress", "d": "Done", "bound": "In Review", "back": "In Review" } } }
+}`
+	if err := os.WriteFile(wf, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := &reportEnv{trkEnv: newTrkEnv(t, ghCfg())}
+	e.envVars["RIG_WORKFLOW"] = wf
+	e.fk = trackertest.New(caps, []tracker.Issue{issue("12", "Twelve")}, []string{"In Progress", "In Review", "Done", "Blocked"})
+	e.rec = &reportRec{Tracker: e.fk}
+	d := &d4Tracker{reportRec: e.rec}
+	e.tr = d
+	var v struct{ Short string }
+	if code := e.json(&v, "task", "new", "--from", "12"); code != 0 {
+		t.Fatalf("task new --from: %d %s", code, e.err.String())
+	}
+	e.task = v.Short
+	return &d4Env{reportEnv: e, d4: d}
+}
+
+func (e *d4Env) move(states ...string) {
+	e.t.Helper()
+	for _, s := range states {
+		e.mustRun("task", "move", e.task, s)
+	}
+}
+
+// reported puts the task in a, reports its status and clears the call logs.
+func (e *d4Env) reported() {
+	e.t.Helper()
+	e.move("a")
+	e.mustRun("tracker", "report", e.task, "--status")
+	e.rec.log, e.d4.reads = nil, 0
+}
+
+// person changes the issue's status on the tracker.
+func (e *d4Env) person(status string) {
+	e.t.Helper()
+	if _, err := e.fk.SetStatus(context.Background(), "12", status); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+type d4JSON struct {
+	reportJSON
+	TrackerStatus string
+}
+
+func (e *d4Env) report(args ...string) d4JSON {
+	e.t.Helper()
+	var out d4JSON
+	if code := e.json(&out, append([]string{"tracker", "report", e.task}, args...)...); code != 0 {
+		e.t.Fatalf("report %v: exit %d: %s", args, code, e.err.String())
+	}
+	return out
+}
+
+func (e *d4Env) wantLeftAlone(out d4JSON, events int) {
+	e.t.Helper()
+	if !out.Skipped || out.TrackerStatus != "Blocked" || out.Status != nil || len(e.rec.log) != 0 || len(e.reports()) != events {
+		e.t.Fatalf("not left alone: %+v calls %v events %d", out, e.rec.log, len(e.reports()))
+	}
+}
+
+func (e *d4Env) wantSent(out d4JSON, events int) {
+	e.t.Helper()
+	if out.Skipped || out.TrackerStatus != "" || out.Status == nil || !slices.Equal(e.rec.log, []string{"status In Progress"}) || len(e.reports()) != events {
+		e.t.Fatalf("not sent: %+v calls %v events %d", out, e.rec.log, len(e.reports()))
+	}
+}
+
+// AC1: with no move, the person's status stays and the report says so.
+func TestReportAuditD4PersonChangeStays(t *testing.T) {
+	e := newD4Env(t, reportCaps)
+	e.reported()
+	e.person("Blocked")
+	e.wantLeftAlone(e.report("--status"), 1)
+	e.mustRun("tracker", "report", e.task, "--status")
+	want := e.task + `  12  skipped: the tracker shows "Blocked", not "In Progress"; left as it is, because the task has not moved since the last report` + "\n"
+	if got := e.out.String(); got != want {
+		t.Fatalf("text %q, want %q", got, want)
+	}
+	// With a comment in the same run the sentence follows the comment's line.
+	e.mustRun("tracker", "report", e.task)
+	lines := strings.Split(strings.TrimRight(e.out.String(), "\n"), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "comment state #1") || !strings.HasPrefix(lines[1], "  ") ||
+		!strings.Contains(lines[1], `the tracker shows "Blocked"`) {
+		t.Fatalf("text with a comment: %q", e.out.String())
+	}
+}
+
+// AC2: A -> C -> A counts as a move, so rig's status is sent again.
+func TestReportAuditD4ReturnSendsAgain(t *testing.T) {
+	e := newD4Env(t, reportCaps)
+	e.reported()
+	e.person("Blocked")
+	e.move("c", "a")
+	e.wantSent(e.report("--status"), 2)
+}
+
+// AC3: two states with one status.
+func TestReportAuditD4SharedStatus(t *testing.T) {
+	for name, path := range map[string][]string{"direct": {"b"}, "through c": {"c", "b"}} {
+		t.Run(name, func(t *testing.T) {
+			e := newD4Env(t, reportCaps)
+			e.reported()
+			e.move(path...)
+			out := e.report("--status")
+			if !out.Skipped || out.TrackerStatus != "" || len(e.rec.log) != 0 || len(e.reports()) != 1 {
+				t.Fatalf("same status: %+v calls %v", out, e.rec.log)
+			}
+			e.mustRun("tracker", "report", e.task, "--status")
+			if !strings.Contains(e.out.String(), "already reported") {
+				t.Fatalf("text %q", e.out.String())
+			}
+			e.person("Blocked")
+			e.wantSent(e.report("--status"), 2)
+		})
+	}
+}
+
+// AC4: a comment-only report after the move does not hide the move.
+func TestReportAuditD4CommentOnlyBetween(t *testing.T) {
+	e := newD4Env(t, reportCaps)
+	e.reported()
+	e.person("Blocked")
+	e.move("b")
+	e.mustRun("tracker", "report", e.task, "--comment", "state")
+	e.rec.log = nil
+	e.wantSent(e.report("--status"), 3)
+}
+
+// AC5: a live status equal to the wanted name but for case, or to the
+// recorded `to`, is not another one.
+func TestReportAuditD4SameStatusNotDifferent(t *testing.T) {
+	for _, live := range []string{" in progress ", "OPENED"} {
+		e := newD4Env(t, reportCaps)
+		e.rec.reachedAs = "opened"
+		e.reported()
+		e.d4.live = &live
+		out := e.report("--status")
+		if !out.Skipped || out.TrackerStatus != "" || len(out.Warnings) != 0 || len(e.rec.log) != 0 {
+			t.Fatalf("%q: %+v calls %v", live, out, e.rec.log)
+		}
+	}
+}
+
+// AC6: a status that cannot be read warns with no move, and is sent after one.
+func TestReportAuditD4UnreadableStatus(t *testing.T) {
+	empty := ""
+	for name, breakIt := range map[string]func(*d4Tracker){
+		"error": func(d *d4Tracker) { d.issueErr = errors.New("offline") },
+		"empty": func(d *d4Tracker) { d.live = &empty },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newD4Env(t, reportCaps)
+			e.reported()
+			breakIt(e.d4)
+			out := e.report("--status")
+			if !out.Skipped || out.TrackerStatus != "" || len(out.Warnings) != 1 || len(e.rec.log) != 0 || len(e.reports()) != 1 {
+				t.Fatalf("no move: %+v calls %v", out, e.rec.log)
+			}
+			e.move("b")
+			e.wantSent(e.report("--status"), 2)
+		})
+	}
+}
+
+// AC7: a commit leaves no event, so one status for both states is not a move.
+func TestReportAuditD4ShaBoundSharedStatus(t *testing.T) {
+	e := newD4Env(t, reportCaps)
+	var v struct{ Branch string }
+	if code := e.json(&v, "task", "show", e.task); code != 0 || v.Branch == "" {
+		t.Fatalf("task show: %d %+v %s", code, v, e.err.String())
+	}
+	gitc(t, e.repo, "branch", v.Branch)
+	e.move("a")
+	e.mustRun("task", "move", e.task, "bound", "--sha", gitc(t, e.repo, "rev-parse", v.Branch))
+	e.mustRun("tracker", "report", e.task, "--status")
+	gitc(t, e.repo, "checkout", "-q", v.Branch)
+	gitc(t, e.repo, "commit", "-q", "--allow-empty", "-m", "more")
+	gitc(t, e.repo, "checkout", "-q", "main")
+	e.person("Blocked")
+	e.rec.log = nil
+	e.wantLeftAlone(e.report("--status"), 1)
+}
+
+// AC8: --dry-run decides as a real run does and writes nothing; a --once
+// repeat ends before the tracker is read.
+func TestReportAuditD4DryRunAndOnce(t *testing.T) {
+	e := newD4Env(t, reportCaps)
+	e.move("a")
+	e.mustRun("tracker", "report", e.task, "--status", "--once", "k1")
+	e.person("Blocked")
+	e.rec.log = nil
+	e.wantLeftAlone(e.report("--status", "--dry-run"), 1)
+
+	e.d4.reads = 0
+	e.mustRun("tracker", "report", e.task, "--status", "--once", "k1")
+	if e.d4.reads != 0 || !strings.Contains(e.out.String(), "repeat") {
+		t.Fatalf("once: %d reads, %q", e.d4.reads, e.out.String())
+	}
+
+	e.move("c", "a")
+	out := e.report("--status", "--dry-run")
+	if out.Skipped || out.Status == nil || out.Status.To != "In Progress" || len(e.rec.log) != 0 || len(e.reports()) != 1 {
+		t.Fatalf("dry after a move: %+v calls %v", out, e.rec.log)
+	}
+}
+
+// AC9: only a repeated status costs a read.
+func TestReportAuditD4NoNeedlessRead(t *testing.T) {
+	e := newD4Env(t, reportCaps)
+	e.move("a")
+	e.report("--status") // first report
+	e.move("d")
+	e.report("--status") // changed status
+	e.report("--comment", "state")
+	if e.d4.reads != 0 {
+		t.Fatalf("%d reads", e.d4.reads)
+	}
+	e.report("--status")
+	if e.d4.reads != 1 {
+		t.Fatalf("a repeat: %d reads", e.d4.reads)
+	}
+
+	n := newD4Env(t, tracker.Caps{Comment: true})
+	n.move("a")
+	n.report("--status")
+	n.report("--status")
+	if n.d4.reads != 0 {
+		t.Fatalf("cannot set a status: %d reads", n.d4.reads)
+	}
+}
