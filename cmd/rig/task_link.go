@@ -238,7 +238,7 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 		}
 		// The issue's parent as it is now, not the link's stored key. A new
 		// link forgets an earlier clear.
-		if data.ParentKey != "" && cur.Parent == "" && !(same && parentCleared(log)) {
+		if data.ParentKey != "" && cur.Parent == "" && (!same || !parentCleared(log)) {
 			id, warn := parentFor(cur, data.ParentKey, tasks)
 			if warn != "" {
 				warns = append(warns, warn)
