@@ -50,6 +50,12 @@ func (c *Client) gh(ctx context.Context, args ...string) (proc.Result, error) {
 	return proc.Run(ctx, proc.Options{Dir: c.Dir, Timeout: c.Timeout, ScrubTokens: true}, "gh", args...)
 }
 
+// ghJSON is gh for output we decode: either variable colours it off a terminal.
+func (c *Client) ghJSON(ctx context.Context, args ...string) (proc.Result, error) {
+	return proc.Run(ctx, proc.Options{Dir: c.Dir, Timeout: c.Timeout, ScrubTokens: true,
+		Env: []string{"GH_FORCE_TTY=", "CLICOLOR_FORCE="}}, "gh", args...)
+}
+
 // fail turns a gh failure into an error carrying the last lines gh printed.
 func fail(err error, stderr ...[]byte) error {
 	var ee *proc.ExitError
@@ -438,7 +444,7 @@ func (c *Client) resolve(ctx context.Context) (repository, error) {
 	if r := os.Getenv("GH_REPO"); r != "" {
 		args = append(args, r)
 	}
-	res, err := c.gh(ctx, append(args, "--json", "url")...)
+	res, err := c.ghJSON(ctx, append(args, "--json", "url")...)
 	if err != nil {
 		return repository{}, fail(err, res.Stderr)
 	}
@@ -466,7 +472,7 @@ func (c *Client) api(ctx context.Context, endpoint string, v any) error {
 		return err
 	}
 	endpoint = "repos/" + r.owner + "/" + r.name + "/" + endpoint
-	res, err := c.gh(ctx, "api", "--hostname", r.host, endpoint)
+	res, err := c.ghJSON(ctx, "api", "--hostname", r.host, endpoint)
 	if err != nil {
 		return fail(err, res.Stderr)
 	}
