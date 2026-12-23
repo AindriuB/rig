@@ -230,11 +230,15 @@ func (w *Workflow) check(ctx context.Context, env Env, t store.Task, findings []
 	return false, fmt.Sprintf("unknown gate %q", g.Kind)
 }
 
-// abbreviates reports whether short is an abbreviation of the full commit id
-// full. Older rigs recorded a sha as typed.
+// abbreviates reports whether short names the commit with the full id full: an
+// abbreviation of it, or all of it in another case. Older rigs recorded a sha
+// as typed.
 func abbreviates(short, full string) bool {
+	if len(full) != 40 && len(full) != 64 || strings.Trim(full, "0123456789abcdef") != "" {
+		return false
+	}
 	// 4 is the shortest abbreviation git resolves.
-	return len(short) >= 4 && len(short) < 40 && (len(full) == 40 || len(full) == 64) &&
+	return len(short) >= 4 && (len(short) < 40 || len(short) == len(full)) &&
 		strings.HasPrefix(full, strings.ToLower(short))
 }
 

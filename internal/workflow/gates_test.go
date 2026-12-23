@@ -285,6 +285,14 @@ func TestShaIsAuditA3Abbreviated(t *testing.T) {
 		"full of another length": {full, full + strings.Repeat("0", 24), false},
 		"too short":              {"abc", full, false},
 		"given not full":         {"abc1234", "abc12345", false},
+		"given junk, hex prefix": {"abc1234", "abc1234" + strings.Repeat("z", 33), false},
+		"given junk after name":  {"main", "main" + strings.Repeat("-", 36), false},
+		"branch name":            {"main", "main", true},
+		"branch name, full id":   {"main", full, false},
+		"full upper":             {strings.ToUpper(full), full, true},
+		"full upper sha256":      {strings.ToUpper(full + full[:24]), full + full[:24], true},
+		"full upper, same text":  {strings.ToUpper(full), strings.ToUpper(full), true},
+		"different full, upper":  {strings.ToUpper(other), full, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tr := Transition{From: []string{"pr_open"}, To: "merged", Gates: []Gate{{Kind: GateShaIs, State: "verified"}}}

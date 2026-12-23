@@ -13,6 +13,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/memstore"
+	"github.com/AindriuB/rig/internal/workflow"
 )
 
 // init makes the test binary double as a scripted editor: with
@@ -996,6 +997,43 @@ func TestTaskMoveAuditA3ShaArg(t *testing.T) {
 		n := strings.Count(errOut, "not a full commit id")
 		if tc.warn && (n != 1 || strings.Count(errOut, "\n") != 1) || !tc.warn && errOut != "" {
 			t.Errorf("%s: stderr %q", tc.name, errOut)
+		}
+	}
+}
+
+// An older rig stored a full id as typed, in uppercase too.
+func TestTaskMoveAuditA3UpperRecorded(t *testing.T) {
+	a, st, _, _, head := staleApp(t)
+	data, _ := workflow.Template("pr-gated")
+	file := filepath.Join(t.TempDir(), "pr-gated.json")
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.getenv = func(k string) string {
+		if k == "RIG_WORKFLOW" {
+			return file
+		}
+		return ""
+	}
+	wf, _, err := workflow.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := st.CreateTask(ctx, store.NewTask{Slug: "old", Title: "Old", Initial: "planned", Workflow: store.WorkflowRef{Name: wf.Name, Version: wf.Version}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upper := strings.ToUpper(head)
+	_, err = st.Update(ctx, task.ID, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
+		tr := workflow.Transition{From: []string{"planned"}, To: "implementing", Takes: workflow.TakesSha}
+		return wf.Events(cur, "", tr, "implementing", workflow.Args{Sha: upper})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"pr_open", "--pr", "1"}, {"merged", "--sha", upper}} {
+		if code, _, errOut := runIn(a, append([]string{"task", "move", task.Short}, args...)...); code != 0 {
+			t.Fatalf("move %v: %d %q", args, code, errOut)
 		}
 	}
 }
