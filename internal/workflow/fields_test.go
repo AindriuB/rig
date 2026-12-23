@@ -3,6 +3,7 @@ package workflow
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -21,11 +22,11 @@ func TestParseFieldValue(t *testing.T) {
 		{Field{Type: TypeBool}, "yes", "error"},
 		{enum, "b", `"b"`},
 		{enum, "c", "error"},
-		{Field{Type: TypeList}, `a, b ,,c`, `[]string{"a", "b", "c"}`},
+		{Field{Type: TypeList}, `a, b ,,c`, `[]string{"a, b ,,c"}`},
 		{Field{Type: TypeList}, `["x, y", "z"]`, `[]string{"x, y", "z"}`},
 		{Field{Type: TypeList}, `["x", 1]`, "error"},
 		{Field{Type: TypeList}, ``, `[]string{}`},
-		{Field{Type: TypePaths}, `cmd/rig/, internal/workflow/**`, `[]string{"cmd/rig/", "internal/workflow/**"}`},
+		{Field{Type: TypePaths}, `["cmd/rig/", "internal/workflow/**"]`, `[]string{"cmd/rig/", "internal/workflow/**"}`},
 		{Field{Type: TypePaths}, `["a", " "]`, "error"},
 		{Field{Type: TypeTasks}, `t-1,t-2`, `[]string{"t-1", "t-2"}`},
 		{Field{Type: "date"}, `x`, "error"},
@@ -74,6 +75,27 @@ func TestValidateFieldValueFromJSON(t *testing.T) {
 		}
 		if err := ValidateFieldValue(c.f, v); (err == nil) != c.ok {
 			t.Errorf("ValidateFieldValue(%s, %s) = %v, want ok %v", c.f.Type, c.json, err, c.ok)
+		}
+	}
+}
+
+func TestParseFieldValueAuditF1KeepsCommas(t *testing.T) {
+	cases := []struct {
+		typ  string
+		raw  string
+		want []string
+	}{
+		{TypeList, "Returns 200, not 500", []string{"Returns 200, not 500"}},
+		{TypePaths, "docs/a,b.md", []string{"docs/a,b.md"}},
+		{TypeList, " \n one,  two\nthree, \n ", []string{"one,  two\nthree,"}},
+		{TypeList, " \n ", []string{}},
+		{TypeList, ` ["a,b", ""] `, []string{"a,b", ""}},
+		{TypeTasks, "a, b,,c", []string{"a", "b", "c"}},
+	}
+	for _, c := range cases {
+		v, err := ParseFieldValue(Field{Type: c.typ}, c.raw)
+		if got, _ := v.([]string); err != nil || !slices.Equal(got, c.want) || got == nil {
+			t.Errorf("ParseFieldValue(%s, %q) = %#v (%v), want %#v", c.typ, c.raw, v, err, c.want)
 		}
 	}
 }

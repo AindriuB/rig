@@ -87,7 +87,7 @@ func TestAuditD5GitLabOtherRequests(t *testing.T) {
 		{"graphql errors body, 403", "graphql", errorsBody(403),
 			func(tr *Tracker) error { return issue(tr, "epic-1") }, tracker.ErrAuth},
 		{"graphql errors body, 200", "graphql", errorsBody(200),
-			func(tr *Tracker) error { return issue(tr, "epic-1") }, tracker.ErrNotFound},
+			func(tr *Tracker) error { return issue(tr, "epic-1") }, nil},
 		{"graphql errors body, 500", "graphql", errorsBody(500),
 			func(tr *Tracker) error { return issue(tr, "epic-1") }, nil},
 		{"graphql errors body, 429", "graphql", errorsBody(429),

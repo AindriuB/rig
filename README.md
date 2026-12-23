@@ -312,6 +312,7 @@ comparing version strings.
 | `claims` | `rig task claim`, `release`, `take-over`, the `claim` gate and `--claim` fencing |
 | `budgets` | the workflow `budgets` key, the implicit cap check and `rig task spend` |
 | `situation` | `rig task situation` |
+| `wait-commit` | `rig pr wait --commit`, which waits for a commit's CI run to appear and then for it to finish (GitHub needs `--workflow`, GitLab takes none; `--event` and `--branch` narrow it) |
 
 ## What `rig push` will push
 

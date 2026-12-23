@@ -195,6 +195,12 @@ func (a *app) findingAdd(ctx context.Context, args []string) int {
 		if fields == nil {
 			fields = map[string]any{}
 		}
+		// A repeated list field appends; any other keeps its last value.
+		if prev, ok := fields[name].([]string); ok {
+			if next, ok := v.([]string); ok {
+				v = append(append([]string{}, prev...), next...)
+			}
+		}
 		fields[name] = v
 	}
 	if *key == "" {

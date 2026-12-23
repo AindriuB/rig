@@ -353,6 +353,34 @@ the running hook's process group is ended, the leases are released and the event
 stays undelivered. A runner started with SIGHUP ignored, as `nohup` does, keeps
 running.
 
+Output never holds the runner up. When nothing reads its standard error (Ctrl-S
+in the terminal, a full pipe to a stalled reader), heartbeats and deliveries go
+on, and no lock or lease waits for the reader. The messages are queued and
+written in order when the reader takes them again:
+
+| | `rig hooks deliver` | `--follow` |
+|---|---|---|
+| Queue | no limit, because a pass ends | 1 MiB. Messages past it are dropped until the reader has taken all that is queued |
+| Normal end | releases the leases, then waits as long as the reader needs, then prints `--json` | none |
+| SIGINT, SIGTERM or SIGHUP, also during that wait | releases the leases, waits at most 2 seconds for output, then exits | the same |
+| A state that cannot be written (exit 2) | as a normal end | as for a signal, so a supervisor sees the exit |
+
+Where `--follow` dropped messages, one line says how many:
+
+```
+rig hooks deliver: <n> messages were dropped because standard error was not being read
+```
+
+What is still queued after the 2 seconds is lost, the `--json` object too, and
+rig writes nothing more to standard error.
+
+A run also ends when the reader of its standard error is gone (`2>&1 | less`,
+then quit). It learns this from the next message it writes, so a quiet run goes
+on until then. It then does what it does on SIGHUP: the running hook programs
+are ended, the leases are released, the events stay undelivered, and it exits as
+an interrupted run does. Any other write error, such as a full disk behind a log
+file, is ignored.
+
 A lease records the id of the machine that took it, `~/.rig/machine-id`. A lease
 from this machine, or one that names no machine (an older rig wrote it), is held
 while the runner's process runs. When the id cannot be read, every lease is
@@ -397,6 +425,8 @@ The limits of this rule:
 - A dead holder whose clock ran ahead is replaced that much later.
 - For a live holder whose clock is 2 minutes or more behind, `rig hooks status`
   and the warning say that there is no runner. Its lease is still not taken.
+- A runner that is suspended (Ctrl-Z, a paused container) counts as one that
+  sleeps.
 
 A one-shot run exits:
 

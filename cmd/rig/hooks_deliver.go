@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/AindriuB/rig/internal/claim"
@@ -28,6 +32,10 @@ const (
 	deliverWaitFirst = time.Second
 	deliverWaitCap   = 5 * time.Minute
 )
+
+// brokenPipe asks for SIGPIPE, so a write to a broken stderr returns an error
+// instead of killing the runner. Ignoring it would pass on to hook programs.
+var brokenPipe = make(chan os.Signal, 1)
 
 // Seams the tests replace.
 var (
@@ -94,6 +102,27 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 	if err != nil || len(pos) > 0 || (*follow && *asJSON) {
 		return a.fail("hooks deliver", "%s", hooksDeliverUsage)
 	}
+	// Nothing in this run waits for output: stderr only queues until the end.
+	signal.Notify(brokenPipe, syscall.SIGPIPE)
+	stderr, signalled := a.stderr, ctx
+	ctx, cancel := context.WithCancel(ctx) // also cancelled when stderr's reader is gone
+	defer cancel()
+	limit := 0
+	if *follow {
+		limit = followQueueLimit
+	}
+	queue := newOutputQueue(stderr, limit, cancel)
+	a.stderr = queue
+	var doc []byte // --json, printed after all the messages
+	defer func() {
+		if doc != nil {
+			queue.print(a.stdout, doc)
+		}
+		a.stderr = stderr
+		if !queue.finish(signalled, *follow) {
+			a.stderr = io.Discard // for the update pass
+		}
+	}()
 	// The runner's own reads need no hooks, and it never runs inline hooks.
 	w, err := a.openWorkPlain(ctx, *repoFlag, true)
 	if err != nil {
@@ -124,7 +153,9 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 		return d.follow(ctx)
 	}
 	failed, fatal := d.pass(ctx)
-	a.printDeliverJSON(*asJSON, d)
+	if *asJSON {
+		doc = deliverJSON(d)
+	}
 	switch {
 	case fatal:
 		return 2
@@ -174,20 +205,17 @@ func (d *deliverer) follow(ctx context.Context) int {
 	return 0
 }
 
-// printDeliverJSON writes the one-shot pass's parked and skipped events.
-func (a *app) printDeliverJSON(on bool, d *deliverer) {
-	if !on {
-		return
-	}
+// deliverJSON is the one-shot pass's parked and skipped events, one line.
+func deliverJSON(d *deliverer) []byte {
 	out := struct {
 		Parked  []deliverItem `json:"parked"`
 		Skipped []deliverItem `json:"skipped"`
 	}{Parked: append([]deliverItem{}, d.parkedNow...), Skipped: append([]deliverItem{}, d.skippedNow...)}
 	b, err := json.Marshal(out)
 	if err != nil {
-		return
+		return nil
 	}
-	_, _ = fmt.Fprintf(a.stdout, "%s\n", b)
+	return append(b, '\n')
 }
 
 // deliverItem is one event a pass parked or skipped.

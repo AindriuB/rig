@@ -1,7 +1,9 @@
 package store
 
 import (
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -19,6 +21,38 @@ func ShortID(prefix, ulid string, taken func(string) bool) string {
 		}
 	}
 	return prefix + id
+}
+
+// holder returns a task that name already names, as Resolve reads names.
+func holder(name string, tasks []Task) (Task, bool) {
+	t, err := Resolve(name, tasks)
+	var amb *AmbiguousError
+	if errors.As(err, &amb) {
+		t, err = Resolve(amb.Matches[0], tasks)
+	}
+	return t, err == nil
+}
+
+// Taken reports whether a name already names one of tasks, for a new task's
+// short id to avoid.
+func Taken(tasks []Task) func(string) bool {
+	return func(name string) bool {
+		_, ok := holder(name, tasks)
+		return ok
+	}
+}
+
+// suffixed returns the first of slug-2, slug-3, … that names no task, cutting
+// slug so that the whole is at most MaxSlug characters.
+func suffixed(slug string, tasks []Task) string {
+	taken := Taken(tasks)
+	for i := 2; ; i++ {
+		suffix := "-" + strconv.Itoa(i)
+		base := strings.TrimRight(slug[:min(len(slug), MaxSlug-len(suffix))], "-")
+		if s := base + suffix; !taken(s) {
+			return s
+		}
+	}
 }
 
 // Resolve finds the task ref names among tasks: a full ULID (in any case),

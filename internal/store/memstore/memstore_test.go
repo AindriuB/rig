@@ -47,3 +47,35 @@ func TestAddNoteKeepsSha(t *testing.T) {
 		t.Fatalf("Notes = %+v, %v", got, err)
 	}
 }
+
+func TestAuditB4Names(t *testing.T) {
+	storetest.Names(t, func(*testing.T) store.Store { return New(store.Options{Actor: "tester"}) })
+}
+
+func TestAuditF6OnceAfterCreate(t *testing.T) {
+	storetest.OnceAfterCreate(t, func(_ *testing.T, o store.Options) (store.Store, func(store.Options) store.Store) {
+		s := New(o)
+		return s, func(o store.Options) store.Store {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.opts = o.WithDefaults()
+			return s
+		}
+	})
+}
+
+// Two tasks an older rig gave one slug resolve by short id and full id, take
+// writes, and are ambiguous by slug.
+func TestOldTasksSharingASlug(t *testing.T) {
+	s := New(store.Options{Actor: "tester"})
+	var old []store.Event
+	for range 2 {
+		e, err := store.Options{Actor: "tester"}.Created(store.NewTask{Slug: "x", Title: "T", Initial: "todo"}, func(string) bool { return false })
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.logs[e.ID] = []store.Event{e}
+		old = append(old, e)
+	}
+	storetest.OldSharedSlug(t, s, "x", old[0].ID, old[1].ID)
+}

@@ -19,6 +19,9 @@ func (o Options) Created(n NewTask, taken func(string) bool) (Event, error) {
 	if n.Initial == "" {
 		return Event{}, errors.New("new task: initial state is empty")
 	}
+	if err := checkParent(n.SnapshotParent); err != nil {
+		return Event{}, fmt.Errorf("new task: %w", err)
+	}
 	now := o.Now().UTC().Round(0)
 	id := NewULID(now)
 	d := CreatedData{
@@ -39,7 +42,7 @@ func (o Options) Created(n NewTask, taken func(string) bool) (Event, error) {
 			if at.IsZero() {
 				at = now
 			}
-			d.Snapshot = &TrackerSyncData{At: at, Rev: x.Rev, Values: n.Snapshot}
+			d.Snapshot = &TrackerSyncData{At: at, Rev: x.Rev, Values: n.Snapshot, Parent: n.SnapshotParent}
 		}
 	}
 	if n.BranchTemplate != "" {
@@ -57,6 +60,14 @@ func (o Options) Created(n NewTask, taken func(string) bool) (Event, error) {
 		return Event{}, fmt.Errorf("new task: %w", err)
 	}
 	return Event{V: Version, ID: id, Seq: 1, Time: now, Actor: o.Actor, Kind: KindCreated, Data: raw, Cause: o.cause(), Once: o.Once}, nil
+}
+
+// checkParent refuses a snapshot's parent that ValidTrackerParent refuses.
+func checkParent(p *TrackerParent) error {
+	if p != nil && !ValidTrackerParent(*p) {
+		return errors.New("bad tracker parent: no kind or child, or both an issue and a foreign one")
+	}
+	return nil
 }
 
 // cause returns a copy of o.Cause, or nil.
@@ -172,7 +183,7 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 				if d.At.IsZero() {
 					d.At = now
 				}
-				return nil
+				return checkParent(d.Parent)
 			})
 		case KindTrackerReport:
 			e.Data, err = rewrite(e, func(d *TrackerReportData) error {

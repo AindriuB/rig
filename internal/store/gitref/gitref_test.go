@@ -1010,3 +1010,86 @@ func TestAuditB3RelinkedDamagedLogKeepsItsIssue(t *testing.T) {
 		})
 	}
 }
+
+func TestAuditB4Names(t *testing.T) {
+	storetest.Names(t, func(t *testing.T) store.Store { t.Helper(); return open(t, newRepo(t)) })
+}
+
+func TestAuditF6OnceAfterCreate(t *testing.T) {
+	storetest.OnceAfterCreate(t, func(t *testing.T, o store.Options) (store.Store, func(store.Options) store.Store) {
+		t.Helper()
+		repo := newRepo(t)
+		open := func(o store.Options) store.Store {
+			s, err := Open(repo, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}
+		return open(o), open
+	})
+}
+
+// The creating event is told by its kind: in a damaged log the first readable
+// event is a later one, whose key is not a create's; a creating event that is
+// readable but cannot be folded still counts.
+func TestAuditF6DamagedLogCreatingEvent(t *testing.T) {
+	for name, c := range map[string]struct {
+		old, repl string
+		repeat    bool
+	}{
+		"unreadable created line": {`{"v":1,`, `{broken "v":1,`, false},
+		"unfoldable created data": {`"slug":"first"`, `"slug":1`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newRepo(t)
+			withKey := func(k string) *Store {
+				s, err := Open(repo, store.Options{Actor: "tester", Once: k})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			made := "made"
+			if c.repeat {
+				made = "k"
+			}
+			first := newTask(t, withKey(made), "first")
+			if err := addCount(withKey("k"), first.ID); err != nil && !c.repeat {
+				t.Fatal(err)
+			}
+			ref := TasksPrefix + first.ID
+			old := gitc(t, repo.Dir, "cat-file", "blob", ref+":"+LogFile)
+			broken := strings.Replace(old, c.old, c.repl, 1)
+			if broken == old {
+				t.Fatalf("no %q in %s", c.old, old)
+			}
+			writeLog(t, repo, ref, broken+"\n")
+			_, err := withKey("k").CreateTask(ctx, store.NewTask{Slug: "second", Title: "T", Workflow: store.WorkflowRef{Name: "basic", Version: 1}, Initial: "todo"})
+			if c.repeat != errors.Is(err, store.ErrRepeat) || !c.repeat && err != nil {
+				t.Fatalf("CreateTask err = %v, want repeat %v", err, c.repeat)
+			}
+		})
+	}
+}
+
+// Two tasks an older rig gave one slug resolve by short id and full id, take
+// writes, and are ambiguous by slug.
+func TestOldTasksSharingASlug(t *testing.T) {
+	repo := newRepo(t)
+	s := open(t, repo)
+	var ids []string
+	for range 2 {
+		e, err := store.Options{Actor: "tester"}.Created(store.NewTask{Slug: "x", Title: "T", Initial: "todo"}, func(string) bool { return false })
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeLog(t, repo, TasksPrefix+e.ID, string(line)+"\n")
+		ids = append(ids, e.ID)
+	}
+	storetest.OldSharedSlug(t, s, "x", ids...)
+}

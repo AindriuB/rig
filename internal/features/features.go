@@ -12,6 +12,7 @@ var names = []string{
 	"evals",
 	"head-awareness",
 	"situation",
+	"wait-commit",
 }
 
 // List returns the feature names, sorted.

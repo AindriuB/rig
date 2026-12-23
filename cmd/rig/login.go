@@ -392,12 +392,42 @@ func (a *app) loginJira(ctx context.Context, layers *config.Layers, root string,
 		}
 		return a.fail("login", "%v", err)
 	}
+	if store == storeFile {
+		if err := a.dropKeychainLogin(ctx, account); err != nil {
+			logout := "rig logout jira"
+			if *o.repo {
+				logout += " --repo"
+			}
+			if *o.url != "" {
+				logout += " --url https://" + host
+			}
+			return a.fail("login", "the new token is in the file store, but the older keychain login is still used: %v; run `%s`, then log in again", err, logout)
+		}
+	}
 	if *o.pat {
 		_, _ = fmt.Fprintf(a.stdout, "Logged in to %s with a personal access token (%s)\n", strings.TrimPrefix(account, "jira:"), store)
 		return 0
 	}
 	_, _ = fmt.Fprintf(a.stdout, "Logged in to %s as %s (%s)\n", strings.TrimPrefix(account, "jira:"), user, store)
 	return 0
+}
+
+// dropKeychainLogin removes the keychain's entry for account, which is read
+// before the file store. Only an entry that is there and stays is an error.
+func (a *app) dropKeychainLogin(ctx context.Context, account string) error {
+	st, err := a.secrets(storeKeychain)
+	if err == nil {
+		_, err = st.Get(ctx, account)
+	}
+	switch {
+	case errors.Is(err, secret.ErrNotFound):
+		return nil
+	case err != nil:
+		msg, _, _ := strings.Cut(err.Error(), "\n")
+		_, _ = fmt.Fprintf(a.stderr, "rig login: could not check the keychain for an older login: %s\n", msg)
+		return nil
+	}
+	return st.Delete(ctx, account)
 }
 
 // readLine reads one line a byte at a time so nothing past it is consumed

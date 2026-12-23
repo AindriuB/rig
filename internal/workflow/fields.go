@@ -15,9 +15,9 @@ import (
 //   - int: a decimal integer; bool: true or false (and strconv's other
 //     spellings);
 //   - enum: one of f.Values;
-//   - list, paths, tasks: a JSON array of strings, or else items separated
-//     by commas, trimmed, with empty items dropped. A list item that holds a
-//     comma needs the JSON form.
+//   - list, paths, tasks: trimmed, empty is an empty list and a leading "["
+//     starts a JSON array of strings. Else a list or paths value is one item,
+//     and a tasks value is split at commas, empty items dropped.
 //
 // The result is a string, int, bool or []string, ready to record.
 func ParseFieldValue(f Field, raw string) (any, error) {
@@ -43,12 +43,16 @@ func ParseFieldValue(f Field, raw string) (any, error) {
 		return raw, nil
 	case TypeList, TypePaths, TypeTasks:
 		var items []string
-		if strings.HasPrefix(strings.TrimSpace(raw), "[") {
-			if err := json.Unmarshal([]byte(raw), &items); err != nil {
+		if text := strings.TrimSpace(raw); strings.HasPrefix(text, "[") {
+			if err := json.Unmarshal([]byte(text), &items); err != nil {
 				return nil, fmt.Errorf("%q is not a JSON array of strings", raw)
 			}
 		} else {
-			for _, s := range strings.Split(raw, ",") {
+			parts := []string{text}
+			if f.Type == TypeTasks {
+				parts = strings.Split(text, ",")
+			}
+			for _, s := range parts {
 				if s = strings.TrimSpace(s); s != "" {
 					items = append(items, s)
 				}
@@ -63,6 +67,46 @@ func ParseFieldValue(f Field, raw string) (any, error) {
 		return items, nil
 	}
 	return nil, fmt.Errorf("unknown field type %q", f.Type)
+}
+
+// EditListText is the edit-file text of a stored list or paths value, which
+// ParseFieldValue reads back as the same items. ok is false for any other
+// type or value.
+func EditListText(f Field, v any) (text string, ok bool) {
+	if f.Type != TypeList && f.Type != TypePaths {
+		return "", false
+	}
+	var items []string
+	switch l := v.(type) {
+	case []string:
+		items = l
+	case []any:
+		for _, e := range l {
+			s, isString := e.(string)
+			if !isString {
+				return "", false
+			}
+			items = append(items, s)
+		}
+	default:
+		return "", false
+	}
+	if len(items) == 0 {
+		return "", true
+	}
+	// A CR goes into JSON: ParseEdit reads CRLF as LF.
+	if s := items[0]; len(items) == 1 && s != "" && s == strings.TrimSpace(s) &&
+		!strings.HasPrefix(s, "[") && !strings.Contains(s, "\r") {
+		return s, true
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(items); err != nil {
+		return "", false
+	}
+	return strings.TrimSuffix(b.String(), "\n"), true
 }
 
 // ValidateFieldValue checks that v, as ParseFieldValue gives it or as it

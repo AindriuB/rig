@@ -132,8 +132,10 @@ func intake(ctx context.Context, a *app, st store.Store, tr tracker.Tracker, wf 
 	if err := tracker.ValidateKey(key); err != nil {
 		return intakeItem{}, err
 	}
-	if o.Slug != "" && (len(o.Slug) > maxSlug || !slugRE.MatchString(o.Slug)) {
-		return intakeItem{}, errcode.Usagef("--slug must be 1 to %d characters of a-z, 0-9 and -", maxSlug)
+	if o.Slug != "" {
+		if err := checkSlug(o.Slug); err != nil {
+			return intakeItem{}, err
+		}
 	}
 	owned := wf.OwnedFields()
 	for name := range o.Fields {
@@ -183,7 +185,7 @@ func intake(ctx context.Context, a *app, st store.Store, tr tracker.Tracker, wf 
 	}
 	n.Slug = o.Slug
 	if n.Slug == "" {
-		n.Slug = issueSlug(issue.Key, issue.Title)
+		n.Slug, n.DerivedSlug = issueSlug(issue.Key, issue.Title), true
 	}
 	values := ownedValues(wf, issue, owned)
 	for name, v := range values {
@@ -212,6 +214,7 @@ func intake(ctx context.Context, a *app, st store.Store, tr tracker.Tracker, wf 
 			link.ParentKey = p.Key
 		}
 	}
+	n.SnapshotParent = trackerParent(link, issue)
 
 	t, err := st.CreateTask(ctx, n)
 	if errors.Is(err, store.ErrLinked) {

@@ -575,3 +575,45 @@ func TestFindingListStale(t *testing.T) {
 		t.Errorf("blocking list: %s", blk)
 	}
 }
+
+func TestFindingAddAuditF1ListFields(t *testing.T) {
+	st := memstore.New(store.Options{Now: tick()})
+	a, _ := workApp(t, st)
+	path := f1Workflow(t)
+	a.getenv = func(k string) string {
+		if k == "RIG_WORKFLOW" {
+			return path
+		}
+		return ""
+	}
+	task, err := st.CreateTask(ctx, store.NewTask{Slug: "s", Title: "S", Initial: "open", Workflow: store.WorkflowRef{Name: "f1", Version: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runIn(a, "finding", "add", task.Short, "--severity", "P1", "--summary", "x",
+		"--field", "repro=Returns 200, not 500", "--field", "route=first", "--field", "repro=then, this", "--field", "route=last"); code != 0 {
+		t.Fatalf("add: %d %s", code, e)
+	}
+	wantFields(t, mustFindings(t, st, task.ID)[0].Fields, `{"repro":["Returns 200, not 500","then, this"],"route":"last"}`)
+}
+
+func TestFindingAddAuditF1RepeatedEmptyListField(t *testing.T) {
+	st := memstore.New(store.Options{Now: tick()})
+	a, _ := workApp(t, st)
+	path := f1Workflow(t)
+	a.getenv = func(k string) string {
+		if k == "RIG_WORKFLOW" {
+			return path
+		}
+		return ""
+	}
+	task, err := st.CreateTask(ctx, store.NewTask{Slug: "s", Title: "S", Initial: "open", Workflow: store.WorkflowRef{Name: "f1", Version: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runIn(a, "finding", "add", task.Short, "--severity", "P1", "--summary", "x",
+		"--field", "repro=", "--field", "repro="); code != 0 {
+		t.Fatalf("add: %d %s", code, e)
+	}
+	wantFields(t, mustFindings(t, st, task.ID)[0].Fields, `{"repro":[]}`)
+}

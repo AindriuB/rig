@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/memstore"
+	"github.com/AindriuB/rig/internal/tracker"
+	"github.com/AindriuB/rig/internal/tracker/trackertest"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
@@ -234,7 +237,7 @@ func TestTaskUnknownFlagAndUsage(t *testing.T) {
 
 func TestTaskNew(t *testing.T) {
 	e := newTaskEnv(t)
-	got := e.newTask("first", "--body", "Hello", "--field", "owner=ann", "--field", "tags=x,y", "--field", "tags=z", "--field", "size=3", "--field", "kind=b")
+	got := e.newTask("first", "--body", "Hello", "--field", "owner=ann", "--field", `tags=["x","y"]`, "--field", "tags=z", "--field", "size=3", "--field", "kind=b")
 	if got["state"] != "open" || got["body"] != "Hello" || got["title"] != "Title first" {
 		t.Fatalf("task: %v", got)
 	}
@@ -611,7 +614,7 @@ func (e *taskEnv) editWith(t *testing.T, env map[string]string, ref string) resu
 // AC5: edit writes one field event per changed value and nothing else.
 func TestTaskEdit(t *testing.T) {
 	e := newTaskEnv(t)
-	task := e.newTask("ed", "--body", "old body", "--field", "owner=ann", "--field", "tags=a,b")
+	task := e.newTask("ed", "--body", "old body", "--field", "owner=ann", "--field", `tags=["a","b"]`)
 	id := task["id"].(string)
 	before := len(e.kinds(id))
 
@@ -631,7 +634,7 @@ func TestTaskEdit(t *testing.T) {
 	}
 
 	// Title, a list and a new field: three events; the state is untouched.
-	file := "# Renamed\n\n## body\n\nnew body\n\n## kind\n\nb\n\n## owner\n\nann\n\n## tags\n\na, b, c\n"
+	file := "# Renamed\n\n## body\n\nnew body\n\n## kind\n\nb\n\n## owner\n\nann\n\n## tags\n\n[\"a\",\"b\",\"c\"]\n"
 	mid := len(e.kinds(id))
 	r = e.editWith(t, map[string]string{"RIG_EDIT_WRITE": file}, "ed")
 	if r.code != 0 || len(e.kinds(id)) != mid+3 || countKind(e.kinds(id), "field") != 4 {
@@ -1034,6 +1037,215 @@ func TestTaskMoveAuditA3UpperRecorded(t *testing.T) {
 	for _, args := range [][]string{{"pr_open", "--pr", "1"}, {"merged", "--sha", upper}} {
 		if code, _, errOut := runIn(a, append([]string{"task", "move", task.Short}, args...)...); code != 0 {
 			t.Fatalf("move %v: %d %q", args, code, errOut)
+		}
+	}
+}
+
+// f1Env is a taskEnv whose workflow has a field of each list type.
+func f1Env(t *testing.T) *taskEnv {
+	t.Helper()
+	e := newTaskEnv(t)
+	e.env["RIG_WORKFLOW"] = f1Workflow(t)
+	return e
+}
+
+func f1Workflow(t *testing.T) string {
+	t.Helper()
+	wf := `{
+  "name": "f1", "version": 1, "initial": "open",
+  "states": { "open": { "action": "start" }, "done": { "final": true } },
+  "transitions": [ { "from": "open", "to": "done" } ],
+  "fields": {
+    "tags":  { "type": "list" },
+    "crit":  { "type": "list" },
+    "files": { "type": "paths" },
+    "deps":  { "type": "tasks" }
+  },
+  "findings": { "severities": ["P1"], "fields": { "repro": { "type": "list" }, "route": { "type": "string" } } }
+}`
+	path := filepath.Join(t.TempDir(), "f1.json")
+	if err := os.WriteFile(path, []byte(wf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func wantFields(t *testing.T, fields any, want string) {
+	t.Helper()
+	got, _ := json.Marshal(fields)
+	if string(got) != want {
+		t.Errorf("fields = %s, want %s", got, want)
+	}
+}
+
+func TestTaskFieldsAuditF1KeepCommas(t *testing.T) {
+	e := f1Env(t)
+	const text = "Returns 200, not 500"
+	got := e.newTask("n", "--field", "tags="+text, "--field", "files=a,b.go", "--field", "deps=a, b,,c",
+		"--field", "crit="+text, "--field", "crit=second, too")
+	wantFields(t, got["fields"], `{"crit":["Returns 200, not 500","second, too"],"deps":["a","b","c"],"files":["a,b.go"],"tags":["Returns 200, not 500"]}`)
+
+	e.newTask("s")
+	r := e.rig("task", "set", "s", "--field", "tags="+text, "--field", "files=a,b.go", "--field", `crit=["x, y","z"]`, "--json")
+	if r.code != 0 {
+		t.Fatalf("set: %+v", r)
+	}
+	wantFields(t, decodeObj(t, r.out)["fields"], `{"crit":["x, y","z"],"files":["a,b.go"],"tags":["Returns 200, not 500"]}`)
+	r = e.rig("task", "set", "s", "--field", "crit=", "--json")
+	if r.code != 0 {
+		t.Fatalf("clear: %+v", r)
+	}
+	wantFields(t, decodeObj(t, r.out)["fields"].(map[string]any)["crit"], `[]`)
+}
+
+func TestTaskNewFromAuditF1KeepsCommas(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	e.envVars["RIG_WORKFLOW"] = f1Workflow(t)
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Fix it")}, nil)
+	var v workflow.TaskView
+	if code := e.json(&v, "task", "new", "--from", "12", "--field", "tags=Returns 200, not 500"); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.err.String())
+	}
+	wantFields(t, v.Fields["tags"], `["Returns 200, not 500"]`)
+}
+
+// f1Values are the list values the edit file must carry. Those with an empty
+// or blank item are valid for type list only.
+var f1Values = []struct {
+	name     string
+	items    []any
+	listOnly bool
+}{
+	{"empty", []any{}, false},
+	{"one", []any{"a"}, false},
+	{"comma", []any{"Returns 200, not 500"}, false},
+	{"bracket", []any{"[draft] a"}, false},
+	{"spaces", []any{" a "}, false},
+	{"empty item", []any{""}, true},
+	{"line break", []any{"a\nb"}, false},
+	{"crlf", []any{"a\r\nb"}, false},
+	{"two", []any{"a", "b"}, false},
+	{"marks", []any{"# h\n\\x <a> & b"}, false},
+	{"marks, two", []any{"#1", `\2`, "<3>", "&4"}, false},
+}
+
+func TestEditFileAuditF1ListsParseBack(t *testing.T) {
+	e := f1Env(t)
+	w, err := (&app{cwd: e.repo, getenv: func(k string) string { return e.env[k] },
+		store: func(context.Context, string) (store.Store, error) { return e.st, nil }}).openWork(ctx, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"tags", "files", "deps"} {
+		for _, c := range f1Values {
+			// A tasks item is a reference: it never holds "\r".
+			if (c.listOnly && field != "tags") || (c.name == "crlf" && field == "deps") {
+				continue
+			}
+			t.Run(field+"/"+c.name, func(t *testing.T) {
+				with := store.Task{Title: "T", Fields: map[string]any{field: c.items}}
+				base := store.Task{Title: "T", Fields: map[string]any{field: []any{"other"}}}
+				file := editFile(w.wf, with)
+				changed, err := parseEdit(w.wf, base, file)
+				if err != nil || len(changed) != 1 || !sameValue(changed[field], c.items) {
+					t.Errorf("parsed %#v (%v), want %#v from\n%s", changed, err, c.items, file)
+				}
+			})
+		}
+	}
+}
+
+func TestTaskEditAuditF1NoOpKeepsLists(t *testing.T) {
+	e := f1Env(t)
+	// The last value is what an older rig stored for "Returns 200, not 500".
+	values := [][]any{{"Returns 200", "not 500"}}
+	for _, c := range f1Values {
+		values = append(values, c.items)
+	}
+	for i, v := range values {
+		slug := fmt.Sprintf("noop%d", i)
+		id := e.newTask(slug)["id"].(string)
+		e.setUnderneath(id, "tags", v)
+		before := len(e.kinds(id))
+		if r := e.editWith(t, map[string]string{}, slug); r.code != 0 || len(e.kinds(id)) != before {
+			t.Errorf("%#v: %+v, kinds %v", v, r, e.kinds(id))
+		}
+	}
+}
+
+func TestTaskEditAuditF1WritesOneList(t *testing.T) {
+	e := f1Env(t)
+	id := e.newTask("one", "--field", `tags=["a, x","b"]`, "--field", `crit=["c, d"]`, "--field", "files=e,f")["id"].(string)
+	before := len(e.kinds(id))
+	r := e.editWith(t, map[string]string{"RIG_EDIT_FROM": `"b"`, "RIG_EDIT_TO": "\"b\",\n  \"new, item\""}, "one")
+	if r.code != 0 || len(e.kinds(id)) != before+1 {
+		t.Fatalf("edit: %+v, kinds %v", r, e.kinds(id))
+	}
+	wantFields(t, decodeObj(t, r.out)["fields"], `{"crit":["c, d"],"files":["e,f"],"tags":["a, x","b","new, item"]}`)
+}
+
+func TestAuditB4TaskNewRefusesTakenSlug(t *testing.T) {
+	e := newTaskEnv(t)
+	a := e.newTask("a")
+	closed := e.newTask("closed")
+	e.setUnderneath("closed", "owner", "me")
+	if r := e.rig("task", "move", "closed", "done"); r.code != 0 {
+		t.Fatalf("close: %+v", r)
+	}
+	for _, c := range []struct {
+		slug   string
+		holder map[string]any
+	}{
+		{"a", a},
+		{a["short"].(string), a},
+		{strings.ToLower(a["id"].(string)), a},
+		{"closed", closed},
+	} {
+		r := e.rig("task", "new", "--slug", c.slug, "--title", "t", "--json")
+		if r.code != 2 {
+			t.Errorf("--slug %s: %+v", c.slug, r)
+			continue
+		}
+		doc := errDoc(t, r)
+		if doc.Code != "usage" || !strings.Contains(doc.Message, c.slug) || !strings.Contains(doc.Message, c.holder["short"].(string)) {
+			t.Errorf("--slug %s: %+v", c.slug, doc)
+		}
+	}
+	if tasks, err := e.st.Tasks(ctx, store.TaskFilter{}); err != nil || len(tasks) != 2 {
+		t.Fatalf("%d tasks, %v; want 2", len(tasks), err)
+	}
+}
+
+// A retry with the same --once and --slug is a repeat, not a taken slug. (The
+// memstore keeps one options value, so this runs on the real store.)
+func TestAuditB4OnceRetryKeepsItsSlug(t *testing.T) {
+	e := newOnceEnv(t)
+	args := []string{"task", "new", "--slug", "a", "--title", "A", "--once", "k"}
+	e.must(args...)
+	if r := e.must(args...); r.out != repeatLine {
+		t.Fatalf("retry: %+v", r)
+	}
+}
+
+func TestAuditA6SlugMayNotStartWithDash(t *testing.T) {
+	e := newTaskEnv(t)
+	for _, args := range [][]string{{"--slug", "-x"}, {"--slug=-x"}, {"--slug", "-"}} {
+		r := e.rig(append([]string{"task", "new", "--title", "t"}, args...)...)
+		if r.code != 2 || !strings.Contains(r.errOut, "must not start with -") {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	e.newTask("x-")
+	e.newTask("1-x")
+
+	// A task an older rig made with such a slug works by its short id.
+	old, err := e.st.CreateTask(ctx, store.NewTask{Slug: "-old", Title: "Old", Workflow: store.WorkflowRef{Name: "tw", Version: 3}, Initial: "open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"task", "show", old.Short}, {"task", "move", old.Short, "stopped", "--reason", "r"}} {
+		if r := e.rig(args...); r.code != 0 {
+			t.Errorf("%v: %+v", args, r)
 		}
 	}
 }

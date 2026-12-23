@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,11 @@ func (a *app) hooksInit(ctx context.Context, args []string) int {
 	if !ok {
 		return a.fail("hooks init", "this store cannot list events across tasks")
 	}
+	// Feed may name a damaged log: hold it, so no output is awaited under the
+	// state lock.
+	stderr := a.stderr
+	var held bytes.Buffer
+	a.stderr = &held
 	err = hookstate.Update(h.path, func(s *hookstate.State) error {
 		if s.Cursor != nil {
 			return errHasCursor
@@ -55,6 +61,10 @@ func (a *app) hooksInit(ctx context.Context, args []string) int {
 		s.Cursor = cloneCursor(cur)
 		return nil
 	})
+	a.stderr = stderr
+	if held.Len() > 0 {
+		_, _ = stderr.Write(held.Bytes())
+	}
 	if errors.Is(err, errHasCursor) {
 		_, _ = fmt.Fprintf(a.stderr, "rig hooks init: %s already has a cursor; it delivers from there\n", h.name)
 		return 1

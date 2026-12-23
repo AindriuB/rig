@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -25,7 +28,12 @@ type Client struct {
 	Timeout time.Duration
 	// Poll is the pause between looks at a pull request's checks.
 	Poll time.Duration
+
+	// repo is where api sends its requests, once resolve has found it.
+	repo *repository
 }
+
+type repository struct{ host, owner, name string }
 
 var _ forge.Forge = (*Client)(nil)
 
@@ -40,6 +48,12 @@ const defaultLimit = 100
 
 func (c *Client) gh(ctx context.Context, args ...string) (proc.Result, error) {
 	return proc.Run(ctx, proc.Options{Dir: c.Dir, Timeout: c.Timeout, ScrubTokens: true}, "gh", args...)
+}
+
+// ghJSON is gh for output we decode: either variable colours it off a terminal.
+func (c *Client) ghJSON(ctx context.Context, args ...string) (proc.Result, error) {
+	return proc.Run(ctx, proc.Options{Dir: c.Dir, Timeout: c.Timeout, ScrubTokens: true,
+		Env: []string{"GH_FORCE_TTY=", "CLICOLOR_FORCE="}}, "gh", args...)
 }
 
 // fail turns a gh failure into an error carrying the last lines gh printed.
@@ -362,6 +376,110 @@ func (c *Client) waitRun(ctx context.Context, run string) (forge.WaitResult, err
 		}
 	}
 	return res, nil
+}
+
+// Runs lists the workflow runs on a commit. A workflow named by its name, not
+// its file, is looked up by workflow_id: a run's own name may be its run-name.
+func (c *Client) Runs(ctx context.Context, sha, workflow string) ([]forge.Run, error) {
+	if workflow == "" {
+		return nil, errors.New("GitHub needs --workflow <file or name> with --commit")
+	}
+	var v struct {
+		WorkflowRuns []struct {
+			ID         int64  `json:"id"`
+			Path       string `json:"path"`
+			Event      string `json:"event"`
+			HeadBranch string `json:"head_branch"`
+			WorkflowID int64  `json:"workflow_id"`
+		} `json:"workflow_runs"`
+	}
+	if err := c.api(ctx, "actions/runs?head_sha="+sha+"&per_page=100", &v); err != nil {
+		return nil, err
+	}
+	var names map[int64]string
+	if !forge.IsWorkflowFile(workflow) && len(v.WorkflowRuns) > 0 {
+		var err error
+		if names, err = c.workflowNames(ctx); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]forge.Run, 0, len(v.WorkflowRuns))
+	for _, r := range v.WorkflowRuns {
+		file, _, _ := strings.Cut(r.Path, "@")
+		out = append(out, forge.Run{ID: r.ID, File: path.Base(file), Workflow: names[r.WorkflowID],
+			Event: r.Event, Branch: r.HeadBranch})
+	}
+	return out, nil
+}
+
+// workflowNames maps every workflow's id to its name.
+func (c *Client) workflowNames(ctx context.Context) (map[int64]string, error) {
+	names := map[int64]string{}
+	for page := 1; ; page++ {
+		var v struct {
+			Workflows []struct {
+				ID   int64  `json:"id"`
+				Name string `json:"name"`
+			} `json:"workflows"`
+		}
+		if err := c.api(ctx, "actions/workflows?per_page=100&page="+strconv.Itoa(page), &v); err != nil {
+			return nil, err
+		}
+		for _, w := range v.Workflows {
+			names[w.ID] = w.Name
+		}
+		if len(v.Workflows) < 100 {
+			return names, nil
+		}
+	}
+}
+
+// resolve asks gh which repository it works on. `gh api` fills {owner} and
+// {repo} but keeps its default host, and `repo view` ignores GH_REPO.
+func (c *Client) resolve(ctx context.Context) (repository, error) {
+	if c.repo != nil {
+		return *c.repo, nil
+	}
+	args := []string{"repo", "view"}
+	if r := os.Getenv("GH_REPO"); r != "" {
+		args = append(args, r)
+	}
+	res, err := c.ghJSON(ctx, append(args, "--json", "url")...)
+	if err != nil {
+		return repository{}, fail(err, res.Stderr)
+	}
+	var v struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(res.Stdout, &v); err != nil {
+		return repository{}, fmt.Errorf("gh repo view: unreadable JSON: %w", err)
+	}
+	u, err := url.Parse(v.URL)
+	if err == nil {
+		owner, name, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
+		if u.Host != "" && owner != "" && name != "" {
+			c.repo = &repository{host: u.Host, owner: owner, name: name}
+			return *c.repo, nil
+		}
+	}
+	return repository{}, fmt.Errorf("gh repo view: unreadable repository URL %q", v.URL)
+}
+
+// api gets an endpoint under the repository and decodes the JSON into v.
+func (c *Client) api(ctx context.Context, endpoint string, v any) error {
+	r, err := c.resolve(ctx)
+	if err != nil {
+		return err
+	}
+	endpoint = "repos/" + r.owner + "/" + r.name + "/" + endpoint
+	res, err := c.ghJSON(ctx, "api", "--hostname", r.host, endpoint)
+	if err != nil {
+		return fail(err, res.Stderr)
+	}
+	if err := json.Unmarshal(res.Stdout, v); err != nil {
+		return fmt.Errorf("gh api %s: unreadable JSON: %w", endpoint, err)
+	}
+	return nil
 }
 
 var jobLinkRE = regexp.MustCompile(`/actions/runs/[0-9]+/job/([0-9]+)`)

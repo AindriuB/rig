@@ -331,3 +331,32 @@ func TestOnceTaskLinkParentInOneWrite(t *testing.T) {
 		t.Fatalf("%d parent events, parent %q", parents, e.parentOf(x.Short))
 	}
 }
+
+// The key `task new --once` carried does not make the task's first write with
+// that key a repeat.
+func TestAuditF6OnceAfterTaskNew(t *testing.T) {
+	for name, args := range map[string][]string{
+		"task move":   {"task", "move", "a", "reviewed"},
+		"task set":    {"task", "set", "a", "--field", "owner=me"},
+		"note add":    {"note", "add", "a", "--kind", "k", "--text", "x"},
+		"finding add": {"finding", "add", "a", "--severity", "P1", "--summary", "s"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newOnceEnv(t)
+			e.must("task", "new", "--slug", "a", "--title", "A", "--once", "k")
+			args := append(args, "--once", "k")
+			if r := e.must(args...); r.out == repeatLine {
+				t.Fatalf("first write was a repeat")
+			}
+			if n := len(e.events("a")); n != 2 {
+				t.Fatalf("%d events, want 2", n)
+			}
+			if r := e.must(args...); r.out != repeatLine {
+				t.Fatalf("second write: %+v", r)
+			}
+			if n := len(e.events("a")); n != 2 {
+				t.Fatalf("%d events after the repeat, want 2", n)
+			}
+		})
+	}
+}

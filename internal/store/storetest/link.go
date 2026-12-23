@@ -211,10 +211,14 @@ func testBranchStampedUnlinked(t *testing.T, s store.Store) {
 }
 
 // Resolve finds a task by external key; a key equal to another task's slug
-// is ambiguous.
+// is allowed, and ambiguous.
 func testResolveByKey(t *testing.T, s store.Store) {
 	t.Helper()
 	ctx := context.Background()
+	create(t, s, "ab-8")
+	if _, err := s.CreateTask(ctx, linkedTask("eight", "AB-8")); err != nil {
+		t.Fatalf("a key equal to another task's slug was refused: %v", err)
+	}
 	task, err := s.CreateTask(ctx, linkedTask("keyed", "AB-9"))
 	if err != nil {
 		t.Fatal(err)
@@ -224,9 +228,8 @@ func testResolveByKey(t *testing.T, s store.Store) {
 			t.Fatalf("Task(%q) = %+v, %v", ref, got, err)
 		}
 	}
-	create(t, s, "ab-9")
-	if _, err := s.Task(ctx, "ab-9"); !errors.Is(err, store.ErrAmbiguous) {
-		t.Fatalf("Task(ab-9) err = %v, want ErrAmbiguous", err)
+	if _, err := s.Task(ctx, "ab-8"); !errors.Is(err, store.ErrAmbiguous) {
+		t.Fatalf("Task(ab-8) err = %v, want ErrAmbiguous", err)
 	}
 }
 
