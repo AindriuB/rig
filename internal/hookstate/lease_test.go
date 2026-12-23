@@ -212,8 +212,10 @@ func TestAuditC4OtherMachineJudgedByBeat(t *testing.T) {
 		if _, live, err := Inspect(dir, "chat", "here"); err != nil || live {
 			t.Fatalf("%s: stale beat: live %v %v", name, live, err)
 		}
-		if _, err := Acquire(dir, "chat", "here"); err != nil {
-			t.Fatalf("%s: stale beat: %v", name, err)
+		w, now := simWatch()
+		_, _ = w.Acquire(dir, "chat", "here")
+		if _, err := look(w, now, dir, WatchFor); err != nil {
+			t.Fatalf("%s: stale beat, watched: %v", name, err)
 		}
 		if got, _, _ := Inspect(dir, "chat", "here"); got == nil || got.Machine != "here" {
 			t.Fatalf("%s: new lease %+v", name, got)
@@ -244,5 +246,149 @@ func TestAuditC4WatchFirstLookRefuses(t *testing.T) {
 		if h, _, _ := Inspect(dir, "chat", "here"); h == nil || h.Token != "x" {
 			t.Errorf("%s: the lease was rewritten: %+v", name, h)
 		}
+	}
+}
+
+// simWatch is a Watch on a clock that only moves when the test moves it.
+func simWatch() (*Watch, *time.Time) {
+	now := time.Now()
+	return &Watch{Now: func() time.Time { return now }}, &now
+}
+
+// look moves the clock on by d, a second at a time as a runner does, looking
+// after each step, until a look takes the lease. It returns the time that took.
+func look(w *Watch, now *time.Time, dir string, d time.Duration) (time.Duration, error) {
+	var err error
+	for at := time.Second; at <= d; at += time.Second {
+		*now = now.Add(time.Second)
+		if _, err = w.Acquire(dir, "chat", "here"); err == nil {
+			return at, nil
+		}
+	}
+	return d, err
+}
+
+// oldLease writes another machine's lease with a beat an hour before now.
+func oldLease(t *testing.T, dir string, now time.Time) Holder {
+	t.Helper()
+	h := Holder{PID: 1, Start: 1, Token: "x", Machine: "there", Beat: now.Add(-time.Hour)}
+	writeLease(t, dir, "chat", h)
+	return h
+}
+
+// AC11 b
+func TestAuditC4WatchTakesOverWhenItEnds(t *testing.T) {
+	dir := t.TempDir()
+	w, now := simWatch()
+	oldLease(t, dir, *now)
+	var he *HeldError
+	if _, err := w.Acquire(dir, "chat", "here"); !errors.As(err, &he) || !he.Watched {
+		t.Fatalf("first look: %v", err)
+	}
+	if at, err := look(w, now, dir, time.Hour); err != nil || at != WatchFor {
+		t.Fatalf("taken after %v (%v), want %v", at, err, WatchFor)
+	}
+}
+
+// AC11 a, c: any new beat starts a new watch, however old it looks here, even
+// one that lands just before the look that would end the watch.
+func TestAuditC4WatchStartsAgainOnEveryBeat(t *testing.T) {
+	for _, every := range []time.Duration{30 * time.Second, WatchFor - time.Second} {
+		dir := t.TempDir()
+		w, now := simWatch()
+		h := oldLease(t, dir, *now)
+		_, _ = w.Acquire(dir, "chat", "here")
+		for i := range 10 {
+			if at, err := look(w, now, dir, every); err == nil {
+				t.Fatalf("beat every %v: taken %v after beat %d", every, at, i)
+			}
+			h.Beat = h.Beat.Add(every)
+			writeLease(t, dir, "chat", h)
+		}
+		// The holder dies: a full watch from the look that first saw the last beat.
+		if at, err := look(w, now, dir, time.Hour); err != nil || at != WatchFor+time.Second {
+			t.Fatalf("beat every %v: taken %v after the last beat (%v)", every, at, err)
+		}
+	}
+}
+
+// A new holder with the same beat is a change too.
+func TestAuditC4WatchStartsAgainOnNewToken(t *testing.T) {
+	dir := t.TempDir()
+	w, now := simWatch()
+	h := oldLease(t, dir, *now)
+	_, _ = w.Acquire(dir, "chat", "here")
+	_, _ = look(w, now, dir, WatchFor-time.Second)
+	h.Token = "y"
+	writeLease(t, dir, "chat", h)
+	if _, err := look(w, now, dir, WatchFor-time.Second); err == nil {
+		t.Fatal("took a new holder's lease on the old one's watch")
+	}
+}
+
+// AC11 d
+func TestAuditC4WatchStartsAgainAfterAGap(t *testing.T) {
+	for name, sleep := range map[string]func(*Watch, *time.Time){
+		"both clocks": func(_ *Watch, now *time.Time) { *now = now.Add(watchGap) },
+		// The monotonic reading stands still in a sleep; only the wall clock jumps.
+		"wall clock": func(w *Watch, _ *time.Time) { w.wall = w.wall.Add(-watchGap) },
+		"wall clock set back": func(w *Watch, now *time.Time) {
+			*now, w.wall = now.Add(watchGap), w.wall.Add(watchGap)
+		},
+	} {
+		dir := t.TempDir()
+		w, now := simWatch()
+		oldLease(t, dir, *now)
+		_, _ = w.Acquire(dir, "chat", "here")
+		_, _ = look(w, now, dir, WatchFor-time.Second)
+		sleep(w, now)
+		if at, err := look(w, now, dir, time.Hour); err != nil || at != WatchFor+time.Second {
+			t.Errorf("%s: taken %v after the gap (%v), want a whole new watch", name, at, err)
+		}
+	}
+}
+
+// Two watchers whose watches end together: one takes the lease, the other
+// finds it changed.
+func TestAuditC4WatchOneWinner(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Now()
+	oldLease(t, dir, start)
+	var wins atomic.Int32
+	var ready, wg sync.WaitGroup
+	for range 10 {
+		ready.Add(1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			now := start
+			w := &Watch{Now: func() time.Time { return now }}
+			_, _ = w.Acquire(dir, "chat", "here")
+			_, _ = look(w, &now, dir, WatchFor-time.Second)
+			now = now.Add(time.Second)
+			ready.Done()
+			ready.Wait()
+			if _, err := w.Acquire(dir, "chat", "here"); err == nil {
+				wins.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := wins.Load(); n != 1 {
+		t.Fatalf("%d winners", n)
+	}
+}
+
+// A holder that releases during the watch leaves nothing to wait for.
+func TestAuditC4WatchTakesAReleasedLease(t *testing.T) {
+	dir := t.TempDir()
+	w, now := simWatch()
+	oldLease(t, dir, *now)
+	_, _ = w.Acquire(dir, "chat", "here")
+	if err := os.Remove(leasePath(dir, "chat")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Acquire(dir, "chat", "here"); err != nil {
+		t.Fatal(err)
 	}
 }
