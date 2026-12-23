@@ -35,6 +35,8 @@ type reportOut struct {
 	Skipped  bool                `json:"skipped,omitempty"`
 	DryRun   bool                `json:"dryRun,omitempty"`
 	Warnings []string            `json:"warnings,omitempty"`
+	// TrackerStatus is the live status, set only when it was left alone.
+	TrackerStatus string `json:"trackerStatus,omitempty"`
 }
 
 // reportHistory is what the latest reports for an issue sent: the last status
@@ -42,6 +44,8 @@ type reportOut struct {
 type reportHistory struct {
 	status  *store.ReportStatus
 	comment *store.ReportComment
+	// moved says a transition stands after the event status came from.
+	moved bool
 }
 
 // lastReports reads what earlier reports sent to the issue (kind, key). Only
@@ -52,6 +56,9 @@ func lastReports(log []store.Event, kind, key, commentKind string) reportHistory
 	for i := len(log) - 1; i >= 0 && (h.status == nil || h.comment == nil); i-- {
 		if log[i].Kind == store.KindExternal {
 			break
+		}
+		if log[i].Kind == store.KindTransition && h.status == nil {
+			h.moved = true
 		}
 		if log[i].Kind != store.KindTrackerReport || log[i].V != store.Version {
 			continue
@@ -303,15 +310,35 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 	}
 	last := lastReports(log, ext.Kind, ext.Key, kind)
 	repeat := false // the repeat check dropped a part
+	leftAlone := "" // why a status the tracker shows otherwise was not sent
 	if wantStatus && last.status != nil && sameStatus(status, last.status.To, last.status.Asked) {
-		wantStatus, repeat = false, true
+		// The newest change wins: rig's after a move, otherwise the person's.
+		is, err := tr.Issue(ctx, ext.Key)
+		if err == nil && strings.TrimSpace(is.Status) == "" {
+			err = errors.New("it is empty")
+		}
+		same := err == nil && sameStatus(is.Status, status, last.status.To)
+		if same || !last.moved {
+			wantStatus, repeat = false, true
+			switch {
+			case err != nil:
+				warnings = append(warnings, fmt.Sprintf("could not read the tracker's status: %v", err))
+			case !same:
+				out.TrackerStatus = is.Status
+				leftAlone = fmt.Sprintf("the tracker shows %q, not %q; left as it is, because the task has not moved since the last report", is.Status, status)
+			}
+		}
 	}
 	if wantComment && last.comment != nil && last.comment.Digest == digest(body) {
 		wantComment, repeat = false, true
 	}
 	if !wantStatus && !wantComment && repeat {
 		out.Skipped = true
-		return a.reportDone(out, warnings, *asJSON, "already reported; nothing sent", 0)
+		msg := "already reported; nothing sent"
+		if leftAlone != "" {
+			msg = leftAlone
+		}
+		return a.reportDone(out, warnings, *asJSON, msg, 0)
 	}
 
 	if *dry {
@@ -321,7 +348,7 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 		if wantComment {
 			out.Comment = &reportCommentOut{Kind: kind, Body: body}
 		}
-		return a.reportDone(out, warnings, *asJSON, "", 0)
+		return a.reportDone(out, warnings, *asJSON, leftAlone, 0)
 	}
 
 	// Status goes first: a refusal then means nothing has left the machine.
@@ -381,7 +408,7 @@ func (a *app) trackerReport(ctx context.Context, args []string) int {
 	if fail != 0 {
 		return fail
 	}
-	return a.reportDone(out, warnings, *asJSON, "", 0)
+	return a.reportDone(out, warnings, *asJSON, leftAlone, 0)
 }
 
 // reportDone prints a report's result and returns code.
@@ -413,6 +440,9 @@ func (a *app) reportDone(out reportOut, warnings []string, asJSON bool, msg stri
 			line += fmt.Sprintf("  comment %s #%s", c.Kind, c.ID)
 		}
 		_, _ = fmt.Fprintln(a.stdout, line)
+	}
+	if !out.Skipped && out.TrackerStatus != "" {
+		_, _ = fmt.Fprintf(a.stdout, "  skipped: %s\n", msg)
 	}
 	for _, w := range out.Warnings {
 		_, _ = fmt.Fprintf(a.stdout, "  warning: %s\n", w)

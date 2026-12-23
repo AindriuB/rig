@@ -716,6 +716,7 @@ func newD4Env(t *testing.T, caps tracker.Caps) *d4Env {
 		t.Fatalf("task new --from: %d %s", code, e.err.String())
 	}
 	e.task = v.Short
+	d.reads = 0 // task new reads the issue
 	return &d4Env{reportEnv: e, d4: d}
 }
 
