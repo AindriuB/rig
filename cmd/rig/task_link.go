@@ -201,9 +201,10 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 	link := &store.External{Kind: data.Kind, Host: data.Host, Project: data.Project, Key: data.Key,
 		URL: data.URL, Type: data.Type, Owned: data.Owned, ParentKey: data.ParentKey}
 	var warns []string
+	var lost []replacedField
 	after, err := w.st.Update(ctx, t.ID, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
 		var evs []store.Event
-		warns = nil
+		warns, lost = nil, []replacedField{}
 		owned := data.Owned
 		// Already linked to this very issue: no link event, only the refresh,
 		// planned from the link's stored owned list.
@@ -223,8 +224,19 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 			return nil, err
 		}
 		evs = append(evs, plan.events...)
+		// A new link has no snapshot: every value of the task's own that the
+		// issue's replaces is lost. A repeated link loses what a refresh does.
+		if len(evs) > len(plan.events) {
+			for _, name := range plan.changed {
+				if v := currentValue(cur, name); !emptyValue(v) {
+					lost = append(lost, replacedField{Field: name, Lost: v})
+				}
+			}
+		} else {
+			lost = append(lost, plan.replaced...)
+		}
 		if cur.External.ParentKey != "" && cur.Parent == "" {
-			id, warn := parentFor(cur, tasks)
+			id, warn := parentFor(cur, cur.External.ParentKey, tasks)
 			if warn != "" {
 				warns = append(warns, warn)
 			}
@@ -247,7 +259,28 @@ func (a *app) taskLink(ctx context.Context, args []string) int {
 	for _, warn := range warns {
 		_, _ = fmt.Fprintf(a.stderr, "rig %s: warning: %s\n", cmd, warn)
 	}
-	return a.printTask(ctx, cmd, w, after, *asJSON)
+	for _, r := range lost {
+		_, _ = fmt.Fprintf(a.stderr, "rig %s: replaced %s with the issue's; the task's log keeps the old value\n", cmd, r.Field)
+	}
+	if !*asJSON {
+		return a.printTask(ctx, cmd, w, after, false)
+	}
+	v, err := w.view(ctx, after)
+	if err != nil {
+		return a.storeFail(cmd, err)
+	}
+	return a.printJSON(linkOut{TaskView: v, Replaced: lost})
+}
+
+// linkOut is `rig task link --json`.
+type linkOut struct {
+	workflow.TaskView
+	Replaced []replacedField `json:"replaced"`
+}
+
+// emptyValue reports whether a field holds nothing a link could lose.
+func emptyValue(v any) bool {
+	return sameValue(v, nil) || sameValue(v, "") || sameValue(v, []string{})
 }
 
 // listShape is the hierarchy flags of `rig task list`: at most one is given.
