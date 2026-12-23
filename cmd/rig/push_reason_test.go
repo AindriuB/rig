@@ -453,3 +453,83 @@ func TestPushReasonNoTrace(t *testing.T) {
 		}
 	})
 }
+
+// A line break in an address is refused before git push, and no part of it is printed.
+func TestPushReasonLineBreak(t *testing.T) {
+	const refusal = "rig push: refused: the address of the remote origin has a line break in it; set it again with \"git remote "
+	repo, remote := reasonRepo(t)
+	gitc(t, repo, "remote", "remove", "origin")
+	// Local pushes work, so that one could arrive; no address here is connected to.
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	local := filepath.Join(repo, ".git", "config")
+	user := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", user)
+	base, err := os.ReadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Written by hand: not every git writes a carriage return that it reads back.
+	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	section := func(kv [][2]string) string {
+		s := "[remote \"origin\"]\n"
+		for _, p := range kv {
+			s += "\t" + p[0] + " = \"" + quote.Replace(p[1]) + "\"\n"
+		}
+		return s
+	}
+	check := func(t *testing.T, key string, inUser, inRepo [][2]string) {
+		t.Helper()
+		if err := os.WriteFile(user, []byte(section(inUser)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(local, []byte(string(base)+section(inRepo)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want := refusal + "set-url origin <url>\"\n"
+		if key == "pushurl" {
+			want = refusal + "set-url --push origin <url>\"\n"
+		}
+		if r := rig(t, repo, nil, nil, "push", "07"); r.code != 2 || r.errOut != want || r.out != "" {
+			t.Errorf("%q %q: %+v", inUser, inRepo, r)
+		}
+		if refs := gitc(t, remote, "for-each-ref", "refs/heads/task"); refs != "" {
+			t.Fatalf("something arrived: %q", refs)
+		}
+	}
+	// SECRET marks the password or token; a break goes before, inside and after it.
+	forms := []string{
+		"http://u:SECRET@127.0.0.1/r", "http://u:SECRET@127.0.0.1:1/r", "http://SECRET@127.0.0.1/r",
+		"ssh://u:SECRET@127.0.0.1/r", "ssh://u:SECRET@127.0.0.1:22/r",
+		"u:SECRET@127.0.0.1:path", "u:SECRET@127.0.0.1:22/path",
+	}
+	half := len(fakeToken) / 2
+	for _, br := range []string{"\n", "\r"} {
+		for _, form := range forms {
+			for _, address := range []string{
+				strings.Replace(form, "SECRET", br+fakeToken, 1),
+				strings.Replace(form, "SECRET", fakeToken[:half]+br+fakeToken[half:], 1),
+				strings.Replace(form, "SECRET", fakeToken+br, 1),
+				strings.Replace(form, "SECRET", fakeToken, 1) + br,
+			} {
+				for _, key := range []string{"url", "pushurl"} {
+					check(t, key, nil, [][2]string{{key, address}})
+				}
+			}
+		}
+	}
+	clean := filepath.ToSlash(remote)
+	broken := "http://u:" + fakeToken + "\n@127.0.0.1/r"
+	for _, c := range []struct {
+		name, key      string
+		inUser, inRepo [][2]string
+	}{
+		{"second url", "url", nil, [][2]string{{"url", clean}, {"url", broken}}},
+		{"second pushurl", "pushurl", nil, [][2]string{{"pushurl", clean}, {"pushurl", broken}}},
+		{"url beside a clean pushurl", "url", nil, [][2]string{{"url", broken}, {"pushurl", clean}}},
+		{"user's url", "url", [][2]string{{"url", broken}}, nil},
+		{"user's url beside a clean one", "url", [][2]string{{"url", broken}}, [][2]string{{"url", clean}}},
+		{"user's pushurl beside a clean url", "pushurl", [][2]string{{"pushurl", broken}}, [][2]string{{"url", clean}}},
+	} {
+		t.Run(c.name, func(t *testing.T) { check(t, c.key, c.inUser, c.inRepo) })
+	}
+}

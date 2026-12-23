@@ -346,13 +346,23 @@ var ErrRejected = errors.New("push rejected")
 var (
 	ErrNoRemote = errors.New("no such remote")
 	ErrNoURL    = errors.New("remote has no URL")
+	// ErrLineBreak is a url with a line break, ErrPushLineBreak a pushurl.
+	ErrLineBreak     = errors.New("remote address has a line break")
+	ErrPushLineBreak = fmt.Errorf("push %w", ErrLineBreak)
 )
 
 // PushURLs is where `git push <remote>` would send.
 func (r Repo) PushURLs(ctx context.Context, remote string) ([]string, error) {
+	configured, err := r.configuredURL(ctx, remote)
+	if err != nil {
+		return nil, err
+	}
 	res, err := r.run(ctx, queryTimeout, "remote", "get-url", "--push", "--all", "--", remote)
 	var ee *proc.ExitError
 	if errors.As(err, &ee) && ee.Code == 2 {
+		if !configured {
+			return nil, ErrNoRemote
+		}
 		return r.outsidePushURLs(ctx, remote)
 	}
 	if err != nil {
@@ -366,6 +376,32 @@ func (r Repo) PushURLs(ctx context.Context, remote string) ([]string, error) {
 	return pushable(remote, urls)
 }
 
+// configuredURL reports whether any git config gives remote an address, and
+// refuses one with a line break: get-url's answers are read line by line.
+func (r Repo) configuredURL(ctx context.Context, remote string) (bool, error) {
+	key := `^remote\.` + regexp.QuoteMeta(remote) + `\.(url|pushurl)$`
+	res, err := r.run(ctx, queryTimeout, "config", "-z", "--get-regexp", key)
+	var ee *proc.ExitError
+	if errors.As(err, &ee) && ee.Code == 1 {
+		return false, nil
+	}
+	if err != nil {
+		return false, cannotRead(remote, res, err)
+	}
+	for _, entry := range strings.Split(string(res.Stdout), "\x00") {
+		// A key with no value has no line feed after it.
+		name, value, _ := strings.Cut(entry, "\n")
+		if !strings.ContainsAny(value, "\r\n") {
+			continue
+		}
+		if strings.HasSuffix(name, ".pushurl") {
+			return false, ErrPushLineBreak
+		}
+		return false, ErrLineBreak
+	}
+	return true, nil
+}
+
 // pushable refuses a remote with no address, or with one git would take for a
 // folder: an empty one, or the remote's name, which git also answers for none.
 func pushable(remote string, urls []string) ([]string, error) {
@@ -376,19 +412,11 @@ func pushable(remote string, urls []string) ([]string, error) {
 	return urls, nil
 }
 
-// outsidePushURLs answers for a remote the repository's own config does not
-// name, which get-url denies. The user's or the system's config may set it, and
-// then `remote -v` gives the URLs git really pushes to, rewrites applied.
+// outsidePushURLs answers for a remote that get-url denies and a config does
+// set, so the user's or the system's: `remote -v` gives the URLs git really
+// pushes to, rewrites applied.
 func (r Repo) outsidePushURLs(ctx context.Context, remote string) ([]string, error) {
-	key := `^remote\.` + regexp.QuoteMeta(remote) + `\.(url|pushurl)$`
-	res, err := r.run(ctx, queryTimeout, "config", "--get-regexp", key)
-	var ee *proc.ExitError
-	if errors.As(err, &ee) && ee.Code == 1 {
-		return nil, ErrNoRemote
-	}
-	if err == nil {
-		res, err = r.run(ctx, queryTimeout, "remote", "-v")
-	}
+	res, err := r.run(ctx, queryTimeout, "remote", "-v")
 	if err != nil {
 		return nil, cannotRead(remote, res, err)
 	}

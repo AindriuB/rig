@@ -98,7 +98,12 @@ func (a *app) push(ctx context.Context, args []string) int {
 
 	// Last check: without a remote, git would take "origin" for an address.
 	urls, err := repo.PushURLs(ctx, "origin")
+	const lineBreak = `the address of the remote origin has a line break in it; set it again with "git remote %s origin <url>"`
 	switch {
+	case errors.Is(err, git.ErrPushLineBreak): // before ErrLineBreak, which it wraps
+		return refuse(lineBreak, "set-url --push")
+	case errors.Is(err, git.ErrLineBreak):
+		return refuse(lineBreak, "set-url")
 	case errors.Is(err, git.ErrNoRemote):
 		return refuse(`there is no remote called origin; add one with "git remote add origin <url>"`)
 	case errors.Is(err, git.ErrNoURL):

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -136,7 +137,7 @@ func TestPushReasonReadsAddresses(t *testing.T) {
 			// Row 5 does not hold.
 			"https://token@h/p", "https://Git@h/p", "http://u:pw@h/p", "ssh://u:pw@h/p", "ssh://u:@h/p",
 			"ssh://@h/p", "git://name@h/p", "file://name@h/p", "https://h/a@b", "ssh://git@h/a@b",
-			"ssh://a@b@h/p",
+			"ssh://a@b@h/p", "ssh://a/b@h/p", "ssh://a%20b@h/p", "git@h:a@b",
 			// Rows 6 and 7.
 			"u:pw@h:p", "token@h/p", "@h:p", "a@b@h:p", "a/b@h:p", "a#b@h:p", "a%b@h:p", "git@:p",
 			"e:/pw@h:path", "/tmp/a@b", `C:\a@b`,
@@ -173,6 +174,29 @@ func TestPushReasonFixedMessage(t *testing.T) {
 		return err.Error()
 	}
 
+	// An address with a raw line break never reaches a push. It is written into
+	// the file by hand: not every git writes a carriage return that it reads back.
+	config := filepath.Join(dir, ".git", "config")
+	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	refused := func(address string) {
+		t.Helper()
+		base, err := os.ReadFile(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		section := "[remote \"origin\"]\n\turl = \"" + quote.Replace(address) + "\"\n"
+		if err := os.WriteFile(config, append(slices.Clone(base), section...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if urls, err := repo.PushURLs(ctx, "origin"); !errors.Is(err, ErrLineBreak) {
+			t.Fatalf("%q: not refused: %q %v", address, urls, err)
+		}
+		if err := os.WriteFile(config, base, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh(t, dir, "remote", "remove", "origin")
+
 	const password, name, token = "not-a-password", "not-a-user", "not-a-real-token"
 	forms := []struct {
 		before, secret, after string
@@ -198,11 +222,19 @@ func TestPushReasonFixedMessage(t *testing.T) {
 		{"file://", name, "@127.0.0.1/r", false},
 		{"", name, "@127.0.0.1:path", false},
 	}
-	cases, pushed := 0, 0
+	cases, pushed, broken := 0, 0, 0
 	for _, f := range forms {
-		for _, sep := range []string{"@", ":", "/", "?", "#", "%", "%40", "%3A", "%2F", "%3F", "%23", "%25"} {
+		for _, sep := range []string{
+			"@", ":", "/", "?", "#", "%", "\n", "\r",
+			"%40", "%3A", "%2F", "%3F", "%23", "%25", "%0A", "%0D",
+		} {
 			for i := 0; i <= len(f.secret); i++ {
 				address := f.before + f.secret[:i] + sep + f.secret[i:] + f.after
+				raw := sep == "\n" || sep == "\r"
+				if raw {
+					broken++
+					refused(address)
+				}
 				// A ":" in a name makes what follows it a password.
 				if !f.held && sep != ":" && sep != "%3A" {
 					continue
@@ -210,7 +242,7 @@ func TestPushReasonFixedMessage(t *testing.T) {
 				cases++
 				if !holdsCredentials(address) {
 					t.Errorf("called clean: %q", address)
-				} else if cases%31 == 0 {
+				} else if !raw && cases%31 == 0 {
 					pushed++
 					if got := push(address); got != "push rejected: "+fixedMessage {
 						t.Errorf("%q: got %q", address, got)
@@ -219,6 +251,7 @@ func TestPushReasonFixedMessage(t *testing.T) {
 			}
 		}
 	}
+	sh(t, dir, "config", "remote.origin.url", "/nowhere/p") // push() replaces it
 	for _, address := range []string{"e:/not-a-password@127.0.0.1:path", "u:not-a-password@127.0.0.1:x://y"} {
 		if got := push(address); got != "push rejected: "+fixedMessage {
 			t.Errorf("%q: got %q", address, got)
@@ -232,7 +265,7 @@ func TestPushReasonFixedMessage(t *testing.T) {
 			t.Errorf("%q: want git's reason: %q", address, got)
 		}
 	}
-	t.Logf("%d addresses, %d pushed", cases, pushed)
+	t.Logf("%d addresses, %d pushed, %d with a line break", cases, pushed, broken)
 }
 
 // A stream cut at rig's limit may end in half a secret.

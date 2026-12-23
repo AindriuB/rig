@@ -1777,7 +1777,7 @@ func TestNotBareRunsTheSameGitCommands(t *testing.T) {
 		"rev-parse --path-format=absolute", "config user.name",
 		"for-each-ref --format=%(objectname) %(refname)", "cat-file --batch",
 		"worktree list", "worktree list", "symbolic-ref --quiet", "show-ref --verify",
-		"show-ref --verify", "remote get-url",
+		"show-ref --verify", "config -z", "remote get-url",
 	}, "push", "has-spec")
 	check([]string{
 		"worktree list", "worktree list", "status --porcelain", "rev-parse -q", "rev-parse -q",
