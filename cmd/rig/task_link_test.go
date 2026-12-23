@@ -808,3 +808,61 @@ func TestAuditD2LinkNothingLost(t *testing.T) {
 	s.issues["12"] = issue("12", "Renamed")
 	check("repeated link")
 }
+
+// AC10: a repeated link sets the parent the issue has now.
+func TestAuditD3RelinkUsesCurrentParent(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	two, five := issue("2", "Two"), issue("5", "Five")
+	two.Parent = &tracker.IssueRef{Key: "9"}
+	s := &scripted{issues: map[string]tracker.Issue{"1": issue("1", "One"), "2": two, "5": five, "9": issue("9", "Nine")}}
+	e.tr = s
+	pull := func(key string) string {
+		var out pulled
+		e.out.Reset()
+		if code := e.json(&out, "tracker", "pull", key); code != 0 {
+			t.Fatalf("pull %s: exit %d: %s", key, code, e.err.String())
+		}
+		return out.Items[0].Task.ID
+	}
+	// 2 has a stored parent key, 5 has none.
+	moved, gained := pull("2"), pull("5")
+	one := pull("1")
+	pull("9")
+	for key, task := range map[string]string{"2": moved, "5": gained} {
+		is := s.issues[key]
+		is.Parent = &tracker.IssueRef{Key: "1"}
+		s.issues[key] = is
+		if code := e.run("task", "link", task, key); code != 0 {
+			t.Fatalf("link %s: exit %d: %s", key, code, e.err.String())
+		}
+		if got := e.parentOf(task); got != one {
+			t.Errorf("issue %s: parent %q, want the task for 1 (%s)", key, got, one)
+		}
+	}
+}
+
+// AC1: a repeated link reports a local edit it replaced.
+func TestAuditD2RelinkReportsReplaced(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	s := &scripted{issues: map[string]tracker.Issue{"12": issue("12", "Remote")}}
+	e.tr = s
+	x := e.mkTask("x")
+	if code := e.run("task", "link", x.Short, "12"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	if _, err := e.st().Update(ctx, x.ID, func(store.Task, []store.Finding) ([]store.Event, error) {
+		ev, err := store.NewEvent(store.KindField, store.FieldData{Name: "title", Value: "my own title"})
+		return []store.Event{ev}, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.issues["12"] = issue("12", "Renamed")
+	var v linked
+	e.out.Reset()
+	if code := e.json(&v, "task", "link", x.Short, "12"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	if len(v.Replaced) != 1 || v.Replaced[0].Field != "title" || v.Replaced[0].Lost != "my own title" || !strings.Contains(e.err.String(), "title") {
+		t.Fatalf("replaced %+v, stderr %q", v.Replaced, e.err.String())
+	}
+}

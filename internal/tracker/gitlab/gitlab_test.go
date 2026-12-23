@@ -680,6 +680,26 @@ func TestForeignEpicParentDropped(t *testing.T) {
 	}
 }
 
+// AC11: a parent that cannot be a Parent is named in Foreign.
+func TestAuditD3GitLabForeignParent(t *testing.T) {
+	tr, dir := newTracker(t, true)
+	const up = "https://gitlab.example/groups/grp/-/epics/7"
+	setState(t, dir, func(s *fakeState) {
+		s.Epics = true
+		s.EpicItems = []fakeIssue{
+			{IID: 7, WebURL: up, Title: "ancestor"},
+			{IID: 1, WebURL: epicURL(1), Title: "ours", State: "opened", ParentURL: up},
+		}
+		s.Issues[2].ParentEpic = 7
+	})
+	for _, key := range []string{"3", "epic-1"} {
+		got, err := tr.Issue(ctx, key)
+		if err != nil || got.Parent != nil || got.Foreign != up {
+			t.Errorf("Issue(%s): parent %+v, foreign %q, %v; want foreign %q", key, got.Parent, got.Foreign, err, up)
+		}
+	}
+}
+
 // AC7: Comment and SetStatus on an epic act on the group epic.
 func TestEpicCommentAndSetStatus(t *testing.T) {
 	tr, dir := newTracker(t, true)

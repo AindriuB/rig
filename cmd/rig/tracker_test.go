@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1254,5 +1255,119 @@ func TestAuditD3RefreshNoParentWarning(t *testing.T) {
 	e.tr = trackertest.New(tracker.Caps{}, []tracker.Issue{s.issues["1"], issue("2", "Two")}, nil)
 	if got := e.refreshParent(child).Tasks[0]; len(got.Warnings) != 0 {
 		t.Fatalf("no parent capability: %+v", got)
+	}
+}
+
+// AC9: a parent the user cleared stays cleared until a link to a new issue.
+func TestAuditD3ClearedParentStaysCleared(t *testing.T) {
+	e, s, child, one, _ := parentEnv(t)
+	if code := e.run("task", "parent", child, "none"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	for _, args := range [][]string{{child, "--dry-run"}, {child}} {
+		got := e.refreshParent(args...).Tasks[0]
+		if got.Status != "unchanged" || len(got.Changed) != 0 || len(got.Warnings) != 0 || e.parentOf(child) != "" {
+			t.Fatalf("%v: %+v, parent %q", args, got, e.parentOf(child))
+		}
+	}
+	e.err.Reset()
+	if code := e.run("task", "link", child, "2"); code != 0 || e.parentOf(child) != "" || e.err.Len() != 0 {
+		t.Fatalf("repeated link: exit %d, parent %q, stderr %q", code, e.parentOf(child), e.err.String())
+	}
+
+	four := issue("4", "Four")
+	four.Parent = &tracker.IssueRef{Key: "1"}
+	s.issues["4"] = four
+	if code := e.run("task", "link", child, "4"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	p, err := e.st().Task(ctx, one)
+	if err != nil || e.parentOf(child) != p.ID {
+		t.Fatalf("new link: parent %q, want the task %s", e.parentOf(child), one)
+	}
+}
+
+// AC5: a parent task linked to another tracker project gets no warning.
+func TestAuditD3NoWarningForOtherProjectParent(t *testing.T) {
+	e, _, child, _, _ := parentEnv(t)
+	other := e.mkTask("elsewhere")
+	e.globalConfig(map[string]any{"tracker": map[string]any{"kind": "github", "project": "acme/other"}})
+	if code := e.run("task", "link", other.Short, "3"); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	e.globalConfig(map[string]any{"tracker": ghCfg()})
+	if code := e.run("task", "parent", child, other.Short); code != 0 {
+		t.Fatal(e.err.String())
+	}
+	if got := e.refreshParent(child).Tasks[0]; len(got.Warnings) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A parent key the tracker answers that is no key is reported, not compared.
+func TestAuditD3BadParentKey(t *testing.T) {
+	e, s, child, _, _ := parentEnv(t)
+	is := s.issues["2"]
+	is.Parent = &tracker.IssueRef{Key: "a..b"}
+	s.issues["2"] = is
+	got := e.refreshParent(child).Tasks[0]
+	if len(got.Warnings) != 1 || strings.Contains(got.Warnings[0], "rig task parent") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// AC11: an issue moved under an ancestor group's epic is not "under no parent".
+func TestAuditD3GitLabRefreshForeignParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stub glab is a shell script")
+	}
+	const up = "https://gitlab.com/groups/grp/-/epics/7"
+	bin := t.TempDir()
+	script := `#!/bin/sh
+dir=$(dirname "$0")
+parent='"iid":"1","webUrl":"https://gitlab.com/groups/grp/sub/-/epics/1"'
+if [ -f "$dir/moved" ]; then parent='"iid":"7","webUrl":"` + up + `"'; fi
+case "$*" in
+*graphql)
+  case "$(cat)" in
+  *widgetDefinitions*) echo '{"data":{"project":{"workItemTypes":{"nodes":[{"widgetDefinitions":[{"type":"HIERARCHY"}]}]}}}}' ;;
+  *RigGroup*) echo '{"data":{"project":{"group":{"fullPath":"grp/sub"}}}}' ;;
+  *RigEpicRead*) echo '{"data":{"group":{"workItems":{"nodes":[{"id":"gid://gitlab/WorkItem/9","iid":"1","webUrl":"https://gitlab.com/groups/grp/sub/-/epics/1","title":"epic","state":"OPEN","widgets":[]}]}}}}' ;;
+  *RigTypes*) echo '{"data":{"project":{"workItemTypes":{"nodes":[]}}}}' ;;
+  *) echo '{"data":{"project":{"workItems":{"nodes":[{"widgets":[{"type":"HIERARCHY","parent":{'"$parent"'}}]}]}}}}' ;;
+  esac ;;
+*/issues/5*) echo '{"iid":5,"title":"five","state":"opened"}' ;;
+*projects/grp%2Fsub%2Fproj*) echo '{"web_url":"https://gitlab.com/grp/sub/proj"}' ;;
+*user*) echo '{"username":"tester"}' ;;
+*) echo "stub: unexpected: $*" >&2; exit 99 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "glab"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	e := newTrkEnv(t, map[string]any{"kind": "gitlab", "url": "https://gitlab.com", "project": "grp/sub/proj"})
+	e.a.tracker = nil // the real adapter, over the stub glab
+	var short string
+	for _, key := range []string{"epic-1", "5"} {
+		var out pulled
+		e.out.Reset()
+		if code := e.json(&out, "tracker", "pull", key); code != 0 {
+			t.Fatalf("pull %s: exit %d: %s", key, code, e.err.String())
+		}
+		short = out.Items[0].Task.Short
+	}
+	if e.parentOf(short) == "" {
+		t.Fatal("the task for 5 has no parent")
+	}
+	if got := e.refreshParent(short).Tasks[0]; len(got.Warnings) != 0 {
+		t.Fatalf("before the move: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "moved"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := e.refreshParent(short).Tasks[0]
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "is now under "+up) {
+		t.Fatalf("after the move: %+v", got)
 	}
 }
