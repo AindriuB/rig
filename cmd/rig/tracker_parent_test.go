@@ -148,7 +148,10 @@ func TestParentWarnPendingAttach(t *testing.T) {
 	e.pushJSON(t, 2, story)
 	e.oneWarning(story, []string{"rig tracker push " + story}, "rig task parent")
 	e.pushJSON(t, 0, story)
-	e.noWarning(story)
+	// This refresh may record the revision the attach changed.
+	if got := e.refreshParent(story).Tasks[0]; len(got.Warnings) != 0 {
+		t.Fatalf("after the push: %+v", got)
+	}
 }
 
 // A parent the tracker showed, then dropped, is warned about however rig
