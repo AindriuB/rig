@@ -1183,3 +1183,58 @@ func TestTaskEditAuditF1WritesOneList(t *testing.T) {
 	}
 	wantFields(t, decodeObj(t, r.out)["fields"], `{"crit":["c, d"],"files":["e,f"],"tags":["a, x","b","new, item"]}`)
 }
+
+func TestAuditB4TaskNewRefusesTakenSlug(t *testing.T) {
+	e := newTaskEnv(t)
+	a := e.newTask("a")
+	closed := e.newTask("closed")
+	e.setUnderneath("closed", "owner", "me")
+	if r := e.rig("task", "move", "closed", "done"); r.code != 0 {
+		t.Fatalf("close: %+v", r)
+	}
+	for _, c := range []struct {
+		slug   string
+		holder map[string]any
+	}{
+		{"a", a},
+		{a["short"].(string), a},
+		{strings.ToLower(a["id"].(string)), a},
+		{"closed", closed},
+	} {
+		r := e.rig("task", "new", "--slug", c.slug, "--title", "t", "--json")
+		if r.code != 2 {
+			t.Errorf("--slug %s: %+v", c.slug, r)
+			continue
+		}
+		doc := errDoc(t, r)
+		if doc.Code != "usage" || !strings.Contains(doc.Message, c.slug) || !strings.Contains(doc.Message, c.holder["short"].(string)) {
+			t.Errorf("--slug %s: %+v", c.slug, doc)
+		}
+	}
+	if tasks, err := e.st.Tasks(ctx, store.TaskFilter{}); err != nil || len(tasks) != 2 {
+		t.Fatalf("%d tasks, %v; want 2", len(tasks), err)
+	}
+}
+
+func TestAuditA6SlugMayNotStartWithDash(t *testing.T) {
+	e := newTaskEnv(t)
+	for _, args := range [][]string{{"--slug", "-x"}, {"--slug=-x"}, {"--slug", "-"}} {
+		r := e.rig(append([]string{"task", "new", "--title", "t"}, args...)...)
+		if r.code != 2 || !strings.Contains(r.errOut, "must not start with -") {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	e.newTask("x-")
+	e.newTask("1-x")
+
+	// A task an older rig made with such a slug works by its short id.
+	old, err := e.st.CreateTask(ctx, store.NewTask{Slug: "-old", Title: "Old", Workflow: store.WorkflowRef{Name: "tw", Version: 3}, Initial: "open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"task", "show", old.Short}, {"task", "move", old.Short, "stopped", "--reason", "r"}} {
+		if r := e.rig(args...); r.code != 0 {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+}

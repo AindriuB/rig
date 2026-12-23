@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/store"
 )
 
@@ -566,5 +567,65 @@ func testUpdateLog(t *testing.T, s store.Store) {
 	all := events(t, s, task.ID)
 	if len(all) != len(want)+1 || !reflect.DeepEqual(all[len(all)-1], got[0]) {
 		t.Fatalf("log %+v, returned %+v", all, got)
+	}
+}
+
+// Names is the contract for the names a new task may take: a slug that
+// already names a task is refused and nothing is written.
+func Names(t *testing.T, newStore func(t *testing.T) store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	s := newStore(t)
+	closed := create(t, s, "closed")
+	update(t, s, closed.ID, []string{store.KindTransition}, store.TransitionData{From: "todo", To: "done"})
+	keyed, err := s.CreateTask(ctx, linkedTask("keyed", "AB-9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		holder store.Task
+	}{
+		{"closed", closed},
+		{closed.Short, closed},
+		{strings.ToLower(closed.ID), closed},
+		{"ab-9", keyed},
+	} {
+		_, err := s.CreateTask(ctx, store.NewTask{Slug: c.name, Title: "T", Workflow: basic, Initial: "todo"})
+		if code, _ := errcode.Of(err); code != errcode.Usage ||
+			!strings.Contains(err.Error(), c.name) || !strings.Contains(err.Error(), c.holder.Short) {
+			t.Errorf("CreateTask(%q) err = %v, want a usage error naming %s", c.name, err, c.holder.Short)
+		}
+	}
+	if all, err := s.Tasks(ctx, store.TaskFilter{}); err != nil || len(all) != 2 {
+		t.Fatalf("Tasks = %v, %v; want the two made first", ids(all), err)
+	}
+}
+
+// OnceAfterCreate is the contract that a task's creating event does not count
+// its key for later writes. newStore is as for Once.
+func OnceAfterCreate(t *testing.T, newStore func(*testing.T, store.Options) (store.Store, func(store.Options) store.Store)) {
+	t.Helper()
+	ctx := context.Background()
+	s, reopen := newStore(t, store.Options{Actor: "tester", Once: "k"})
+	task := create(t, s, "made")
+	k := reopen(store.Options{Actor: "tester", Once: "k"})
+	one := func(store.Task, []store.Finding) ([]store.Event, error) {
+		return []store.Event{countEv(t)}, nil
+	}
+	if _, _, err := k.UpdateEvents(ctx, task.ID, one); err != nil {
+		t.Fatalf("first write with the create's key: %v", err)
+	}
+	if _, _, err := k.UpdateEvents(ctx, task.ID, one); !errors.Is(err, store.ErrRepeat) {
+		t.Fatalf("second write: %v, want ErrRepeat", err)
+	}
+	other := reopen(store.Options{Actor: "tester", Once: "n"})
+	made := create(t, other, "noted")
+	n := reopen(store.Options{Actor: "tester", Once: "n"})
+	if _, err := n.AddNote(ctx, store.Note{Task: made.ID, Kind: "k", Text: "x"}); err != nil {
+		t.Fatalf("first note with the create's key: %v", err)
+	}
+	if _, err := n.AddNote(ctx, store.Note{Task: made.ID, Kind: "k", Text: "x"}); !errors.Is(err, store.ErrRepeat) {
+		t.Fatalf("second note: %v, want ErrRepeat", err)
 	}
 }

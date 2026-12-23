@@ -47,3 +47,19 @@ func TestAddNoteKeepsSha(t *testing.T) {
 		t.Fatalf("Notes = %+v, %v", got, err)
 	}
 }
+
+func TestAuditB4Names(t *testing.T) {
+	storetest.Names(t, func(*testing.T) store.Store { return New(store.Options{Actor: "tester"}) })
+}
+
+func TestAuditF6OnceAfterCreate(t *testing.T) {
+	storetest.OnceAfterCreate(t, func(_ *testing.T, o store.Options) (store.Store, func(store.Options) store.Store) {
+		s := New(o)
+		return s, func(o store.Options) store.Store {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.opts = o.WithDefaults()
+			return s
+		}
+	})
+}
