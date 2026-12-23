@@ -136,6 +136,50 @@ never changes the command's exit code. It does nothing in CI (`CI` set), when
 stderr is not a terminal, with `--json`, for `rig update` and `rig version`,
 and when the check cannot reach GitHub within 2 seconds.
 
+## Using rig with Claude Code
+
+[rig-crew](https://github.com/AindriuB/rig-crew) sets Claude Code up to work
+through rig tasks. It installs agents, skills and rules, and permission
+settings that allow commands such as `rig task move` and `rig push` without a
+prompt and deny others, such as `rig task new`. Installing it needs Go. In your
+project's folder:
+
+```bash
+go install github.com/AindriuB/rig-crew/cmd/rig-crew@latest
+rig-crew install --role developer --harness claude --workflow solo --project . --dry-run
+rig-crew install --role developer --harness claude --workflow solo --project .
+```
+
+The dry run lists the files and writes nothing. The install sets `RIG_WORKFLOW`
+for Claude Code only, so set it in your own shell before you create a task.
+`owns` names the files the task may change. Include the test file, because the
+agent writes a failing test first:
+
+```bash
+export RIG_WORKFLOW="$HOME/.rig/workflows/solo.json"
+rig task new --slug fix-login --title "Fix the login redirect" \
+  --field owns=login.go --field owns=login_test.go
+```
+
+Start Claude Code in the same folder and use the installed skills: `/pick`
+starts a task in its own worktree, `/loop-task` implements and reviews it, and
+`/ship-pr` opens the pull request. Merging is left to you.
+
+`rig task log` shows what happened to a task, whichever session did it. Here a
+review sent the task back once before it was verified:
+
+```text
+$ rig task log fix-login
+...
+4  2026-12-23T11:37:47Z  developer  transition  {"from":"implementing","to":"changes"}
+5  2026-12-23T11:37:47Z  developer  count  {"counter":"rounds","by":1}
+6  2026-12-23T11:37:47Z  developer  transition  {"from":"changes","to":"implementing"}
+7  2026-12-23T11:37:48Z  developer  finding-status  {"finding":"01MAHB2VVZPC3GFYGW5AF0FR1T","status":"fixed"}
+8  2026-12-23T11:37:48Z  developer  note  {"id":"01MAHB2X499NMMF2DHHWJWFPGK","short":"n-fpgk","kind":"decision","text":"Keep the query string as is"}
+9  2026-12-23T11:37:48Z  developer  transition  {"from":"implementing","to":"reviewed"}
+10  2026-12-23T11:37:49Z  developer  transition  {"from":"reviewed","to":"verified","sha":"abde466b40b074854496cf2659c044a5a4d382e3"}
+```
+
 ## Commands
 
 ```text
