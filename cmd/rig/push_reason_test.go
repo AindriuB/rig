@@ -216,19 +216,34 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 	// The server turns the request down before any hook runs.
 	for _, c := range []struct {
 		name, url string
-		status    int
+		status    int // 0 drops the connection; -1 does so once the client sends its credential
+		verbose   bool
 	}{
-		{"user name", "http://" + fakeToken + "@HOST/n.git", http.StatusUnauthorized},
-		{"query string", "http://HOST/n.git?private_token=" + fakeToken, http.StatusNotFound},
-		{"unparsable credential URL", "http://user:" + fakeToken + "@HOST/a%0a.git", http.StatusUnauthorized},
+		{"user name", "http://" + fakeToken + "@HOST/n.git", http.StatusUnauthorized, false},
+		{"query string", "http://HOST/n.git?private_token=" + fakeToken, http.StatusNotFound, false},
+		{"unparsable credential URL", "http://user:" + fakeToken + "@HOST/a%0a.git", http.StatusUnauthorized, false},
+		{"query value in curl's trace", "http://HOST/n.git?private_token=" + fakeToken, 0, true},
+		{"user beside a password in curl's trace", "http://" + fakeToken + ":x-oauth-basic@HOST/n.git", -1, true},
+		{"password with a slash", "http://user:abc/" + fakeToken + "@HOST/n.git", http.StatusNotFound, false},
+		{"URL nested in the path", "http://HOST/https://" + fakeToken + "@h.invalid/n.git", http.StatusNotFound, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, _ := reasonRepo(t)
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if c.status == http.StatusUnauthorized {
+			if c.verbose {
+				t.Setenv("GIT_CURL_VERBOSE", "1")
+			}
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				status := c.status
+				if status < 0 && r.Header.Get("Authorization") == "" {
+					status = http.StatusUnauthorized
+				}
+				if status <= 0 {
+					panic(http.ErrAbortHandler)
+				}
+				if status == http.StatusUnauthorized {
 					w.Header().Set("WWW-Authenticate", `Basic realm="t"`)
 				}
-				w.WriteHeader(c.status)
+				w.WriteHeader(status)
 			}))
 			t.Cleanup(s.Close)
 			gitc(t, repo, "remote", "set-url", "origin", strings.Replace(c.url, "HOST", strings.TrimPrefix(s.URL, "http://"), 1))
@@ -245,6 +260,7 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 		{"hook prints the decoded password", "user:not%2Da-real-token", "url", "echo 'secret " + fakeToken + "' >&2"},
 		{"hook prints the user name", fakeToken, "url", "echo 'user " + fakeToken + "' >&2"},
 		{"GIT_TRACE", "user:" + fakeToken, "url", "true"},
+		{"hook prints an Authorization header", "user:pass", "url", "echo 'Authorization: Basic " + fakeToken + "' >&2"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, remote := reasonRepo(t)
@@ -264,6 +280,50 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 			}
 			if got := check(t, repo); !strings.Contains(got, "reached-the-hook") {
 				t.Errorf("the hook did not run: %q", got)
+			}
+		})
+	}
+}
+
+// userConfig makes a fresh file the user's git config and returns a setter for it.
+func userConfig(t *testing.T) (set func(key, value string)) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", file)
+	return func(key, value string) {
+		t.Helper()
+		gitc(t, filepath.Dir(file), "config", "--file", file, key, value)
+	}
+}
+
+func TestPushReasonOriginInUserConfig(t *testing.T) {
+	t.Run("pushed", func(t *testing.T) {
+		repo, remote := reasonRepo(t)
+		gitc(t, repo, "remote", "remove", "origin")
+		userConfig(t)("remote.origin.url", filepath.ToSlash(remote))
+		if r := rig(t, repo, nil, nil, "push", "07"); r.code != 0 {
+			t.Fatalf("%+v", r)
+		}
+		gitc(t, remote, "rev-parse", "task/07-foo")
+	})
+	// The hook repeats the URL git uses and the bare secret.
+	for _, via := range []string{"url", "pushurl", "insteadOf", "pushInsteadOf"} {
+		t.Run(via+" with credentials", func(t *testing.T) {
+			repo, remote := reasonRepo(t)
+			gitc(t, repo, "remote", "remove", "origin")
+			url := "http://user:" + fakeToken + "@" + gitHTTP(t, remote) + "/" + filepath.Base(remote)
+			set := userConfig(t)
+			switch via {
+			case "url", "pushurl":
+				set("remote.origin."+via, url)
+			default:
+				set("remote.origin.url", "short:r")
+				set("url."+url+"."+via, "short:r")
+			}
+			writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push",
+				"echo \"$2\" >&2\necho 'secret "+fakeToken+"' >&2\necho reached-the-hook >&2\nexit 1")
+			if got := pushFails(t, repo); strings.Contains(got, fakeToken) || !strings.Contains(got, "reached-the-hook") {
+				t.Errorf("got %q", got)
 			}
 		})
 	}
