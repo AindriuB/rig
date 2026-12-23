@@ -651,3 +651,13 @@ func TestFlatKeyAloneStillRead(t *testing.T) {
 		t.Errorf("warnings = %q", w)
 	}
 }
+
+func TestNoRemoteReadsNoRepoSection(t *testing.T) {
+	e := newEnv(t)
+	e.global(t, `{"repos":{"":{"workflow":"wf"}}}`)
+	if v, _ := openRemote(t, e, "").Get(KeyWorkflow); v.Scope == ScopeRepo {
+		t.Errorf("Get(%s) = %+v", KeyWorkflow, v)
+	}
+	e.global(t, `{"repos":{"":{"bogus":"x"}}}`)
+	openRemote(t, e, "")
+}

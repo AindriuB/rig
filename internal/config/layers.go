@@ -116,7 +116,7 @@ func Open(o Options) (*Layers, error) {
 				"%s: repos has sections %s that differ only in case; %q is used",
 				l.globalPath, quoteAll(alike), name))
 		}
-		if section, ok := repos[name]; ok {
+		if section, ok := repos[name]; ok && l.repoKey != "" {
 			where := fmt.Sprintf("%s repos[%q]", l.globalPath, name)
 			var twice []string
 			if l.repo, _, twice, err = flattenFile(where, section, nil); err != nil {
