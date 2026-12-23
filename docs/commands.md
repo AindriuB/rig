@@ -170,7 +170,8 @@ rig pr checks                             Show a pull request's CI checks
 rig pr open                               Open a pull request
     --head <branch> --title <text> [--base <branch>] [--body <text>] [--draft] [--repo <dir>]
 rig pr wait                               Wait for CI on a pull request or run to finish
-    <pr-number | --run <run-id>> [--repo <dir>]
+    <pr-number | --run <run-id> | --commit <rev>> [--repo <dir>]
+    [--workflow <file or name>] [--event <event>] [--branch <name>]
 ```
 
 | Command | What it does | Exit codes |
@@ -178,7 +179,7 @@ rig pr wait                               Wait for CI on a pull request or run t
 | `rig push <task\|branch>` | Pushes one branch to `origin`. A task resolves to its branch: a task in the store (by slug, short id or id) to `task/<slug>` when a task file `<slug>.md` exists, else to the branch recorded on the task, a task file named exactly `<task>.md` to `task/<task>`, and last the old prefix lookup, so `07` still resolves to `task/07-<slug>`. A literal branch name is pushed as it is. | 0 pushed; 1 the push failed; 2 refused, git never ran |
 | `rig pr view`, `checks`, `list` | Prints pull requests and their CI state in one neutral form. | 0; 2 on any error |
 | `rig pr open` | Opens a pull request for a branch that is already pushed. It never pushes. | 0; 2 on any error |
-| `rig pr wait` | Blocks until a pull request's checks, or one CI run, finish. A pull request with no checks yet is waited on for up to three minutes for them to appear. On GitHub a pull request is green only after two matching looks ten seconds apart, with no check pending, because more checks can be created as jobs end, so keep `CI_WAIT_TIMEOUT` (seconds, default 3600) well above 10, for example 30. | 0 green; 1 red; 2 error or timeout |
+| `rig pr wait` | Blocks until a pull request's checks, or one CI run, finish. `--commit` finds the run by its commit, and waits up to three minutes for a matching one to appear; GitHub needs `--workflow` (a file name or the workflow's name), GitLab takes none, and `--event` and `--branch` narrow the match. A pull request with no checks yet is waited on for up to three minutes for them to appear. On GitHub a pull request is green only after two matching looks ten seconds apart, with no check pending, because more checks can be created as jobs end, so keep `CI_WAIT_TIMEOUT` (seconds, default 3600) well above 10, for example 30. | 0 green; 1 red; 2 error or timeout |
 
 ## Tracker
 

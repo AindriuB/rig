@@ -147,7 +147,7 @@ anything in the tables below raises the major version.
 | `rig pr checks [<pr\|branch> \| --task <id>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig pr list [--mine] [--head <branch>] [--state open\|closed\|merged] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig pr open --head <branch> --title <text> [--base <branch>] [--body <text>] [--draft] [--repo <dir>]` | 0; 2 on any error |
-| `rig pr wait <pr-number \| --run <run-id>> [--repo <dir>]` | 0 green; 1 red; 2 error or timeout |
+| `rig pr wait <pr-number \| --run <run-id> \| --commit <rev> [--workflow <file or name>] [--event <event>] [--branch <name>]> [--repo <dir>]` | 0 green; 1 red; 2 error or timeout, including no matching run for `--commit` |
 | `rig status [--json]` | 0; 2 on a usage error |
 | `rig task new --slug <s> --title <text> [--body <text> \| --body-file <path>] [--field <name>=<value>]… [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig task new --from [<kind>:]<key> [--state <s>] [--slug <s>] [--field <name>=<value>]… [--json] [--repo <dir>]` | 0, also when the issue is already linked (the existing task is printed and a line goes to stderr); 1 `--state` is not an intake state, nothing written; 2 on any other error, including no usable tracker and a `--field` the tracker owns |
@@ -219,7 +219,8 @@ does not compare versions: `error-codes` (the failure document above),
 `evals` (the workflow `evals` key and gate, `rig eval`), `head-awareness`
 (`--sha` on findings, notes and evals, and stale marks), `claims` (`rig task
 claim`, the `claim` gate, `--claim` fencing), `budgets` (the `budgets` key,
-`rig task spend`) and `situation` (`rig task situation`).
+`rig task spend`), `situation` (`rig task situation`) and `wait-commit`
+(`rig pr wait --commit`).
 
 **Claims.** A claim names one holder, `<machine>/<pid>/<start>/<session>`, of
 a task's worker. Liveness is judged from that token, not from time: a claim
@@ -289,7 +290,8 @@ plus `RIG_ACTOR=hook:<name>` and `RIG_HOOK_*`. The full reference is
 - `rig pr wait`, green: exactly one line, `CI green: PR #<n>` or
   `CI green: run <id>`. Red: `CI red: …` first, then the failed names, then
   at most 40 log lines after `--- log tail ---`. Errors go to stderr with the
-  prefix `ci-wait: `.
+  prefix `ci-wait: `. With `--commit` the output is that of `--run <id>` once
+  the run is found.
 - `rig pr list`, and the pull request lines of `rig status`:
   `#<n>  <ci>  <head>  <title, at most 50 characters>`, then `  conflict`
   and `  draft` when they apply.
@@ -665,6 +667,7 @@ type Forge interface {
     Checks(ctx context.Context, pr int) ([]Check, error)
     WaitChecks(ctx context.Context, target WaitTarget) (WaitResult, error)
     FailedLogs(ctx context.Context, target WaitTarget, failed []Check) ([]LogLine, error)
+    Runs(ctx context.Context, sha, workflow string) ([]Run, error)
 }
 
 type PullRequest struct {
@@ -687,8 +690,9 @@ type Check struct {
 }
 ```
 
-`WaitTarget` is a pull request number or a CI run id. Later phases add `Merge`,
-`Comment` and `Reviews`.
+`WaitTarget` is a pull request number or a CI run id. `Runs` returns every run
+on a commit, newest first; `MatchRun` in `internal/forge` picks the one by
+workflow, event and branch. Later phases add `Merge`, `Comment` and `Reviews`.
 
 A pull request's overall CI state is derived from its checks in one place, in
 the port, so both adapters report it the same way: `red` if any check failed or
@@ -702,7 +706,7 @@ least one check, else `none`.
 | `rig push <task\|branch> [--worktree <path>]` | Pushes one loop branch to `origin` | 0 pushed, 1 rejected by the remote, 2 refused |
 | `rig pr view\|list\|checks` | Prints neutral output from the forge | 0, 2 on error |
 | `rig pr open --head <branch> …` | Opens a pull request. Never pushes, and takes its body only from `--body`, never from a file | 0, 2 on error |
-| `rig pr wait <pr>` or `--run <id>` | Blocks until CI finishes | 0 green, 1 red, 2 error or timeout |
+| `rig pr wait <pr>`, `--run <id>` or `--commit <rev>` | Blocks until CI finishes; with `--commit`, first until the run appears | 0 green, 1 red, 2 error or timeout |
 | `rig status [--json]` | The session brief, worktrees and one line per open PR | 0 |
 
 **`rig push` is the security-relevant command.** It resolves a task to its
@@ -729,6 +733,22 @@ there is nothing for a shell to reinterpret.
 change: the same exit codes, `CI green: PR #N` as the only line when green, the
 failed checks and a 40-line log tail when red, and `CI_WAIT_TIMEOUT` (seconds,
 default 3600). `ci-wait.sh` becomes a wrapper that execs `rig pr wait`.
+
+**`rig pr wait --commit <rev>`** finds the run of a commit, for a caller that
+has no run id, such as a release after a tag push.
+
+- `<rev>` is anything git resolves to a commit. A full id the repository does
+  not know is used as given.
+- GitHub needs `--workflow`: a value ending in `.yml` or `.yaml` is the
+  workflow's file name, any other its name. GitLab has no workflows and refuses
+  the flag.
+- `--event` is compared with GitHub's `event` or GitLab's `source`, `--branch`
+  with `head_branch` or `ref`. On GitHub the branch of a tag push is the tag.
+- Of several matching runs the newest is taken, among the newest 100 on the
+  commit. A run that already matches is taken at once.
+- With no match yet it looks again every 10 seconds for up to 3 minutes, then
+  exits 2 and names what else ran there. `CI_WAIT_TIMEOUT` also covers this
+  wait.
 
 **`rig status`** prints one line per open pull request in the format
 `commands/status.md` already uses:

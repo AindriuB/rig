@@ -26,6 +26,9 @@ type Forge struct {
 	// Logs and LogsErr are what FailedLogs returns.
 	Logs    []forge.LogLine
 	LogsErr error
+	// CommitRuns and RunsErr are what Runs returns.
+	CommitRuns []forge.Run
+	RunsErr    error
 	// Err, when set, is returned by every other method.
 	Err error
 
@@ -136,4 +139,10 @@ func (f *Forge) WaitChecks(ctx context.Context, t forge.WaitTarget) (forge.WaitR
 func (f *Forge) FailedLogs(_ context.Context, t forge.WaitTarget, _ []forge.Check) ([]forge.LogLine, error) {
 	f.record("FailedLogs %+v", t)
 	return f.Logs, f.LogsErr
+}
+
+// Runs returns the fake's runs on a commit.
+func (f *Forge) Runs(_ context.Context, sha, workflow string) ([]forge.Run, error) {
+	f.record("Runs %s %s", sha, workflow)
+	return f.CommitRuns, f.RunsErr
 }

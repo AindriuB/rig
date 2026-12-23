@@ -25,6 +25,11 @@ type Forge interface {
 	// FailedLogs returns the log lines of the failed checks, oldest first.
 	// It returns ErrNoLogs when the forge holds no log for any of them.
 	FailedLogs(ctx context.Context, target WaitTarget, failed []Check) ([]LogLine, error)
+	// Runs returns every CI run on a commit, named by its full id, newest
+	// first. workflow is the one the caller will match on: an adapter whose
+	// forge has workflows needs it, any other refuses it, both before any
+	// request.
+	Runs(ctx context.Context, sha, workflow string) ([]Run, error)
 }
 
 var (
@@ -157,6 +162,45 @@ type WaitResult struct {
 	// "failure" or "cancelled". It is empty for a pull request.
 	Conclusion string
 	Failed     []Check
+}
+
+// Run is one CI run on a commit.
+type Run struct {
+	ID int64
+	// File is the workflow's file name, "" on a forge without workflows.
+	File string
+	// Workflow is the workflow's name, set only when Runs was asked for it.
+	Workflow string
+	Event    string
+	Branch   string
+}
+
+// RunFilter narrows the runs on a commit. An empty field matches every run.
+type RunFilter struct {
+	Workflow string // a file name or a workflow's name
+	Event    string
+	Branch   string
+}
+
+// IsWorkflowFile says whether a workflow is named by its file.
+func IsWorkflowFile(workflow string) bool {
+	return strings.HasSuffix(workflow, ".yml") || strings.HasSuffix(workflow, ".yaml")
+}
+
+// MatchRun returns the first run that fits, so the newest of runs as listed.
+func MatchRun(runs []Run, f RunFilter) (Run, bool) {
+	for _, r := range runs {
+		name := r.Workflow
+		if IsWorkflowFile(f.Workflow) {
+			name = r.File
+		}
+		if (f.Workflow == "" || name == f.Workflow) &&
+			(f.Event == "" || r.Event == f.Event) &&
+			(f.Branch == "" || r.Branch == f.Branch) {
+			return r, true
+		}
+	}
+	return Run{}, false
 }
 
 // LogLine is one line of a failed check's log.
