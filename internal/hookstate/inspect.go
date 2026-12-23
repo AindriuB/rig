@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// Inspect returns hook's lease holder and whether its process is live. With
-// no lease it returns nil and false. machine is as for Acquire.
+// Inspect returns hook's lease holder and whether it is live. It reads once and
+// cannot watch, so another machine's lease is not live once its beat is Stale
+// old. With no lease it returns nil and false. machine is as for Acquire.
 func Inspect(dir, hook string, machine ...string) (*Holder, bool, error) {
 	path := leasePath(dir, hook)
 	if _, err := os.Stat(dir); os.IsNotExist(err) {

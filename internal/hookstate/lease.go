@@ -225,8 +225,8 @@ func (l *Lease) Release() error {
 	return nil
 }
 
-// Beat returns the holder's last heartbeat and whether its process is live.
-// With no lease it returns the zero time and false.
+// Beat returns the holder's last heartbeat and whether it is live, by the same
+// rule as Inspect. With no lease it returns the zero time and false.
 func Beat(dir, hook string, machine ...string) (time.Time, bool, error) {
 	path := leasePath(dir, hook)
 	if _, err := os.Stat(dir); os.IsNotExist(err) {

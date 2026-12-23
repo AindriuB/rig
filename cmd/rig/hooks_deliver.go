@@ -113,8 +113,8 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 		root = filepath.FromSlash(wts[0].Path)
 	}
 	d := &deliverer{a: a, wf: w.wf, feeder: feeder, common: common, runner: deliverRunner(root),
-		machine: a.leaseMachine(),
-		leases:  map[string]*hookstate.Lease{}, lost: map[string]bool{}, heldBy: map[string]bool{},
+		machine: a.leaseMachine(), following: *follow,
+		leases: map[string]*hookstate.Lease{}, lost: map[string]bool{}, heldBy: map[string]bool{},
 		held: map[string]map[string]bool{}, errSeen: map[string]string{}}
 	stop := make(chan struct{})
 	beat := make(chan struct{})
@@ -208,6 +208,8 @@ type deliverer struct {
 	runner workflow.Runner
 	// machine is this machine's id, or "".
 	machine string
+	// following is set under --follow: each pass looks at a held lease once.
+	following bool
 
 	// Lock order: the hook state lock, then mu, then a lease's lock. Never
 	// take the state lock, or call logf, while holding mu.
@@ -222,6 +224,9 @@ type deliverer struct {
 	parkedNow, skippedNow []deliverItem
 	warnedStart           map[string]bool // hooks whose from: now warning is printed
 	warnedForeign         map[string]bool // hooks whose other-workflow count is printed
+	// watches is, under --follow, each hook's watch of another machine's lease.
+	// A Watch is used by its hook's worker alone.
+	watches map[string]*hookstate.Watch
 }
 
 // errLeaseLost ends a hook's pass: its lease was taken over, so nothing more
@@ -471,16 +476,62 @@ func taskKey(it store.FeedItem) string {
 	return it.Task.ID
 }
 
+// waitLease takes hook name's lease for a command that runs once. It waits
+// only to watch another machine's old lease, after telling say so: until the
+// watch ends, the lease changes (a *hookstate.HeldError) or ctx ends.
+func waitLease(ctx context.Context, dir, name, machine string, say func(format string, args ...any)) (*hookstate.Lease, error) {
+	w := &hookstate.Watch{Now: lookNow}
+	var first *hookstate.Holder
+	for {
+		l, err := w.Acquire(dir, name, machine)
+		var held *hookstate.HeldError
+		if !errors.As(err, &held) || !held.Watched {
+			return l, err
+		}
+		if first == nil {
+			first = &held.Holder
+			say("%s: watching the lease of another machine for %d seconds (last heartbeat %s); it is taken over if it does not change",
+				name, int(hookstate.WatchFor.Seconds()), first.Beat.Format(time.RFC3339))
+		} else if !held.Holder.SameBeat(*first) {
+			return nil, held
+		}
+		if !lookSleep(ctx, followEvery) {
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// look looks once at hook name's lease, for --follow.
+func (d *deliverer) look(dir, name string) (*hookstate.Lease, error) {
+	d.mu.Lock()
+	w := d.watches[name]
+	if w == nil {
+		w = &hookstate.Watch{Now: lookNow}
+		if d.watches == nil {
+			d.watches = map[string]*hookstate.Watch{}
+		}
+		d.watches[name] = w
+	}
+	d.mu.Unlock()
+	return w.Acquire(dir, name, d.machine)
+}
+
 // lease takes hook name's lease unless this runner holds it already. It
-// returns false, after one warning, when a live runner holds it.
-func (d *deliverer) lease(dir, name string) (bool, error) {
+// returns false, after one warning, when another runner holds it.
+func (d *deliverer) lease(ctx context.Context, dir, name string) (bool, error) {
 	d.mu.Lock()
 	_, have := d.leases[name]
 	d.mu.Unlock()
 	if have {
 		return true, nil
 	}
-	l, err := hookstate.Acquire(dir, name, d.machine)
+	var l *hookstate.Lease
+	var err error
+	if d.following {
+		l, err = d.look(dir, name)
+	} else {
+		l, err = waitLease(ctx, dir, name, d.machine, d.logf)
+	}
 	var held *hookstate.HeldError
 	if errors.As(err, &held) {
 		d.mu.Lock()
@@ -509,7 +560,7 @@ func (d *deliverer) hook(ctx context.Context, i int) error {
 	name := d.wf.HookName(i)
 	h := d.wf.Hooks[i]
 	path := hookstate.Path(d.common, d.wf.Name, name)
-	if ok, err := d.lease(filepath.Dir(path), name); !ok || err != nil {
+	if ok, err := d.lease(ctx, filepath.Dir(path), name); !ok || err != nil {
 		return atStage("lease", err)
 	}
 	err := d.deliverHook(ctx, i, name, h, path)
