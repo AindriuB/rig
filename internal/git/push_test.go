@@ -96,7 +96,8 @@ func TestPushReasonChoosesSecrets(t *testing.T) {
 		want []string
 	}{
 		{"https://tok@h/r", []string{"tok"}},
-		{"http://git@h/r", []string{"git"}},
+		{"http://git@h/r", nil},
+		{"http://u:git@h/r", []string{"git", "u"}},
 		{"ssh://git@h/r", nil},
 		{"ssh://u:pw@h/r", []string{"pw"}},
 		{"http://u:pw@h/r", []string{"pw", "u"}},

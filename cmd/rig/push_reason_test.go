@@ -257,6 +257,7 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 		{"hook prints a pushurl", "user:" + fakeToken, "pushurl", `echo "$2"`},
 		{"hook prints a rewritten URL", "user:" + fakeToken, "insteadOf", `echo "$2" >&2`},
 		{"hook prints the password", "user:" + fakeToken, "url", "echo 'secret " + fakeToken + "' >&2"},
+		{"hook prints the password of the second push URL", "user:" + fakeToken, "second pushurl", "echo 'secret " + fakeToken + "' >&2"},
 		{"hook prints the decoded password", "user:not%2Da-real-token", "url", "echo 'secret " + fakeToken + "' >&2"},
 		{"hook prints the user name", fakeToken, "url", "echo 'user " + fakeToken + "' >&2"},
 		{"GIT_TRACE", "user:" + fakeToken, "url", "true"},
@@ -270,6 +271,9 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 				gitc(t, repo, "remote", "set-url", "origin", url)
 			case "pushurl":
 				gitc(t, repo, "config", "remote.origin.pushurl", url)
+			case "second pushurl":
+				gitc(t, repo, "config", "--add", "remote.origin.pushurl", filepath.ToSlash(remote))
+				gitc(t, repo, "config", "--add", "remote.origin.pushurl", url)
 			case "insteadOf":
 				gitc(t, repo, "remote", "set-url", "origin", "short:r")
 				gitc(t, repo, "config", "url."+url+".insteadOf", "short:r")
@@ -282,6 +286,20 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 				t.Errorf("the hook did not run: %q", got)
 			}
 		})
+	}
+}
+
+// git is a user name in both push URLs, beside a password in one.
+func TestPushReasonKeepsTheNameGit(t *testing.T) {
+	repo, remote := reasonRepo(t)
+	at := "@" + gitHTTP(t, remote) + "/" + filepath.Base(remote)
+	gitc(t, repo, "config", "--add", "remote.origin.pushurl", "http://git"+at)
+	gitc(t, repo, "config", "--add", "remote.origin.pushurl", "http://git:"+fakeToken+at)
+	writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push",
+		"echo 'run git fetch first' >&2\necho 'secret "+fakeToken+"' >&2\nexit 1")
+	got := pushFails(t, repo)
+	if !strings.Contains(got, "\n  run git fetch first\n") || strings.Contains(got, fakeToken) {
+		t.Errorf("got %q", got)
 	}
 }
 
@@ -306,6 +324,35 @@ func TestPushReasonOriginInUserConfig(t *testing.T) {
 		}
 		gitc(t, remote, "rev-parse", "task/07-foo")
 	})
+	// git takes an empty URL for the remote's name, so for a folder of that name.
+	for _, c := range []struct {
+		name, key string
+		folder    bool
+	}{
+		{"empty url", "url", false},
+		{"empty url beside a folder called origin", "url", true},
+		{"empty pushurl beside a folder called origin", "pushurl", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo, remote := reasonRepo(t)
+			gitc(t, repo, "remote", "remove", "origin")
+			userConfig(t)("remote.origin."+c.key, "")
+			target := remote
+			if c.folder {
+				target = filepath.Join(repo, "origin")
+				gitc(t, repo, "init", "-q", "--bare", target)
+			}
+			before := gitc(t, target, "for-each-ref")
+			r, pushed := pushTraced(t, repo)
+			const want = "rig push: refused: the remote origin has no URL; set one with \"git remote set-url origin <url>\"\n"
+			if r.code != 2 || r.errOut != want || r.out != "" || pushed {
+				t.Errorf("pushed=%v %+v", pushed, r)
+			}
+			if after := gitc(t, target, "for-each-ref"); after != before {
+				t.Errorf("something arrived: %q", after)
+			}
+		})
+	}
 	// The hook repeats the URL git uses and the bare secret.
 	for _, via := range []string{"url", "pushurl", "insteadOf", "pushInsteadOf"} {
 		t.Run(via+" with credentials", func(t *testing.T) {

@@ -384,9 +384,13 @@ func (r Repo) outsidePushURLs(ctx context.Context, remote string) ([]string, err
 	var urls []string
 	for _, l := range strings.Split(string(res.Stdout), "\n") {
 		name, u, _ := strings.Cut(strings.TrimSuffix(l, "\r"), "\t")
-		if u, ok := strings.CutSuffix(u, " (push)"); ok && name == remote {
+		if u, ok := strings.CutSuffix(u, " (push)"); ok && name == remote && u != "" {
 			urls = append(urls, u)
 		}
+	}
+	// git would take the name for a folder.
+	if len(urls) == 0 {
+		return nil, ErrNoURL
 	}
 	return urls, nil
 }
@@ -610,14 +614,9 @@ func secrets(urls []string) []string {
 		}
 		user, password := userAndPassword(rest)
 		web := strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
-		switch {
-		case password != "":
-			add(password, 1)
-			// git is in git's own messages, and no secret.
-			if web && user != "git" {
-				add(user, 1)
-			}
-		case web:
+		add(password, 1)
+		// The user name git is in git's own messages, and no secret.
+		if web && user != "git" {
 			add(user, 1)
 		}
 		// An unescaped "/" makes git read the rest of the password as a path.
