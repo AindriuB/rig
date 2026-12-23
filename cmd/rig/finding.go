@@ -240,6 +240,7 @@ func (a *app) findingAdd(ctx context.Context, args []string) int {
 			return a.fail("finding add", "the new finding is missing from the store")
 		}
 		out = all[i]
+		a.warnPaths(ctx, "finding add", w, fieldValues(w.wf.Findings.Fields, fieldArgs), false)
 	}
 	if *jsonOut {
 		return a.printJSON(findingAdded{Finding: out, Duplicate: dup != nil})
