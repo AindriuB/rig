@@ -606,7 +606,7 @@ func TestAuditE1ExactThenByteOrder(t *testing.T) {
 func TestAuditE2NestedWins(t *testing.T) {
 	e := newEnv(t)
 	e.global(t, `{"forge.host":"flat.example","forge":{"host":"nested.example"},
-		"repos":{"github.com/acme/rig":{"tracker.jira.api":"v2","tracker":{"jira.api":"v2","jira":{"api":"v3"}}}}}`)
+		"repos":{"github.com/acme/rig":{"tracker.jira.api":"v2","tracker.jira":{"api":"v2"},"tracker":{"jira.api":"v2","jira":{"api":"v3"}}}}}`)
 	e.local(t, `{"tracker.kind":"github","tracker":{"kind":"gitlab"}}`)
 	var l *Layers
 	for i := 0; i < 100; i++ {
