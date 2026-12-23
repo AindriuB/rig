@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -23,6 +24,7 @@ import (
 	"github.com/AindriuB/rig/internal/git"
 	"github.com/AindriuB/rig/internal/hookstate"
 	"github.com/AindriuB/rig/internal/proc"
+	"github.com/AindriuB/rig/internal/selfupdate"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/gitref"
 	"github.com/AindriuB/rig/internal/workflow"
@@ -1499,5 +1501,71 @@ func TestAuditC5DeliverSaysItPassedOverAnotherWorkflow(t *testing.T) {
 	}
 	if r = e.pass(); strings.Contains(r.errOut, "passed over") {
 		t.Fatalf("said it again for consumed events: %q", r.errOut)
+	}
+}
+
+func TestAuditC3SighupSkipsAutoUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGHUP")
+	}
+	// Keeps the test process alive, and undoes an inherited ignore.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGHUP)
+	defer signal.Stop(sig)
+	hup := func() {
+		t.Helper()
+		p, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = p.Signal(syscall.SIGHUP)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-sig
+	}
+
+	other, stopOther := runContext([]string{"status"})
+	defer stopOther()
+	hup()
+	time.Sleep(100 * time.Millisecond)
+	if other.Err() != nil {
+		t.Fatal("SIGHUP cancelled rig status")
+	}
+
+	e := newDeliverEnv(t, "")
+	cfg := filepath.Join(e.env["HOME"], config.Dir)
+	if err := os.MkdirAll(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "config.json"), []byte(`{"update":{"auto":"install"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var errOut bytes.Buffer
+	stderr := &syncWriter{w: &errOut}
+	updates := 0
+	a := &app{stdout: io.Discard, stderr: stderr, cwd: e.repo, now: tick(),
+		getenv:    func(k string) string { return e.env[k] },
+		exe:       func() (string, error) { return filepath.Join(e.env["HOME"], "rig"), nil },
+		stderrTTY: func() bool { return true },
+		autoRun:   func(context.Context, selfupdate.AutoOptions) { updates++ }}
+	a.store = a.openStore
+	args := []string{"hooks", "deliver", "--follow", "--repo", e.repo}
+	ctx, stop := runContext(args)
+	defer stop()
+	done := make(chan int, 1)
+	go func() { done <- a.runAndAutoUpdate(ctx, args) }()
+	waitFor(t, 20*time.Second, func() bool {
+		stderr.mu.Lock()
+		defer stderr.mu.Unlock()
+		return strings.Contains(errOut.String(), "waiting until interrupted")
+	}, "the runner to wait")
+	hup()
+	select {
+	case code := <-done:
+		if code != 0 || updates != 0 {
+			t.Fatalf("exit %d, update passes %d, want 0 and 0", code, updates)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("did not return on SIGHUP")
 	}
 }

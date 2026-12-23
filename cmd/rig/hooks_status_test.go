@@ -198,6 +198,16 @@ func TestHooksSkipLastEventOfLog(t *testing.T) {
 	}
 }
 
+// Skip must judge a lease from another machine by its heartbeat, not its pid.
+func TestAuditC4SkipRefusesAnotherMachinesLease(t *testing.T) {
+	e := newParkedEnv(t)
+	e.foreignLease(t, 10*time.Second, 1)
+	r := e.rig("hooks", "skip", "q", e.idsA[1])
+	if r.code != 1 || !strings.Contains(r.errOut, "stop that runner first") {
+		t.Fatalf("skip = %+v", r)
+	}
+}
+
 // AC3 / the runner race: skip refuses while a live runner holds the lease.
 func TestHooksSkipRefusesLiveRunner(t *testing.T) {
 	e := newParkedEnv(t)

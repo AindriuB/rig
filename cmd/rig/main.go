@@ -241,8 +241,19 @@ Setup:
       [--json]
 `
 
+// runContext is the context a command runs under: interrupt and SIGTERM cancel
+// it, and for hooks deliver so does SIGHUP, which also skips the update pass.
+func runContext(args []string) (context.Context, context.CancelFunc) {
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// Notify would undo nohup's ignore, so leave an ignored SIGHUP be.
+	if len(args) > 1 && args[0] == "hooks" && args[1] == "deliver" && !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return signal.NotifyContext(context.Background(), sigs...)
+}
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := runContext(os.Args[1:])
 	defer stop()
 	cwd, err := os.Getwd()
 	if err != nil {

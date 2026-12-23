@@ -6,13 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/AindriuB/rig/internal/claim"
@@ -89,13 +87,6 @@ func (a *app) hooksDeliver(ctx context.Context, args []string) int {
 	pos, err := fs.parse(args)
 	if err != nil || len(pos) > 0 || (*follow && *asJSON) {
 		return a.fail("hooks deliver", "%s", hooksDeliverUsage)
-	}
-	// A closed terminal must cancel the run, which ends the hook's process
-	// group. Notify would undo nohup's ignore, so leave an ignored SIGHUP be.
-	if !signal.Ignored(syscall.SIGHUP) {
-		var stopHup context.CancelFunc
-		ctx, stopHup = signal.NotifyContext(ctx, syscall.SIGHUP)
-		defer stopHup()
 	}
 	// The runner's own reads need no hooks, and it never runs inline hooks.
 	w, err := a.openWorkPlain(ctx, *repoFlag, true)
