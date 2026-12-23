@@ -199,6 +199,19 @@ func TestParentWarnSeenThenGone(t *testing.T) {
 		s.under("2", "")
 		e.gone(child)
 	})
+	t.Run("repeated link that also changes the snapshot", func(t *testing.T) {
+		e, s, child, _, _ := handEnv(t)
+		e.must("task", "parent", child, "none")
+		e.must("task", "unlink", child)
+		e.must("task", "link", child, "2")
+		s.under("2", "1")
+		is := s.issues["2"]
+		is.Rev = "r2b"
+		s.issues["2"] = is
+		e.must("task", "link", child, "2")
+		s.under("2", "")
+		e.gone(child)
+	})
 	t.Run("set by hand and found by refresh", func(t *testing.T) {
 		e, s, child, one, three := handEnv(t)
 		s.under("2", "1")
@@ -224,6 +237,36 @@ func (o *orphaned) Issue(ctx context.Context, k string) (tracker.Issue, error) {
 	is, err := o.Tracker.Issue(ctx, k)
 	is.Parent = nil
 	return is, err
+}
+
+// shown is a tracker whose issues are under parent, or under none, and have the
+// revision rev when it is set.
+type shown struct {
+	tracker.Tracker
+	parent, rev string
+}
+
+func (s *shown) Issue(ctx context.Context, k string) (tracker.Issue, error) {
+	is, err := s.Tracker.Issue(ctx, k)
+	is.Parent = nil
+	if s.parent != "" {
+		is.Parent = &tracker.IssueRef{Key: s.parent}
+	}
+	if s.rev != "" {
+		is.Rev = s.rev
+	}
+	return is, err
+}
+
+// A pending attach is advised even after the tracker showed the parent.
+func TestParentWarnPendingBeforeSeen(t *testing.T) {
+	e, epic, story := attachEnv(t)
+	e.fk.CreateAttachFailN = 2
+	e.pushJSON(t, 2, story)
+	e.tr = &shown{e.fk, e.linkOf(epic).Key, "new"}
+	e.refreshParent(story)
+	e.tr = &shown{e.fk, "", "new"}
+	e.oneWarning(story, []string{"rig tracker push " + story}, "rig task parent")
 }
 
 // The first refresh that finds a hand-set parent on the tracker records it.
@@ -261,6 +304,17 @@ func TestParentWarnRecordsFoundParent(t *testing.T) {
 		t.Fatalf("snapshot %+v, want %+v", sync, last)
 	}
 	e.noWarning(child)
+}
+
+// The parent alone is not recorded while the attach is pending, though the
+// tracker shows it with an unchanged revision.
+func TestParentWarnPendingRecordsNoParent(t *testing.T) {
+	e, epic, story := attachEnv(t)
+	e.fk.CreateAttachFailN = 2
+	e.pushJSON(t, 2, story)
+	e.refreshParent(story)
+	e.tr = &shown{Tracker: e.fk, parent: e.linkOf(epic).Key}
+	e.noWarning(story)
 }
 
 func TestParentWarnRecordsNothingWhenPendingOrPushed(t *testing.T) {
