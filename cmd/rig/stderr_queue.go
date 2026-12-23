@@ -12,7 +12,7 @@ import (
 )
 
 // followQueueLimit is how much --follow keeps for a stderr that takes nothing.
-const followQueueLimit = 1 << 20
+var followQueueLimit = 1 << 20
 
 // outputGrace is how long an ending run waits for output.
 var outputGrace = 2 * time.Second

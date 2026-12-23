@@ -2017,6 +2017,23 @@ func TestBlockedStderrOneShotPrintsInOrder(t *testing.T) {
 	}
 }
 
+// AC6 (task 149): --follow bounds its queue.
+func TestBlockedStderrFollowDropsPastItsLimit(t *testing.T) {
+	old := followQueueLimit
+	followQueueLimit = 1 // no message fits
+	t.Cleanup(func() { followQueueLimit = old })
+	e := newDeliverEnv(t, fromStart(queuedHook))
+	e.newTask("a")
+	e.fake.fn = func(call) error { return errors.New("boom") }
+	w := newBlockedWriter()
+	e.start(w, e.app(io.Discard, w), "hooks", "deliver", "--follow")
+	waitFor(t, 10*time.Second, func() bool { return len(e.fake.events()) == deliverAttempts }, "the failed attempts")
+	w.free()
+	waitFor(t, 10*time.Second, func() bool {
+		return strings.Contains(w.out.String(), "messages were dropped")
+	}, "the dropped line")
+}
+
 // goneRunner is hook a's program running until it is ended, while hook b's
 // fails and so logs.
 type goneRunner struct {
