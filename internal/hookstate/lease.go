@@ -23,8 +23,8 @@ type Holder struct {
 	Machine string `json:"machine,omitempty"`
 }
 
-// Stale is how old a heartbeat may be before its runner is not counted as
-// running.
+// Stale is how old a heartbeat may be before another machine's runner is not
+// counted as running. The no-runner warning applies it to this machine's too.
 const Stale = 2 * time.Minute
 
 // WatchFor is how long another machine's old lease must stay unchanged before
@@ -186,8 +186,9 @@ func (w *Watch) Acquire(dir, hook, machine string) (*Lease, error) {
 	return l, nil
 }
 
-// Touch rewrites the heartbeat time. It never affects staleness. It fails if
-// the lease is no longer this process's.
+// Touch rewrites the heartbeat time. The beat is what keeps the lease for
+// callers on other machines; it has no part in how this machine judges it. It
+// fails if the lease is no longer this process's.
 func (l *Lease) Touch() error {
 	unlock, err := lockFile(l.path + ".lock")
 	if err != nil {

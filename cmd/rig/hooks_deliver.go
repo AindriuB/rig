@@ -216,7 +216,7 @@ type deliverer struct {
 	mu      sync.Mutex // guards the maps and lists below it, and a.stderr
 	leases  map[string]*hookstate.Lease
 	lost    map[string]bool            // hooks whose takeover is already logged
-	heldBy  map[string]bool            // hooks a live runner holds, already warned about
+	heldBy  map[string]bool            // hooks another runner holds or may, already warned about
 	held    map[string]map[string]bool // per hook, the logs held back, already warned about
 	errSeen map[string]string          // per hook, the stage of the last error logged
 
@@ -517,7 +517,7 @@ func (d *deliverer) look(dir, name string) (*hookstate.Lease, error) {
 }
 
 // lease takes hook name's lease unless this runner holds it already. It
-// returns false, after one warning, when another runner holds it.
+// returns false, after one warning, when another runner holds it, or may.
 func (d *deliverer) lease(ctx context.Context, dir, name string) (bool, error) {
 	d.mu.Lock()
 	_, have := d.leases[name]
