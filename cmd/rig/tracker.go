@@ -584,28 +584,47 @@ func (a *app) planRefresh(t store.Task, issue tracker.Issue, values map[string]a
 	return p, nil
 }
 
-// parentFor is the id of the task t's issue's parent is linked to among
-// tasks, or "" with a warning when that parent would make a cycle. It reads
-// nothing but its arguments.
-func parentFor(t store.Task, tasks []store.Task) (string, string) {
+// parentFor is the id of the task that the issue parentKey is linked to
+// among tasks, as t's parent, or "" with a warning when that parent would
+// make a cycle. It reads nothing but its arguments.
+func parentFor(t store.Task, parentKey string, tasks []store.Task) (string, string) {
 	ext := t.External
-	pt, ok := store.Linked(&store.External{Kind: ext.Kind, Host: ext.Host, Project: ext.Project, Key: ext.ParentKey}, tasks)
+	pt, ok := store.Linked(&store.External{Kind: ext.Kind, Host: ext.Host, Project: ext.Project, Key: parentKey}, tasks)
 	if !ok {
 		return "", ""
 	}
 	if err := store.CheckParent(t.ID, pt.ID, tasks); err != nil {
-		return "", fmt.Sprintf("parent %s of %s is not linked: %v", ext.ParentKey, ext.Key, err)
+		return "", fmt.Sprintf("parent %s of %s is not linked: %v", parentKey, ext.Key, err)
 	}
 	return pt.ID, ""
 }
 
-// resolveParent links t to the task for its issue's parent, once that parent
+// parentCleared reports whether the latest parent event since the latest link
+// event is an empty one: the user cleared the parent, and it stays cleared.
+func parentCleared(log []store.Event) bool {
+	for i := len(log) - 1; i >= 0; i-- {
+		switch log[i].Kind {
+		case store.KindExternal:
+			return false
+		case store.KindParent:
+			var d store.ParentData
+			return json.Unmarshal(log[i].Data, &d) == nil && d.Task == ""
+		}
+	}
+	return false
+}
+
+// resolveParent links t to the task for the issue parentKey, once that parent
 // is in the store. A parent that would make a cycle is a warning, and no
-// parent is set. With dry it writes nothing. It adds "parent" to res.Changed
+// parent is set. A parent the user cleared is left alone. With dry it writes nothing. It adds "parent" to res.Changed
 // when the parent is, or would be, set.
-func (a *app) resolveParent(ctx context.Context, w *work, t store.Task, dry bool, res *refreshTask) error {
+func (a *app) resolveParent(ctx context.Context, w *work, t store.Task, parentKey string, dry bool, res *refreshTask) error {
 	ext := t.External
-	find := func(tasks []store.Task) (string, string) { return parentFor(t, tasks) }
+	log, err := w.st.Events(ctx, t.ID)
+	if err != nil || parentCleared(log) {
+		return err
+	}
+	find := func(tasks []store.Task) (string, string) { return parentFor(t, parentKey, tasks) }
 	tasks, err := w.st.Tasks(ctx, store.TaskFilter{})
 	if err != nil {
 		return err
@@ -619,8 +638,8 @@ func (a *app) resolveParent(ctx context.Context, w *work, t store.Task, dry bool
 	}
 	if !dry {
 		var applied bool
-		_, err = w.st.Update(ctx, t.ID, func(cur store.Task, _ []store.Finding) ([]store.Event, error) {
-			if cur.Parent != "" || cur.External == nil || cur.External.ParentKey != ext.ParentKey {
+		_, _, err = w.st.UpdateLog(ctx, t.ID, func(cur store.Task, _ []store.Finding, log []store.Event) ([]store.Event, error) {
+			if cur.Parent != "" || parentCleared(log) || cur.External == nil || cur.External.Kind != ext.Kind || !strings.EqualFold(cur.External.Key, ext.Key) {
 				return nil, nil
 			}
 			all, err := w.st.Tasks(ctx, store.TaskFilter{})
@@ -643,6 +662,61 @@ func (a *app) resolveParent(ctx context.Context, w *work, t store.Task, dry bool
 		}
 	}
 	res.Changed = append(res.Changed, "parent")
+	return nil
+}
+
+// refreshParent sets the issue's current parent on a task with none, and
+// otherwise reports a parent that no longer matches the issue's.
+func (a *app) refreshParent(ctx context.Context, w *work, tr tracker.Tracker, spec trackerSpec, t store.Task, issue tracker.Issue, dry bool, res *refreshTask) error {
+	if p := issue.Parent; p != nil {
+		if err := checkIssueKey("parent", p.Key); err != nil {
+			res.Warnings = append(res.Warnings, err.Error())
+			return nil
+		}
+	}
+	if t.Parent != "" {
+		return a.parentDrift(ctx, w, tr, spec, t, issue, res)
+	}
+	if issue.Parent == nil {
+		return nil
+	}
+	return a.resolveParent(ctx, w, t, issue.Parent.Key, dry, res)
+}
+
+// parentDrift warns when t's parent task is linked to the same tracker and the
+// issue is no longer under that task's issue. The parent is never moved.
+func (a *app) parentDrift(ctx context.Context, w *work, tr tracker.Tracker, spec trackerSpec, t store.Task, issue tracker.Issue, res *refreshTask) error {
+	tasks, err := w.st.Tasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(tasks, func(x store.Task) bool { return x.ID == t.Parent })
+	if i < 0 || tasks[i].External == nil || linkMismatch(tasks[i].External, spec) != "" {
+		return nil
+	}
+	pt := tasks[i]
+	under, to := "no parent", "none"
+	switch {
+	case issue.Parent != nil:
+		if strings.EqualFold(issue.Parent.Key, pt.External.Key) {
+			return nil
+		}
+		under, to = issue.Parent.Key, "<the task for "+issue.Parent.Key+">"
+		link := *t.External
+		link.Key = issue.Parent.Key
+		if nt, ok := store.Linked(&link, tasks); ok {
+			to = nt.Short
+		}
+	case issue.Foreign != "":
+		under = mdLine(issue.Foreign)
+	default:
+		// A tracker that cannot report parents says nothing by giving none.
+		if caps, err := tr.Capabilities(ctx); err == nil && !caps.Parent {
+			return nil
+		}
+	}
+	res.Warnings = append(res.Warnings, fmt.Sprintf("%s is now under %s, but the task's parent is %s (task %s); to move it run rig task parent %s %s",
+		t.External.Key, under, pt.External.Key, pt.Short, t.Short, to))
 	return nil
 }
 
@@ -717,11 +791,9 @@ func (a *app) refreshOne(ctx context.Context, w *work, tr tracker.Tracker, spec 
 			return res
 		}
 	}
-	if ext.ParentKey != "" && t.Parent == "" {
-		if err := a.resolveParent(ctx, w, t, dry, &res); err != nil {
-			res.Error = err.Error()
-			return res
-		}
+	if err := a.refreshParent(ctx, w, tr, spec, t, issue, dry, &res); err != nil {
+		res.Error = err.Error()
+		return res
 	}
 	res.Status = "unchanged"
 	if len(plan.changed) > 0 || len(res.Changed) > 0 {

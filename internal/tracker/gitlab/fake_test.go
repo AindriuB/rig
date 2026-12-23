@@ -33,6 +33,8 @@ type fakeIssue struct {
 	Parent    int64    `json:"parent_iid"`
 	// ParentEpic is the iid of a group epic that is this issue's parent.
 	ParentEpic int64 `json:"parent_epic"`
+	// ParentURL is the web URL of an epic's own parent epic.
+	ParentURL string `json:"parent_url"`
 }
 
 type fakeState struct {
@@ -318,12 +320,17 @@ func fakeGraphQL(st *fakeState, stdin string, out func(any) int) int {
 			if e.State == "closed" {
 				state = "CLOSED"
 			}
+			hierarchy := map[string]any{"type": "HIERARCHY", "children": map[string]any{"nodes": kids}}
+			if e.ParentURL != "" {
+				hierarchy["parent"] = map[string]any{"iid": e.ParentURL[strings.LastIndex(e.ParentURL, "/")+1:],
+					"webUrl": e.ParentURL, "workItemType": map[string]string{"name": "Epic"}}
+			}
 			nodes = append(nodes, map[string]any{"id": "gid://gitlab/WorkItem/e" + strconv.FormatInt(e.IID, 10),
 				"iid": strconv.FormatInt(e.IID, 10), "webUrl": e.WebURL, "title": e.Title, "state": state, "updatedAt": e.Updated,
 				"widgets": []any{
 					map[string]any{"type": "DESCRIPTION", "description": "epic body"},
 					map[string]any{"type": "LABELS", "labels": map[string]any{"nodes": lbls}},
-					map[string]any{"type": "HIERARCHY", "children": map[string]any{"nodes": kids}},
+					hierarchy,
 				}})
 		}
 		return out(map[string]any{"data": map[string]any{"group": map[string]any{"workItems": map[string]any{"nodes": nodes}}}})

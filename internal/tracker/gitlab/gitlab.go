@@ -481,9 +481,17 @@ func cutPrefixFold(s, prefix string) (string, bool) {
 	return s[len(prefix):], true
 }
 
-// family returns the parent and children of one issue. found is false when the
-// work item does not exist.
-func (t *Tracker) family(ctx context.Context, key string) (parent *tracker.IssueRef, children []tracker.IssueRef, found bool, err error) {
+// parentRef gives a parent as a ref, or else its web URL for Issue.Foreign.
+func (t *Tracker) parentRef(w workItemRef) (*tracker.IssueRef, string) {
+	if r, ok := t.workItem(w); ok {
+		return &r, ""
+	}
+	return nil, w.WebURL
+}
+
+// family returns the parent and children of one issue; foreign is the parent's
+// URL when it cannot be a ref. found is false when the work item does not exist.
+func (t *Tracker) family(ctx context.Context, key string) (parent *tracker.IssueRef, foreign string, children []tracker.IssueRef, found bool, err error) {
 	var data struct {
 		Project *struct {
 			WorkItems struct {
@@ -500,22 +508,20 @@ func (t *Tracker) family(ctx context.Context, key string) (parent *tracker.Issue
 		}
 	}
 	if err = t.projectBase(ctx); err != nil {
-		return nil, nil, false, err
+		return nil, "", nil, false, err
 	}
 	if _, err = t.groupPath(ctx); err != nil {
-		return nil, nil, false, err
+		return nil, "", nil, false, err
 	}
 	if err = t.graphql(ctx, hierarchyQuery, map[string]any{"path": t.project, "iid": key}, &data); err != nil {
-		return nil, nil, false, err
+		return nil, "", nil, false, err
 	}
 	if data.Project == nil || len(data.Project.WorkItems.Nodes) == 0 {
-		return nil, nil, false, nil
+		return nil, "", nil, false, nil
 	}
 	for _, w := range data.Project.WorkItems.Nodes[0].Widgets {
 		if w.Parent != nil {
-			if r, ok := t.workItem(*w.Parent); ok {
-				parent = &r
-			}
+			parent, foreign = t.parentRef(*w.Parent)
 		}
 		if w.Kids != nil {
 			for _, k := range w.Kids.Nodes {
@@ -525,7 +531,7 @@ func (t *Tracker) family(ctx context.Context, key string) (parent *tracker.Issue
 			}
 		}
 	}
-	return parent, children, true, nil
+	return parent, foreign, children, true, nil
 }
 
 // Issue returns one issue.
@@ -552,11 +558,11 @@ func (t *Tracker) Issue(ctx context.Context, key string) (tracker.Issue, error) 
 		return tracker.Issue{}, err
 	}
 	if h {
-		parent, _, _, err := t.family(ctx, key)
+		parent, foreign, _, _, err := t.family(ctx, key)
 		if err != nil {
 			return tracker.Issue{}, err
 		}
-		out.Parent = parent
+		out.Parent, out.Foreign = parent, foreign
 	}
 	return out, nil
 }
@@ -612,7 +618,7 @@ func (t *Tracker) Children(ctx context.Context, key string) ([]tracker.IssueRef,
 	if iid, epic, _ := parseKey(key); epic {
 		kids, found, err = t.epicChildren(ctx, iid)
 	} else {
-		_, kids, found, err = t.family(ctx, key)
+		_, _, kids, found, err = t.family(ctx, key)
 	}
 	if err != nil {
 		return nil, err
