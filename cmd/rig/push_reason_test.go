@@ -216,34 +216,28 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 	// The server turns the request down before any hook runs.
 	for _, c := range []struct {
 		name, url string
-		status    int // 0 drops the connection; -1 does so once the client sends its credential
-		verbose   bool
+		status    int // 0 drops the connection
 	}{
-		{"user name", "http://" + fakeToken + "@HOST/n.git", http.StatusUnauthorized, false},
-		{"query string", "http://HOST/n.git?private_token=" + fakeToken, http.StatusNotFound, false},
-		{"unparsable credential URL", "http://user:" + fakeToken + "@HOST/a%0a.git", http.StatusUnauthorized, false},
-		{"query value in curl's trace", "http://HOST/n.git?private_token=" + fakeToken, 0, true},
-		{"user beside a password in curl's trace", "http://" + fakeToken + ":x-oauth-basic@HOST/n.git", -1, true},
-		{"password with a slash", "http://user:abc/" + fakeToken + "@HOST/n.git", http.StatusNotFound, false},
-		{"URL nested in the path", "http://HOST/https://" + fakeToken + "@h.invalid/n.git", http.StatusNotFound, false},
+		{"user name", "http://" + fakeToken + "@HOST/n.git", http.StatusUnauthorized},
+		{"query string", "http://HOST/n.git?private_token=" + fakeToken, http.StatusNotFound},
+		{"query string, connection dropped", "http://HOST/n.git?private_token=" + fakeToken, 0},
+		{"@ inside the query", "http://HOST/n.git?email=a@b&t=" + fakeToken, http.StatusNotFound},
+		{"unparsable credential URL", "http://user:" + fakeToken + "@HOST/a%0a.git", http.StatusUnauthorized},
+		{"password with a slash", "http://user:abc/" + fakeToken + "@HOST/n.git", http.StatusNotFound},
+		{"password with a question mark", "http://user:abc?" + fakeToken + "@HOST/n.git", http.StatusNotFound},
+		{"password with a hash", "http://user:abc#" + fakeToken + "@HOST/n.git", http.StatusNotFound},
+		{"URL nested in the path", "http://HOST/https://" + fakeToken + "@h.invalid/n.git", http.StatusNotFound},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, _ := reasonRepo(t)
-			if c.verbose {
-				t.Setenv("GIT_CURL_VERBOSE", "1")
-			}
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				status := c.status
-				if status < 0 && r.Header.Get("Authorization") == "" {
-					status = http.StatusUnauthorized
-				}
-				if status <= 0 {
+				if c.status == 0 {
 					panic(http.ErrAbortHandler)
 				}
-				if status == http.StatusUnauthorized {
+				if c.status == http.StatusUnauthorized {
 					w.Header().Set("WWW-Authenticate", `Basic realm="t"`)
 				}
-				w.WriteHeader(status)
+				w.WriteHeader(c.status)
 			}))
 			t.Cleanup(s.Close)
 			gitc(t, repo, "remote", "set-url", "origin", strings.Replace(c.url, "HOST", strings.TrimPrefix(s.URL, "http://"), 1))
@@ -260,7 +254,6 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 		{"hook prints the password of the second push URL", "user:" + fakeToken, "second pushurl", "echo 'secret " + fakeToken + "' >&2"},
 		{"hook prints the decoded password", "user:not%2Da-real-token", "url", "echo 'secret " + fakeToken + "' >&2"},
 		{"hook prints the user name", fakeToken, "url", "echo 'user " + fakeToken + "' >&2"},
-		{"GIT_TRACE", "user:" + fakeToken, "url", "true"},
 		{"hook prints an Authorization header", "user:pass", "url", "echo 'Authorization: Basic " + fakeToken + "' >&2"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -279,9 +272,6 @@ func TestPushReasonHidesCredentials(t *testing.T) {
 				gitc(t, repo, "config", "url."+url+".insteadOf", "short:r")
 			}
 			writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push", c.hook+"\necho reached-the-hook >&2\nexit 1")
-			if c.name == "GIT_TRACE" {
-				t.Setenv("GIT_TRACE", "1")
-			}
 			if got := check(t, repo); !strings.Contains(got, "reached-the-hook") {
 				t.Errorf("the hook did not run: %q", got)
 			}
@@ -324,32 +314,43 @@ func TestPushReasonOriginInUserConfig(t *testing.T) {
 		}
 		gitc(t, remote, "rev-parse", "task/07-foo")
 	})
-	// git takes an empty URL for the remote's name, so for a folder of that name.
+	// git takes an empty URL, or the word origin, for a folder of that name.
 	for _, c := range []struct {
-		name, key string
-		folder    bool
+		name        string
+		user, local [][2]string // key and value of remote.origin
+		upstream    bool
 	}{
-		{"empty url", "url", false},
-		{"empty url beside a folder called origin", "url", true},
-		{"empty pushurl beside a folder called origin", "pushurl", true},
+		{name: "empty url", user: [][2]string{{"url", ""}}},
+		{name: "empty pushurl", user: [][2]string{{"pushurl", ""}}},
+		{name: "empty url beside another remote", user: [][2]string{{"url", ""}}, upstream: true},
+		{name: "url origin", user: [][2]string{{"url", "origin"}}},
+		{name: "pushurl origin beside a url", user: [][2]string{{"url", "REMOTE"}, {"pushurl", "origin"}}},
+		{name: "url origin twice", local: [][2]string{{"url", "origin"}, {"url", "origin"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, remote := reasonRepo(t)
 			gitc(t, repo, "remote", "remove", "origin")
-			userConfig(t)("remote.origin."+c.key, "")
-			target := remote
-			if c.folder {
-				target = filepath.Join(repo, "origin")
-				gitc(t, repo, "init", "-q", "--bare", target)
+			set := userConfig(t)
+			for _, kv := range c.user {
+				set("remote.origin."+kv[0], strings.Replace(kv[1], "REMOTE", filepath.ToSlash(remote), 1))
 			}
-			before := gitc(t, target, "for-each-ref")
+			for _, kv := range c.local {
+				gitc(t, repo, "config", "--add", "remote.origin."+kv[0], kv[1])
+			}
+			if c.upstream {
+				gitc(t, repo, "remote", "add", "upstream", remote)
+			}
+			folder := filepath.Join(repo, "origin")
+			gitc(t, repo, "init", "-q", "--bare", folder)
 			r, pushed := pushTraced(t, repo)
 			const want = "rig push: refused: the remote origin has no URL; set one with \"git remote set-url origin <url>\"\n"
 			if r.code != 2 || r.errOut != want || r.out != "" || pushed {
 				t.Errorf("pushed=%v %+v", pushed, r)
 			}
-			if after := gitc(t, target, "for-each-ref"); after != before {
-				t.Errorf("something arrived: %q", after)
+			for _, target := range []string{folder, remote} {
+				if refs := gitc(t, target, "for-each-ref", "refs/heads/task"); refs != "" {
+					t.Errorf("something arrived: %q", refs)
+				}
 			}
 		})
 	}
@@ -374,4 +375,39 @@ func TestPushReasonOriginInUserConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// git's tracing would print addresses and headers beside the reason.
+func TestPushReasonNoTrace(t *testing.T) {
+	const want = "rig push: task/07-foo: push rejected: reached-the-hook\n"
+	failing := func(t *testing.T) string {
+		repo, remote := reasonRepo(t)
+		gitc(t, repo, "remote", "set-url", "origin", "http://"+gitHTTP(t, remote)+"/"+filepath.Base(remote))
+		writeHook(t, filepath.Join(repo, ".git", "hooks"), "pre-push", "echo reached-the-hook >&2\nexit 1")
+		return repo
+	}
+	for _, name := range []string{"GIT_TRACE", "GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_TRACE2", "trace2.normalTarget"} {
+		t.Run(name, func(t *testing.T) {
+			repo := failing(t)
+			if strings.HasPrefix(name, "GIT_") {
+				t.Setenv(name, "1")
+			} else {
+				userConfig(t)(name, "1")
+			}
+			if got := pushFails(t, repo); got != want {
+				t.Errorf("got %q", got)
+			}
+		})
+	}
+	t.Run("GIT_TRACE to a file", func(t *testing.T) {
+		repo := failing(t)
+		file := filepath.Join(t.TempDir(), "trace")
+		t.Setenv("GIT_TRACE", file)
+		if got := pushFails(t, repo); got != want {
+			t.Errorf("got %q", got)
+		}
+		if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), "--no-follow-tags") {
+			t.Errorf("no trace of the push: %v", err)
+		}
+	})
 }

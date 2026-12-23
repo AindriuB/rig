@@ -37,6 +37,10 @@ const (
 var env = []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0"}
 
 func (r Repo) run(ctx context.Context, timeout time.Duration, args ...string) (proc.Result, error) {
+	return r.runWith(ctx, proc.Options{Env: env, Timeout: timeout}, args...)
+}
+
+func (r Repo) runWith(ctx context.Context, o proc.Options, args ...string) (proc.Result, error) {
 	full := args
 	switch {
 	case r.GitDir != "":
@@ -44,7 +48,7 @@ func (r Repo) run(ctx context.Context, timeout time.Duration, args ...string) (p
 	case r.Dir != "":
 		full = append([]string{"-C", r.Dir}, args...)
 	}
-	return proc.Run(ctx, proc.Options{Env: env, Timeout: timeout}, "git", full...)
+	return proc.Run(ctx, o, "git", full...)
 }
 
 func (r Repo) out(ctx context.Context, args ...string) (string, error) {
@@ -344,8 +348,7 @@ var (
 	ErrNoURL    = errors.New("remote has no URL")
 )
 
-// PushURLs is where `git push <remote>` would send. git answers with the
-// remote's name when there is no URL, so a URL spelled that way counts as none.
+// PushURLs is where `git push <remote>` would send.
 func (r Repo) PushURLs(ctx context.Context, remote string) ([]string, error) {
 	res, err := r.run(ctx, queryTimeout, "remote", "get-url", "--push", "--all", "--", remote)
 	var ee *proc.ExitError
@@ -355,11 +358,19 @@ func (r Repo) PushURLs(ctx context.Context, remote string) ([]string, error) {
 	if err != nil {
 		return nil, cannotRead(remote, res, err)
 	}
-	urls := strings.Split(strings.TrimRight(string(res.Stdout), "\r\n"), "\n")
+	// One newline only: an empty last address has to stay.
+	urls := strings.Split(strings.TrimSuffix(string(res.Stdout), "\n"), "\n")
 	for i := range urls {
 		urls[i] = strings.TrimSuffix(urls[i], "\r")
 	}
-	if len(urls) == 1 && (urls[0] == remote || urls[0] == "") {
+	return pushable(remote, urls)
+}
+
+// pushable refuses a remote with no address, or with one git would take for a
+// folder: an empty one, or the remote's name, which git also answers for none.
+func pushable(remote string, urls []string) ([]string, error) {
+	noURL := func(u string) bool { return u == "" || u == remote }
+	if len(urls) == 0 || slices.ContainsFunc(urls, noURL) {
 		return nil, ErrNoURL
 	}
 	return urls, nil
@@ -384,15 +395,11 @@ func (r Repo) outsidePushURLs(ctx context.Context, remote string) ([]string, err
 	var urls []string
 	for _, l := range strings.Split(string(res.Stdout), "\n") {
 		name, u, _ := strings.Cut(strings.TrimSuffix(l, "\r"), "\t")
-		if u, ok := strings.CutSuffix(u, " (push)"); ok && name == remote && u != "" {
+		if u, ok := strings.CutSuffix(u, " (push)"); ok && name == remote {
 			urls = append(urls, u)
 		}
 	}
-	// git would take the name for a folder.
-	if len(urls) == 0 {
-		return nil, ErrNoURL
-	}
-	return urls, nil
+	return pushable(remote, urls)
 }
 
 func cannotRead(remote string, res proc.Result, err error) error {
@@ -422,13 +429,41 @@ func (r Repo) Push(ctx context.Context, remote, branch string, urls ...string) e
 	}
 	ref := "refs/heads/" + branch
 	args := []string{"push", "--no-follow-tags", "--set-upstream", "--", remote, ref + ":" + ref}
-	res, err := r.run(ctx, pushTimeout, args...)
+	res, err := r.runWith(ctx, untraced(pushTimeout), args...)
 	if err == nil {
 		return nil
 	}
 	// Some versions of git leave a pre-push hook's stdout on stdout.
 	out := append(append(res.Stdout, '\n'), res.Stderr...)
 	return pushError(out, err, urls)
+}
+
+// traceVars are git's variables that name a trace target.
+var traceVars = []string{
+	"GIT_TRACE", "GIT_TRACE_CURL", "GIT_TRACE_FSMONITOR", "GIT_TRACE_PACK_ACCESS", "GIT_TRACE_PACKET",
+	"GIT_TRACE_PACKFILE", "GIT_TRACE_PERFORMANCE", "GIT_TRACE_REFS", "GIT_TRACE_SETUP", "GIT_TRACE_SHALLOW",
+	"GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF",
+}
+
+// untraced turns git's tracing off wherever it would print to standard error,
+// with addresses and headers. A trace sent to a file or a socket stays.
+func untraced(timeout time.Duration) proc.Options {
+	o := proc.Options{Env: slices.Clone(env), Timeout: timeout}
+	for _, name := range traceVars {
+		// "0" also overrides a trace2.*Target of the user's or system's config.
+		if v := os.Getenv(name); !filepath.IsAbs(v) && !strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "af_unix:") {
+			o.Env = append(o.Env, name+"=0")
+		}
+	}
+	// Set to anything, even "0", GIT_CURL_VERBOSE traces: it must not be passed on.
+	if _, ok := os.LookupEnv("GIT_CURL_VERBOSE"); ok {
+		for _, kv := range os.Environ() {
+			if name, _, _ := strings.Cut(kv, "="); !strings.EqualFold(name, "GIT_CURL_VERBOSE") {
+				o.EnvAllow = append(o.EnvAllow, name)
+			}
+		}
+	}
+	return o
 }
 
 // pushError words a failed push from what git wrote.
@@ -527,8 +562,8 @@ type hidden struct {
 	with     string
 }
 
-// redact removes credentials from text: the userinfo and query of every URL,
-// Authorization header values, and the secrets of urls wherever they stand.
+// redact removes credentials from text: in every URL all up to the last "@" and
+// all after the first "?", Authorization header values, and the secrets of urls.
 // All are found in the text as given and replaced in one pass.
 func redact(text string, urls []string) string {
 	var spans []hidden
@@ -538,11 +573,7 @@ func redact(text string, urls []string) string {
 		if i := strings.IndexAny(word, " \t\n\f\r"); i >= 0 {
 			word = word[:i]
 		}
-		authority := word
-		if i := strings.IndexAny(word, "/?#"); i >= 0 {
-			authority = word[:i]
-		}
-		if at := strings.LastIndex(authority, "@"); at >= 0 {
+		if at := strings.LastIndex(word, "@"); at >= 0 {
 			spans = append(spans, hidden{start, start + at + 1, ""})
 		}
 		if q := strings.Index(word, "?"); q >= 0 {
@@ -588,12 +619,12 @@ func replace(text string, spans []hidden) string {
 	return b.String()
 }
 
-// minQueryValue is the length below which a query value is too likely to be an
-// ordinary word to hide outside its URL.
-const minQueryValue = 4
+// minSecret is the length below which anything but a whole password is too
+// likely to be an ordinary word to hide outside its URL.
+const minSecret = 4
 
 // secrets are the strings of urls to hide wherever they stand, each as written
-// and percent-decoded.
+// and percent-decoded. All before the last "@" is the userinfo.
 func secrets(urls []string) []string {
 	var found []string
 	add := func(s string, shortest int) {
@@ -607,56 +638,40 @@ func secrets(urls []string) []string {
 			}
 		}
 	}
+	// git may read one of these alone, as a host, a port or a path.
+	separator := func(r rune) bool { return strings.ContainsRune("/?#", r) }
 	for _, u := range urls {
 		scheme, rest, ok := strings.Cut(u, "://")
 		if !ok {
 			continue
 		}
-		user, password := userAndPassword(rest)
-		web := strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
+		var user, password string
+		if at := strings.LastIndex(rest, "@"); at >= 0 {
+			user, password, _ = strings.Cut(rest[:at], ":")
+		}
 		add(password, 1)
-		// The user name git is in git's own messages, and no secret.
-		if web && user != "git" {
-			add(user, 1)
+		values := []string{password}
+		if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+			values = append(values, user)
 		}
-		// An unescaped "/" makes git read the rest of the password as a path.
-		if _, after, ok := strings.Cut(password, "/"); ok {
-			add(after, 1)
-		}
-		rest, _, _ = strings.Cut(rest, "#")
 		if _, query, ok := strings.Cut(rest, "?"); ok {
 			if !strings.Contains(query, "=") {
-				add(query, minQueryValue)
-				continue
+				values = append(values, query)
 			}
 			for _, part := range strings.Split(query, "&") {
 				if _, value, ok := strings.Cut(part, "="); ok {
-					add(value, minQueryValue)
+					values = append(values, value)
 				}
+			}
+		}
+		for _, v := range values {
+			add(v, minSecret)
+			for _, part := range strings.FieldsFunc(v, separator) {
+				add(part, minSecret)
 			}
 		}
 	}
 	return found
-}
-
-// userAndPassword splits the userinfo of a URL, given what follows "://". A
-// password with an unescaped "/" runs to the last "@" before "?" or "#".
-func userAndPassword(rest string) (user, password string) {
-	if i := strings.IndexAny(rest, "?#"); i >= 0 {
-		rest = rest[:i]
-	}
-	authority, path, _ := strings.Cut(rest, "/")
-	at := strings.LastIndex(authority, "@")
-	switch {
-	case at >= 0:
-		rest = authority
-	case strings.Contains(authority, ":") && strings.Contains(path, "@"):
-		at = strings.LastIndex(rest, "@")
-	default:
-		return "", ""
-	}
-	user, password, _ = strings.Cut(rest[:at], ":")
-	return user, password
 }
 
 // UnlandedCount is the number of commits reachable from tip but not from ref.
