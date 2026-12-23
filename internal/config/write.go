@@ -58,6 +58,7 @@ func (l *Layers) Unset(scope, key string) error {
 // write sets key to value in scope's file, or removes it when value is nil.
 func (l *Layers) write(scope, key string, value any) error {
 	var path string
+	var name string // the repos section written, at repo scope
 	var section func(raw map[string]any) map[string]any
 	switch scope {
 	case ScopeGlobal:
@@ -77,10 +78,11 @@ func (l *Layers) write(scope, key string, value any) error {
 				repos = map[string]any{}
 				raw["repos"] = repos
 			}
-			s, ok := repos[l.repoKey].(map[string]any)
+			name, _ = matchSection(repos, l.repoKey)
+			s, ok := repos[name].(map[string]any)
 			if !ok {
 				s = map[string]any{}
-				repos[l.repoKey] = s
+				repos[name] = s
 			}
 			return s
 		}
@@ -101,9 +103,11 @@ func (l *Layers) write(scope, key string, value any) error {
 	if err != nil {
 		return err
 	}
-	changed := setNested(section(raw), splitKey(key), value)
+	target := section(raw)
+	changed := dropFlat(target, splitKey(key), false)
+	changed = setNested(target, splitKey(key), value) || changed
 	if scope == ScopeRepo {
-		pruneRepos(raw, l.repoKey)
+		pruneRepos(raw, name)
 	}
 	if !changed {
 		return nil
@@ -155,6 +159,28 @@ func setNested(m map[string]any, parts []string, value any) bool {
 	changed := setNested(sub, parts[1:], value)
 	if len(sub) == 0 {
 		delete(m, parts[0])
+	}
+	return changed
+}
+
+// dropFlat removes every spelling of parts in m that joins two or more of them
+// into one name, such as "a.b", pruning objects it empties. joined says a name
+// above m did. The nested spelling is setNested's. It reports whether m changed.
+func dropFlat(m map[string]any, parts []string, joined bool) bool {
+	changed := false
+	for i := 1; i <= len(parts); i++ {
+		head := strings.Join(parts[:i], ".")
+		if i == len(parts) {
+			if _, had := m[head]; had && (joined || i > 1) {
+				delete(m, head)
+				changed = true
+			}
+		} else if sub, ok := m[head].(map[string]any); ok && dropFlat(sub, parts[i:], joined || i > 1) {
+			changed = true
+			if len(sub) == 0 {
+				delete(m, head)
+			}
+		}
 	}
 	return changed
 }

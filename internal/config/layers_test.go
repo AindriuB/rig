@@ -563,10 +563,10 @@ func openRemote(t *testing.T, e env, remote string) *Layers {
 
 func TestAuditE1SectionFoundInAnyCase(t *testing.T) {
 	e := newEnv(t)
-	e.global(t, `{"repos":{"github.com/acme/rig":{"push":{"prefixes":["x/"]},"workflow":"wf","tracker":{"kind":"github"}}}}`)
+	e.global(t, `{"repos":{"github.com/acme/rig":{"push":{"prefixes":["x"]},"workflow":"wf","tracker":{"kind":"github"}}}}`)
 	l := openRemote(t, e, mixedRemote)
 	for key, want := range map[string]any{
-		KeyPushPrefixes: []string{"x/"}, KeyWorkflow: "wf", KeyTrackerKind: "github",
+		KeyPushPrefixes: []string{"x"}, KeyWorkflow: "wf", KeyTrackerKind: "github",
 	} {
 		if v, _ := l.Get(key); v.Scope != ScopeRepo || !reflect.DeepEqual(v.Value, want) {
 			t.Errorf("Get(%s) = %+v", key, v)

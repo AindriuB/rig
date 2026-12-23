@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,14 +105,24 @@ func Open(o Options) (*Layers, error) {
 			return nil, err
 		}
 		delete(raw, "repos")
-		if l.global, _, err = flattenFile(l.globalPath, raw, nil); err != nil {
+		var twice []string
+		if l.global, _, twice, err = flattenFile(l.globalPath, raw, nil); err != nil {
 			return nil, err
 		}
-		if section, ok := repos[l.repoKey]; ok && l.repoKey != "" {
-			where := fmt.Sprintf("%s repos[%q]", l.globalPath, l.repoKey)
-			if l.repo, _, err = flattenFile(where, section, nil); err != nil {
+		l.warnTwice(l.globalPath, twice)
+		name, alike := matchSection(repos, l.repoKey)
+		if len(alike) > 1 {
+			l.warnings = append(l.warnings, fmt.Sprintf(
+				"%s: repos has sections %s that differ only in case; %q is used",
+				l.globalPath, quoteAll(alike), name))
+		}
+		if section, ok := repos[name]; ok {
+			where := fmt.Sprintf("%s repos[%q]", l.globalPath, name)
+			var twice []string
+			if l.repo, _, twice, err = flattenFile(where, section, nil); err != nil {
 				return nil, err
 			}
+			l.warnTwice(where, twice)
 		}
 	}
 
@@ -121,10 +132,11 @@ func Open(o Options) (*Layers, error) {
 		if err != nil {
 			return nil, err
 		}
-		var ignored []string
-		if l.local, ignored, err = flattenFile(l.localPath, raw, globalOnly); err != nil {
+		var ignored, twice []string
+		if l.local, ignored, twice, err = flattenFile(l.localPath, raw, globalOnly); err != nil {
 			return nil, err
 		}
+		l.warnTwice(l.localPath, twice)
 		for _, k := range ignored {
 			l.warnings = append(l.warnings, fmt.Sprintf(
 				"%s: %s is read only from the global file; ignored here", l.localPath, k))
@@ -148,6 +160,40 @@ func Open(o Options) (*Layers, error) {
 		}
 	}
 	return l, nil
+}
+
+func (l *Layers) warnTwice(where string, keys []string) {
+	for _, k := range keys {
+		l.warnings = append(l.warnings, fmt.Sprintf(
+			"%s: %s is written more than once; a nested value wins over a flat one", where, k))
+	}
+}
+
+// matchSection returns the name of the section for key: key itself when there
+// is one, else the first in byte order that differs from it only in case, else
+// key. alike lists every such name when there was no exact one.
+func matchSection[T any](repos map[string]T, key string) (name string, alike []string) {
+	if _, ok := repos[key]; ok || key == "" {
+		return key, nil
+	}
+	for k := range repos {
+		if strings.EqualFold(k, key) {
+			alike = append(alike, k)
+		}
+	}
+	if len(alike) == 0 {
+		return key, nil
+	}
+	slices.Sort(alike)
+	return alike[0], alike
+}
+
+func quoteAll(names []string) string {
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = fmt.Sprintf("%q", n)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // RepoKey is this repository's key in the global file, "" if it has none.
@@ -358,13 +404,17 @@ func reposOf(path string, raw map[string]any) (map[string]map[string]any, error)
 }
 
 // flattenFile turns nested objects into dotted keys and checks each key and
-// value. Keys in ignore are dropped unchecked and returned, sorted.
-func flattenFile(where string, raw map[string]any, ignore []string) (map[string]any, []string, error) {
-	out := map[string]any{}
-	var ignored []string
-	var walk func(prefix string, m map[string]any) error
-	walk = func(prefix string, m map[string]any) error {
-		for k, v := range m {
+// value. Keys in ignore are dropped unchecked and returned, sorted. A key
+// written both nested and flat ("a.b") takes the nested value and is returned
+// in twice, sorted.
+func flattenFile(where string, raw map[string]any, ignore []string) (out map[string]any, ignored, twice []string, err error) {
+	out = map[string]any{}
+	var walk func(prefix string, flat bool, m map[string]any) error
+	walk = func(prefix string, flat bool, m map[string]any) error {
+		// Sorted, so which of two flat spellings wins does not change by run.
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			v := m[k]
+			flat := flat || strings.Contains(k, ".")
 			key := k
 			if prefix != "" {
 				key = prefix + "." + k
@@ -374,7 +424,7 @@ func flattenFile(where string, raw map[string]any, ignore []string) (map[string]
 				continue
 			}
 			if sub, ok := v.(map[string]any); ok {
-				if err := walk(key, sub); err != nil {
+				if err := walk(key, flat, sub); err != nil {
 					return err
 				}
 				continue
@@ -386,15 +436,22 @@ func flattenFile(where string, raw map[string]any, ignore []string) (map[string]
 			if err != nil {
 				return fmt.Errorf("%s: %w", where, err)
 			}
+			if _, seen := out[key]; seen {
+				twice = append(twice, key)
+				if flat {
+					continue
+				}
+			}
 			out[key] = val
 		}
 		return nil
 	}
-	if err := walk("", raw); err != nil {
-		return nil, nil, err
+	if err := walk("", false, raw); err != nil {
+		return nil, nil, nil, err
 	}
 	slices.Sort(ignored)
-	return out, ignored, nil
+	slices.Sort(twice)
+	return out, ignored, slices.Compact(twice), nil
 }
 
 // splitKey splits a dotted key into its nested object path.
