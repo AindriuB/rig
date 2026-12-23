@@ -129,9 +129,7 @@ func (t *Tracker) epicIssue(ctx context.Context, key, iid string) (tracker.Issue
 	out := tracker.Issue{Key: key, URL: e.WebURL, Title: e.Title, Description: e.Description,
 		Labels: e.Labels, Type: "epic", Status: e.State, Rev: e.UpdatedAt}
 	if e.Parent != nil {
-		if r, ok := t.workItem(*e.Parent); ok {
-			out.Parent = &r
-		}
+		out.Parent, out.Foreign = t.parentRef(*e.Parent)
 	}
 	return out, nil
 }
