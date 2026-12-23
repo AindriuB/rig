@@ -407,9 +407,9 @@ func message(events []store.Event, short string) string {
 }
 
 // CreateTask starts a new task log at refs/rig/tasks/<ULID>. Its short id
-// avoids every short id already in the store. It refuses a second task for one
-// external issue (ErrLinked) under the store lock, so that check is
-// best-effort across a stale-lock break; see lock.
+// and slug avoid every name a task already has (see store.PrepareCreate). It
+// refuses a second task for one external issue (ErrLinked). Those checks run
+// under the store lock, so they are best-effort across a stale-lock break; see lock.
 func (s *Store) CreateTask(ctx context.Context, n store.NewTask) (store.Task, error) {
 	t, _, err := s.CreateTaskEvent(ctx, n)
 	return t, err
@@ -432,7 +432,7 @@ func (s *Store) CreateTaskEvent(ctx context.Context, n store.NewTask) (store.Tas
 	if s.opts.Once != "" {
 		// Damaged logs too: a retried create must not make a second task.
 		for _, l := range slices.Concat(logs, damaged) {
-			if len(l.events) > 0 && store.HasOnce(l.events[:1], s.opts.Once) {
+			if store.CreatedOnce(l.events, s.opts.Once) {
 				return store.Task{}, store.Event{}, store.ErrRepeat
 			}
 		}
@@ -446,11 +446,7 @@ func (s *Store) CreateTaskEvent(ctx context.Context, n store.NewTask) (store.Tas
 			return store.Task{}, store.Event{}, err
 		}
 	}
-	shorts := make(map[string]bool, len(tasks))
-	for _, t := range tasks {
-		shorts[t.Short] = true
-	}
-	e, err := s.opts.Created(n, func(sh string) bool { return shorts[sh] })
+	e, err := s.opts.Created(n, store.Taken(tasks))
 	if err != nil {
 		return store.Task{}, store.Event{}, err
 	}

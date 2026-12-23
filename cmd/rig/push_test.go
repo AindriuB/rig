@@ -509,6 +509,18 @@ func TestPushDoesNotMatchAnExternalKey(t *testing.T) {
 	gitc(t, remote, "rev-parse", "task/69-x")
 }
 
+// sharedSlug lists every task under the slug x, as two tasks an older rig gave
+// one slug would be; this rig's CreateTask no longer makes such a pair.
+type sharedSlug struct{ store.Store }
+
+func (s sharedSlug) Tasks(ctx context.Context, f store.TaskFilter) ([]store.Task, error) {
+	tasks, err := s.Store.Tasks(ctx, f)
+	for i := range tasks {
+		tasks[i].Slug = "x"
+	}
+	return tasks, err
+}
+
 func TestPushAmbiguousSlugFallsBackToTheExactTaskFile(t *testing.T) {
 	for _, withFile := range []bool{true, false} {
 		repo, remote := newRepo(t)
@@ -519,8 +531,8 @@ func TestPushAmbiguousSlugFallsBackToTheExactTaskFile(t *testing.T) {
 			gitc(t, repo, "commit", "-q", "-m", "task file")
 		}
 		st := memstore.New(store.Options{})
-		for _, title := range []string{"A", "B"} {
-			if _, err := st.CreateTask(ctx, store.NewTask{Slug: "x", Title: title, Initial: "open", Workflow: store.WorkflowRef{Name: "t", Version: 1}}); err != nil {
+		for _, slug := range []string{"x", "y"} {
+			if _, err := st.CreateTask(ctx, store.NewTask{Slug: slug, Title: "T", Initial: "open", Workflow: store.WorkflowRef{Name: "t", Version: 1}}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -533,7 +545,7 @@ func TestPushAmbiguousSlugFallsBackToTheExactTaskFile(t *testing.T) {
 				}
 				return ""
 			},
-			store: func(context.Context, string) (store.Store, error) { return st, nil }}
+			store: func(context.Context, string) (store.Store, error) { return sharedSlug{st}, nil }}
 		code := a.run(ctx, []string{"push", "x"})
 		if withFile {
 			if code != 0 || out.String() != "pushed task/x to origin\n" {

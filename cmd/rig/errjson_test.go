@@ -11,6 +11,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/errcode"
 	"github.com/AindriuB/rig/internal/forge"
+	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
@@ -41,7 +42,10 @@ func TestJSONErrorDocument(t *testing.T) {
 	e := newTaskEnv(t)
 	e.newTask("r")
 	e.newTask("same")
-	e.newTask("same")
+	if _, err := e.st.CreateTask(ctx, store.NewTask{Slug: "keyed", Title: "K", Workflow: store.WorkflowRef{Name: "tw", Version: 3}, Initial: "open",
+		External: &store.External{Kind: "jira", Key: "same"}}); err != nil {
+		t.Fatal(err)
+	}
 	bad := filepath.Join(t.TempDir(), "bad.json")
 	if err := os.WriteFile(bad, []byte(`{"name":"bad","version":1,"initial":"nowhere","states":{"a":{}}}`), 0o644); err != nil {
 		t.Fatal(err)

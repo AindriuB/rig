@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -864,5 +865,110 @@ func TestAuditD2RelinkReportsReplaced(t *testing.T) {
 	}
 	if len(v.Replaced) != 1 || v.Replaced[0].Field != "title" || v.Replaced[0].Lost != "my own title" || !strings.Contains(e.err.String(), "title") {
 		t.Fatalf("replaced %+v, stderr %q", v.Replaced, e.err.String())
+	}
+}
+
+func TestAuditB4TaskNewFromRefusesTakenSlug(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Twelve"), issue("AB-9", "Nine")}, nil)
+	mine := e.mkTask("mine")
+	before := gitc(t, e.repo, "for-each-ref", "refs/rig/")
+	if code := e.run("task", "new", "--from", "12", "--slug", "mine"); code != 2 || !strings.Contains(e.err.String(), mine.Short) {
+		t.Fatalf("taken slug: exit %d, stderr %q", code, e.err.String())
+	}
+	if got := gitc(t, e.repo, "for-each-ref", "refs/rig/"); got != before {
+		t.Fatalf("a refused intake wrote:\n%s", got)
+	}
+
+	// A retry of a successful intake, with the same --slug, is not refused.
+	var first, again workflow.TaskView
+	for _, v := range []*workflow.TaskView{&first, &again} {
+		if code := e.json(v, "task", "new", "--from", "AB-9", "--slug", "nine"); code != 0 {
+			t.Fatalf("exit %d: %s", code, e.err.String())
+		}
+	}
+	if first.ID != again.ID {
+		t.Fatalf("retry made %s after %s", again.ID, first.ID)
+	}
+	// An issue key names its task, in any case.
+	if code := e.run("task", "new", "--slug", "ab-9", "--title", "t"); code != 2 || !strings.Contains(e.err.String(), first.Short) {
+		t.Fatalf("issue key: exit %d, stderr %q", code, e.err.String())
+	}
+}
+
+func TestAuditA6TaskNewFromSlugMayNotStartWithDash(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Twelve")}, nil)
+	for _, args := range [][]string{{"--slug", "-x"}, {"--slug=-x"}, {"--slug", "-"}} {
+		code := e.run(append([]string{"task", "new", "--from", "12"}, args...)...)
+		if code != 2 || !strings.Contains(e.err.String(), "must not start with -") {
+			t.Errorf("%v: exit %d, stderr %q", args, code, e.err.String())
+		}
+	}
+}
+
+func TestAuditB4DerivedSlugGetsASuffix(t *testing.T) {
+	e := newTrkEnv(t, ghCfg())
+	e.tr = trackertest.New(allCaps, []tracker.Issue{issue("12", "Fix"), issue("13", "Fix")}, nil)
+	e.mkTask("12-fix")
+	e.mkTask("12-fix-2")
+	var v workflow.TaskView
+	if code := e.json(&v, "task", "new", "--from", "12"); code != 0 || v.Slug != "12-fix-3" {
+		t.Fatalf("exit %d slug %q (%s)", code, v.Slug, e.err.String())
+	}
+	if !strings.HasSuffix(v.Branch, "-12-fix-3") {
+		t.Fatalf("branch %q does not hold the final slug", v.Branch)
+	}
+}
+
+// Three issues whose derived slugs are equal, pulled in one run. The base has
+// 40 characters and is cut so that the suffix fits, with no "-" before it.
+func TestAuditB4PullSuffixesEqualSlugsInOneRun(t *testing.T) {
+	for name, c := range map[string]struct {
+		title string
+		want  []string
+	}{
+		"short": {"x", []string{"ab-1-x", "ab-1-x-2", "ab-1-x-3"}},
+		"40 characters": {"abcdefghi abcdefghi abcdefghi abcdefghi", []string{
+			"ab-1-abcdefghi-abcdefghi-abcdefghi-abcde",
+			"ab-1-abcdefghi-abcdefghi-abcdefghi-abc-2",
+			"ab-1-abcdefghi-abcdefghi-abcdefghi-abc-3",
+		}},
+		"cut at a dash": {"abcdefghi abcdefghi abcdefghi ab cdefgh", []string{
+			"ab-1-abcdefghi-abcdefghi-abcdefghi-ab-cd",
+			"ab-1-abcdefghi-abcdefghi-abcdefghi-ab-2",
+			"ab-1-abcdefghi-abcdefghi-abcdefghi-ab-3",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTrkEnv(t, ghCfg())
+			first, rest, _ := strings.Cut(c.title, " ")
+			issues := []tracker.Issue{
+				issue("AB-1", c.title),
+				issue("AB", "1 "+c.title),
+				issue("AB-1-"+first, rest),
+			}
+			if rest == "" {
+				issues[2] = issue("AB-1-"+first, "!")
+			}
+			for i := range issues {
+				issues[i].Labels = []string{"rig"}
+			}
+			e.tr = trackertest.New(allCaps, issues, nil)
+			var out pulled
+			if code := e.json(&out, "tracker", "pull", "--label", "rig"); code != 0 {
+				t.Fatalf("exit %d: %s", code, e.err.String())
+			}
+			var got []string
+			for _, it := range out.Items {
+				got = append(got, it.Task.Slug)
+			}
+			slices.Sort(got)
+			want := slices.Clone(c.want)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("slugs %q, want %q", got, want)
+			}
+		})
 	}
 }

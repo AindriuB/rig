@@ -138,7 +138,8 @@ func workApp(t *testing.T, st store.Store) (*app, *bytes.Buffer) {
 
 func newTask(t *testing.T, st store.Store) store.Task {
 	t.Helper()
-	task, err := st.CreateTask(ctx, store.NewTask{Slug: "s", Title: "S", Initial: "open", Workflow: store.WorkflowRef{Name: "t", Version: 1}})
+	// Derived, so that a second call gets "s-2".
+	task, err := st.CreateTask(ctx, store.NewTask{Slug: "s", DerivedSlug: true, Title: "S", Initial: "open", Workflow: store.WorkflowRef{Name: "t", Version: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

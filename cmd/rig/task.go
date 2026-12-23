@@ -25,14 +25,22 @@ const (
 	// maxBodyFile is the most `rig task new --body-file` reads.
 	maxBodyFile = 64 << 10
 	// maxSlug is the longest task slug.
-	maxSlug = 40
+	maxSlug = store.MaxSlug
 
 	// envEditorNoTTY, set to 1 in the app's environment, lets `rig task edit`
 	// run without a terminal. It is for tests only.
 	envEditorNoTTY = "RIG_EDITOR_NO_TTY"
 )
 
-var slugRE = regexp.MustCompile(`^[a-z0-9-]+$`)
+var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// checkSlug is the usage error for a --slug a new task may not have.
+func checkSlug(s string) error {
+	if len(s) > maxSlug || !slugRE.MatchString(s) {
+		return errcode.Usagef("--slug must be 1 to %d characters of a-z, 0-9 and -, and must not start with -", maxSlug)
+	}
+	return nil
+}
 
 // task implements `rig task`: new, show, list, move, set, count, is, log and
 // edit. Exit codes: 0 done; 1 refused by a gate or the workflow (and, for
@@ -164,8 +172,8 @@ func (a *app) taskNew(ctx context.Context, args []string) int {
 		}
 		return a.taskNewFrom(ctx, *repo, *from, *state, *slug, rep["--field"], *asJSON)
 	}
-	if len(*slug) > maxSlug || !slugRE.MatchString(*slug) {
-		return a.failUsage("task new", "--slug must be 1 to %d characters of a-z, 0-9 and -", maxSlug)
+	if err := checkSlug(*slug); err != nil {
+		return a.fail("task new", "%v", err)
 	}
 	if strings.TrimSpace(*title) == "" {
 		return a.failUsage("task new", "--title is required")
