@@ -292,7 +292,7 @@ JSON document and writes nothing:
 | `state` | `recorded` and `effective` |
 | `head` | `branch` and `sha` (`""` with no branch) |
 | `shas` | per state with a recorded sha: `sha`, `atHead`, `staleReason` |
-| `evals` | per stage of the workflow's `evals`: `stage`, `status` (`pass`, `fail`, `stale`, `missing`), the deciding `record`, `superseded` |
+| `evals` | per stage of the workflow's `evals`: `stage`, `status` (`pass`, `fail`, `stale`, `missing`), the deciding `record`, `superseded`; a failing stage adds `reason`, and `details` when its `specField` or `criteriaField` check fails |
 | `findings` | `open` count, and `blocking`: open findings of a blocking severity by their `route` field (`none` when unset), as short ids |
 | `claim` | null, or `id`, `holder`, `since`, `sha`, `judgement` (without a pid: `live`, `dead` or `unknown`, never `own`) |
 | `budgets` | per budgeted counter: `counter`, `spent`, `cap`, `left` |
@@ -313,6 +313,7 @@ comparing version strings.
 | `budgets` | the workflow `budgets` key, the implicit cap check and `rig task spend` |
 | `situation` | `rig task situation` |
 | `wait-commit` | `rig pr wait --commit`, which waits for a commit's CI run to appear and then for it to finish (GitHub needs `--workflow`, GitLab takes none; `--event` and `--branch` narrow it) |
+| `eval-requirements` | a stage's `specField` and `criteriaField`, which require a record's spec revision and exact criteria to match the task's fields, with `reason` and `details` on a failing stage |
 
 ## What `rig push` will push
 

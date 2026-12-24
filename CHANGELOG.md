@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A workflow stage can require more of the record that decides it: `specField` names a task field its `--spec` must equal, and `criteriaField` a list field holding exactly its `--criterion` IDs, each passing. `rig task situation` gains `reason` on every failing stage, and `details`, also on the gate's `evidence` entries, when one of these two checks fails. `rig workflow explain` names the fields. `rig features` lists it as `eval-requirements`; rig 1.3.0 and older refuse a file with either key.
+
 ## [1.3.0] - 2026-12-24
 
 ### Before you upgrade
