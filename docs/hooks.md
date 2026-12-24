@@ -668,7 +668,9 @@ write.
 
 Keys are per task for every command except `rig task new`, which checks the key
 across every task in the repository: the same key on two different `task new`
-calls is a repeat. A key must not be empty or contain control characters.
+calls is a repeat. The key of `rig task new` counts only for `rig task new`, so
+the same key on a later command for that task is not a repeat. A key must not be
+empty or contain control characters.
 
 - **Commands that take it:** `rig task new`, `edit`, `parent`, `link`, `unlink`,
   `move`, `set` and `count`; `rig finding add` and `set`; `rig note add`; and
