@@ -293,8 +293,9 @@ passing record at the head.
 | `specField` | A declared task field of type `string`. A record passes only if the field and the record's `--spec` both hold a revision that is not blank, and the two are equal byte for byte. |
 | `criteriaField` | A declared task field of type `list`. A record passes only if the field holds one or more IDs, none blank or repeated, the record's `--criterion` IDs are the same set, and each has a verdict in `pass`. It includes the `criteria` rule; giving both is allowed. |
 
-A record passes when its verdict is in `pass`, the `criteria` rule holds, no
-`--flake` has an empty disposition, and no skip reason is in `failSkips`.
+A record passes when its verdict is in `pass`, the `criteria`, `specField` and
+`criteriaField` rules the stage sets hold, no `--flake` has an empty disposition,
+and no skip reason is in `failSkips`.
 
 The gate `{"evals": ["tester", "code-review"]}` takes the branch head. If the
 move takes `sha` and `--sha` is not the head, it fails with `head-moved`. For
@@ -405,6 +406,90 @@ Before you use these keys:
 - A task without the fields is refused as soon as the keys are on.
 - rig 1.3.0 and older refuse the whole file. Check `rig features` for
   `eval-requirements` first.
+
+#### Checking the report behind a record
+
+rig records what the evaluator says. It does not open the report that
+`--evidence` or `--run` points to. A `command` gate can: put it next to the
+`evals` gate and let a verifier you trust compare the report with the record.
+
+```json
+{ "from": "open", "to": "verified", "takes": "sha",
+  "gates": [
+    { "evals": ["acceptance"] },
+    { "command": ["/opt/trusted/verify-report", "acceptance", "/srv/manifests", "/srv/reports", "{sha}"] }
+  ] }
+```
+
+The task on standard input has the fields and the branch head (`headSha`), but
+no evaluations. The verifier reads those with `rig eval list`. In this example
+the test runner writes `<run>.json` twice: the report, with `verdict` and
+`criteria`, and a manifest with the report's `run`, `commit`, `spec` and
+`sha256`.
+
+```python
+#!/usr/bin/env python3
+import hashlib, json, subprocess, sys
+
+
+def refuse(code, detail):
+    sys.exit(f"{code}: {detail}")
+
+
+stage, manifests, reports, sha = sys.argv[1:5]
+task = json.load(sys.stdin)
+head = task.get("headSha")
+if sha != head:
+    refuse("sha-not-head", f"{sha} is not {head}")
+
+listed = subprocess.run(["rig", "eval", "list", task["id"], "--stage", stage, "--json"],
+                        check=True, capture_output=True)
+records = [r for r in json.loads(listed.stdout) if r["sha"] == head]
+if not records:
+    refuse("no-record", f"{stage} at {head}")
+record = records[-1]  # the newest at the head, as the evals gate picks it
+
+run = record.get("run", "")
+if not run.replace("-", "").isalnum():
+    refuse("bad-run", repr(run))
+try:
+    with open(f"{manifests}/{run}.json") as f:
+        manifest = json.load(f)
+    with open(f"{reports}/{run}.json", "rb") as f:
+        data = f.read()
+except (OSError, ValueError) as e:
+    refuse("unreadable", e)
+if hashlib.sha256(data).hexdigest() != manifest.get("sha256"):
+    refuse("digest-mismatch", run)
+for key, want in (("run", run), ("commit", head), ("spec", record.get("spec"))):
+    if not want or manifest.get(key) != want:
+        refuse(f"{key}-mismatch", f"{manifest.get(key)!r} is not {want!r}")
+try:
+    report = json.loads(data)
+except ValueError as e:
+    refuse("malformed", e)
+for key in ("verdict", "criteria"):
+    if report.get(key) != record.get(key):
+        refuse(f"{key}-mismatch", f"report {report.get(key)!r}, record {record.get(key)!r}")
+```
+
+- **What a refusal looks like.** Every refusal, a missing program and a run over
+  30 seconds have the code `command-refused`. rig keeps the first line of
+  standard error, up to 200 bytes, in the message and drops standard output, so
+  start that line with a word a program can read.
+- **`{sha}` is not `headSha`.** `{sha}` is what the caller gave the move. A
+  `command` gate alone does not compare them; the `evals` gate does when the move
+  takes `sha`.
+- **A record added while the verifier runs is safe.** rig sees that the task
+  changed and checks every gate again.
+- **A report that changes afterwards is not noticed.** rig does not watch files
+  outside the task. Keep reports where nothing overwrites them.
+- **Who must be trusted.** Only the test runner may write the manifests. A file
+  name, an actor or an evidence prefix proves nothing, because whoever records the
+  evaluation types it.
+- **The caller's environment decides which programs run.** Whoever sets
+  `RIG_WORKFLOW` or `PATH` for the move can go round the gate. Make a move that
+  must be trusted where the evaluated agent controls neither, such as in CI.
 
 ### Claim gate
 
