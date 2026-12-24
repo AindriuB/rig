@@ -119,3 +119,64 @@ func TestReadBackWikiEscapes(t *testing.T) {
 		}
 	}
 }
+
+// AC8: a paragraph keeps or drops its backslashes as a whole, and alone.
+func TestReadBackWikiParagraphs(t *testing.T) {
+	in := "\\*.go\n\\*.md\n\na\\_b\nc\\_d\n\n\\*a\nb\\*\n\n* e\\_f\nbq. g\\_h"
+	want := "\\*.go\n\\*.md\n\na_b\nc_d\n\n\\*a\nb\\*\n\n- e_f\n> g_h"
+	if got := wikiToMarkdown(in); got != want {
+		t.Errorf("wikiToMarkdown(%q) = %q, want %q", in, got, want)
+	}
+}
+
+// AC9: a star that would start a list item stays escaped.
+func TestReadBackWikiListStar(t *testing.T) {
+	for in, want := range map[string]string{
+		`\* text`:        `\* text`,
+		`a\\\* text`:     "a\n\\* text",
+		"a\n  \\* text":  "a\n  \\* text",
+		"a\n\u00a0\\* b": "a\n\u00a0\\* b",
+		`h2. a\\\* text`: "## a\n\\* text",
+		// Inside a list item, quote or heading it starts nothing.
+		`* \* text`: `- * text`,
+		`bq. \* x`:  `> * x`,
+		`h2. \* x`:  `## * x`,
+	} {
+		if got := wikiToMarkdown(in); got != want {
+			t.Errorf("wikiToMarkdown(%q) = %q, want %q", in, got, want)
+		}
+	}
+	got, err := (&Adapter{}).acceptance([]byte(`"\\* Required"`), v2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`\* Required`}; !slices.Equal(got, want) {
+		t.Errorf("acceptance = %q, want %q", got, want)
+	}
+}
+
+// AC10: stars beside a tab or no-break space do not become emphasis.
+func TestReadBackCriterionStarsAndTabs(t *testing.T) {
+	sent := []string{
+		"cron\t*\t*\t*\t*\t*",
+		"2\t*\t3\t*\t4",
+		"cron\u00a0*\u00a0*\u00a0*\u00a0*\u00a0*",
+		"2\u00a0*\u00a03\u00a0*\u00a04",
+		"a\t_\tb\t_\tc",
+		"a\tb",
+	}
+	want := []string{"cron * * * * *", "2 * 3 * 4", "cron * * * * *", "2 * 3 * 4", "a _ b _ c", "a\tb"}
+	for _, v := range []int{2, 3} {
+		created, read := readBack(t, v, tracker.NewIssue{Acceptance: sent})
+		if !slices.Equal(created.Acceptance, want) || !slices.Equal(read.Acceptance, want) {
+			t.Errorf("v%d: Create = %q, Issue = %q, want %q", v, created.Acceptance, read.Acceptance, want)
+		}
+	}
+}
+
+// AC11: a pair of backslashes is a line break and escapes nothing after it.
+func TestReadBackWikiDoubleBackslash(t *testing.T) {
+	if got, want := wikiToMarkdown(`*a\\*`), "**a\n**"; got != want {
+		t.Errorf("wikiToMarkdown = %q, want %q", got, want)
+	}
+}

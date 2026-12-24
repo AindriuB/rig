@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/AindriuB/rig/internal/tracker"
 )
@@ -161,7 +162,8 @@ func (a *Adapter) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issu
 }
 
 // oneLine trims s and replaces each line break, with the white space around
-// it, by one space.
+// it, by one space. A tab or other white space beside a '*' or '_' becomes a
+// space too: emphasisEnd would otherwise read `cron<TAB>*<TAB>*` as emphasis.
 func oneLine(s string) string {
 	var parts []string
 	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' }) {
@@ -169,7 +171,14 @@ func oneLine(s string) string {
 			parts = append(parts, p)
 		}
 	}
-	return strings.Join(parts, " ")
+	r := []rune(strings.Join(parts, " "))
+	marker := func(i int) bool { return i >= 0 && i < len(r) && (r[i] == '*' || r[i] == '_') }
+	for i := range r {
+		if unicode.IsSpace(r[i]) && (marker(i-1) || marker(i+1)) {
+			r[i] = ' '
+		}
+	}
+	return string(r)
 }
 
 // setParent adds the parent to fields the way the deployment expects.

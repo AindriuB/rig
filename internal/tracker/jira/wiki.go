@@ -23,6 +23,7 @@ var (
 // wikiToMarkdown converts Jira wiki markup (a Server/Data Center description
 // or comment) to Markdown.
 func wikiToMarkdown(src string) string {
+	src = strings.ReplaceAll(src, wikiEscape, "")
 	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n"), "\n")
 	var out []string
 	num := map[int]int{} // ordered-list counter per depth
@@ -100,25 +101,67 @@ func wikiToMarkdown(src string) string {
 			out = append(out, wikiInline(strings.TrimRight(line, " \t")))
 		}
 	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
+	return unescapeWiki(strings.TrimSpace(strings.Join(out, "\n")))
 }
 
-// wikiInline converts the inline marks of one wiki line to Markdown. Wiki
-// escapes are dropped only if the whole line then means the same in Markdown.
-func wikiInline(s string) string {
-	kept := wikiConvert(s, false)
-	plain := wikiConvert(s, true)
-	if slices.Equal(parseInline(kept), parseInline(plain)) {
-		return plain
+// wikiEscape stands for the backslash of a wiki escape until unescapeWiki
+// keeps or drops it.
+const wikiEscape = "\x00"
+
+var wikiUnescaper = strings.NewReplacer(`\{`, wikiEscape+`{`, `\[`, wikiEscape+`[`, `\*`, wikiEscape+`*`, `\_`, wikiEscape+`_`)
+
+// unescapeWiki drops the wiki escapes of each paragraph, heading, list item or
+// quote that means the same without them, and keeps all of them in the others.
+func unescapeWiki(md string) string {
+	var drop []bool // one per wikiEscape, in order
+	decide := func(marked string, ok bool) {
+		for range strings.Count(marked, wikiEscape) {
+			drop = append(drop, ok)
+		}
 	}
-	return kept
+	for _, b := range parseMarkdown(md) {
+		switch b.kind {
+		case blockList:
+			for _, it := range b.items {
+				decide(it.text, sameInline(it.text))
+			}
+		case blockCode: // a backslash is literal in code
+			decide(strings.Join(b.lines, "\n"), false)
+		default:
+			text := strings.Join(b.lines, "\n")
+			decide(text, sameInline(text) && (b.kind != blockPara || !startsListItem(b.lines)))
+		}
+	}
+	parts := strings.Split(md, wikiEscape)
+	var out strings.Builder
+	out.WriteString(parts[0])
+	for i, p := range parts[1:] {
+		if i >= len(drop) || !drop[i] {
+			out.WriteByte('\\')
+		}
+		out.WriteString(p)
+	}
+	return out.String()
 }
 
-var wikiUnescaper = strings.NewReplacer(`\{`, `{`, `\[`, `[`, `\*`, `*`, `\_`, `_`)
+// sameInline reports whether marked has the same spans without its escapes.
+func sameInline(marked string) bool {
+	return slices.Equal(parseInline(strings.ReplaceAll(marked, wikiEscape, `\`)),
+		parseInline(strings.ReplaceAll(marked, wikiEscape, "")))
+}
 
-// wikiConvert does the conversion for wikiInline; unescape drops the backslash
-// of each wiki escape.
-func wikiConvert(s string, unescape bool) string {
+// startsListItem reports whether dropping the escapes makes a line a list item.
+// It trims as acceptance does, which also strips a no-break space.
+func startsListItem(lines []string) bool {
+	isItem := func(line, escape string) bool {
+		return itemMarkerRE.MatchString(strings.TrimSpace(strings.ReplaceAll(line, wikiEscape, escape)))
+	}
+	return slices.ContainsFunc(lines, func(l string) bool { return isItem(l, "") && !isItem(l, `\`) })
+}
+
+// wikiInline converts the inline marks of one wiki line to Markdown, with a
+// wikiEscape for the backslash of each escape.
+func wikiInline(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		rest := s[i:]
@@ -135,11 +178,7 @@ func wikiConvert(s string, unescape bool) string {
 			continue
 		case len(rest) > 1 && rest[0] == '\\' && strings.IndexByte("{[*_", rest[1]) >= 0:
 			// An escaped character is plain text: it opens nothing.
-			if unescape {
-				b.WriteString(rest[1:2])
-			} else {
-				b.WriteString(rest[:2])
-			}
+			b.WriteString(wikiEscape + rest[1:2])
 			i += 2
 			continue
 		case rest[0] == '{':
@@ -158,9 +197,7 @@ func wikiConvert(s string, unescape bool) string {
 				case strings.Contains(inner, "|"):
 					text, href, _ := strings.Cut(inner, "|")
 					href, _, _ = strings.Cut(href, "|")
-					if unescape {
-						text = wikiUnescaper.Replace(text)
-					}
+					text = wikiUnescaper.Replace(text)
 					if strings.Contains(href, "://") || strings.HasPrefix(href, "mailto:") {
 						b.WriteString("[" + text + "](" + href + ")")
 						i += j + 1
@@ -178,7 +215,7 @@ func wikiConvert(s string, unescape bool) string {
 				if rest[0] == '_' {
 					mark = "*"
 				}
-				b.WriteString(mark + wikiConvert(s[i+1:end], unescape) + mark)
+				b.WriteString(mark + wikiInline(s[i+1:end]) + mark)
 				i = end + 1
 				continue
 			}
