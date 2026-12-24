@@ -3,6 +3,7 @@ package jira
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -102,8 +103,22 @@ func wikiToMarkdown(src string) string {
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
-// wikiInline converts the inline marks of one wiki line to Markdown.
+// wikiInline converts the inline marks of one wiki line to Markdown. Wiki
+// escapes are dropped only if the whole line then means the same in Markdown.
 func wikiInline(s string) string {
+	kept := wikiConvert(s, false)
+	plain := wikiConvert(s, true)
+	if slices.Equal(parseInline(kept), parseInline(plain)) {
+		return plain
+	}
+	return kept
+}
+
+var wikiUnescaper = strings.NewReplacer(`\{`, `{`, `\[`, `[`, `\*`, `*`, `\_`, `_`)
+
+// wikiConvert does the conversion for wikiInline; unescape drops the backslash
+// of each wiki escape.
+func wikiConvert(s string, unescape bool) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		rest := s[i:]
@@ -116,6 +131,15 @@ func wikiInline(s string) string {
 			}
 		case strings.HasPrefix(rest, `\\`):
 			b.WriteString("\n")
+			i += 2
+			continue
+		case len(rest) > 1 && rest[0] == '\\' && strings.IndexByte("{[*_", rest[1]) >= 0:
+			// An escaped character is plain text: it opens nothing.
+			if unescape {
+				b.WriteString(rest[1:2])
+			} else {
+				b.WriteString(rest[:2])
+			}
 			i += 2
 			continue
 		case rest[0] == '{':
@@ -134,6 +158,9 @@ func wikiInline(s string) string {
 				case strings.Contains(inner, "|"):
 					text, href, _ := strings.Cut(inner, "|")
 					href, _, _ = strings.Cut(href, "|")
+					if unescape {
+						text = wikiUnescaper.Replace(text)
+					}
 					if strings.Contains(href, "://") || strings.HasPrefix(href, "mailto:") {
 						b.WriteString("[" + text + "](" + href + ")")
 						i += j + 1
@@ -151,7 +178,7 @@ func wikiInline(s string) string {
 				if rest[0] == '_' {
 					mark = "*"
 				}
-				b.WriteString(mark + wikiInline(s[i+1:end]) + mark)
+				b.WriteString(mark + wikiConvert(s[i+1:end], unescape) + mark)
 				i = end + 1
 				continue
 			}
@@ -165,7 +192,8 @@ func wikiInline(s string) string {
 
 // wikiEmphasisEnd returns the index of the marker closing the one at s[i], or
 // -1. The opening marker follows a non-word character and precedes a non-space;
-// the closing one follows a non-space and precedes a non-word character.
+// the closing one follows a non-space, is not escaped and precedes a non-word
+// character.
 func wikiEmphasisEnd(s string, i int) int {
 	c := s[i]
 	if i+1 >= len(s) || s[i+1] == ' ' {
@@ -177,7 +205,7 @@ func wikiEmphasisEnd(s string, i int) int {
 		}
 	}
 	for j := i + 2; j < len(s); j++ {
-		if s[j] != c || s[j-1] == ' ' {
+		if s[j] != c || s[j-1] == ' ' || wikiEscaped(s, j) {
 			continue
 		}
 		if j+1 < len(s) {
@@ -188,6 +216,16 @@ func wikiEmphasisEnd(s string, i int) int {
 		return j
 	}
 	return -1
+}
+
+// wikiEscaped reports whether an odd number of backslashes precedes s[i]; a
+// pair of them is a line break.
+func wikiEscaped(s string, i int) bool {
+	n := 0
+	for n < i && s[i-1-n] == '\\' {
+		n++
+	}
+	return n%2 == 1
 }
 
 // ---------------------------------------------------------------------------
