@@ -39,6 +39,7 @@ func TestEvalBindingFaults(t *testing.T) {
 		criteria        map[string]string
 		verdict         string
 		reason, details string
+		criteriaRule    bool // the stage also sets criteria: true
 	}{
 		{name: "pass", spec: "A", required: []string{"AC2", "AC1"}, recorded: "A", criteria: both},
 		{name: "differs", spec: "B", required: ids, recorded: "A", criteria: both,
@@ -88,6 +89,10 @@ func TestEvalBindingFaults(t *testing.T) {
 		{name: "repeated id", spec: "A", required: []any{"AC1", "AC2", "AC1", "AC1"}, recorded: "A", criteria: both,
 			reason:  `field requiredCriteria repeats "AC1"`,
 			details: `{"criteria":{"field":"requiredCriteria","repeatedRequired":["AC1"]}}`},
+		{name: "criteriaField replaces criteria rule", criteriaRule: true, spec: "A", required: ids, recorded: "A",
+			criteria: map[string]string{"AC1": "pass", "AC2": "fail"},
+			reason:   `failed criteria "AC2"`,
+			details:  `{"criteria":{"field":"requiredCriteria","failed":["AC2"]}}`},
 		{name: "every fault", spec: "B", recorded: "A", verdict: "fail",
 			required: []any{"b", "B", "", "b", " "},
 			criteria: map[string]string{"z": "pass", "Z": "fail"},
@@ -97,9 +102,14 @@ func TestEvalBindingFaults(t *testing.T) {
 			details: `{"spec":{"field":"specRev","expected":"B","recorded":"A"},"criteria":{"field":"requiredCriteria",` +
 				`"missing":["B","b"],"unexpected":["Z","z"],"failed":["Z"],"blankRequired":2,"repeatedRequired":["b"]}}`},
 	}
-	w := bindingWorkflow(t)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			w := bindingWorkflow(t)
+			if c.criteriaRule {
+				stage := w.Evals["acceptance"]
+				stage.Criteria = true
+				w.Evals["acceptance"] = stage
+			}
 			if c.verdict == "" {
 				c.verdict = "pass"
 			}
