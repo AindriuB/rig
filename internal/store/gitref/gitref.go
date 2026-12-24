@@ -201,6 +201,9 @@ func (s *Store) readOne(ctx context.Context, ref string) (taskLog, error) {
 	if err != nil {
 		return taskLog{}, fmt.Errorf("read %s: %w", ref, err)
 	}
+	if blobs[0].Err != nil {
+		return taskLog{}, fmt.Errorf("read %s: %w", ref, blobs[0].Err)
+	}
 	if blobs[0].Missing {
 		return taskLog{}, fmt.Errorf("read %s: no %s", ref, LogFile)
 	}

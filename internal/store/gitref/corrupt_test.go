@@ -137,13 +137,13 @@ func TestCorruptObjectLeavesOneTaskOut(t *testing.T) {
 				s := newCorruptStore(repo)
 				before, bad, after := newTask(t, s, "before"), newTask(t, s, "bad"), newTask(t, s, "after-bad")
 				ref := TasksPrefix + bad.ID
-				refs := gitc(t, repo.Dir, "for-each-ref", ref)
+				refs := gitc(t, repo.Dir, "for-each-ref", "--format=%(objectname) %(refname)", ref)
 				unchanged := corruptLoose(t, repo, ref+target.rev, damage.do)
 
 				storeWorksWithout(t, s, []store.Task{before, after}, []store.Task{bad})
 
 				unchanged()
-				if got := gitc(t, repo.Dir, "for-each-ref", ref); got != refs {
+				if got := gitc(t, repo.Dir, "for-each-ref", "--format=%(objectname) %(refname)", ref); got != refs {
 					t.Fatalf("ref changed: %s -> %s", refs, got)
 				}
 			})
