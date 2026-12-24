@@ -652,3 +652,19 @@ func TestPushReasonRefusalHidesURL(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+func TestFollowUp155PushEmptyRemoteLines(t *testing.T) {
+	repo, remote := reasonRepo(t)
+	writeHook(t, filepath.Join(remote, "hooks"), "pre-receive",
+		"i=0\nwhile [ $i -lt 12 ]; do i=$((i+1)); echo \"reason $i\" >&2; echo >&2; done\nexit 1")
+	got := pushFails(t, repo)
+	if !strings.Contains(got, "\n  remote: reason 1\n") || strings.Contains(got, "earlier lines not shown") {
+		t.Errorf("got %q", got)
+	}
+	for _, l := range strings.Split(got, "\n") {
+		if strings.TrimSpace(l) == "remote:" {
+			t.Errorf("an empty line is printed: %q", got)
+			break
+		}
+	}
+}

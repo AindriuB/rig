@@ -621,3 +621,33 @@ func TestParentWarnOtherProjectParentNeverSeen(t *testing.T) {
 	s.under("2", "")
 	e.noWarning(child)
 }
+
+// The old Jira parent cannot be read, so the warning says where the issue is now.
+func TestFollowUp155ParentNotCheckedNamesNewKey(t *testing.T) {
+	for name, readErr := range map[string]error{"not found": tracker.ErrNotFound, "other error": errors.New("read boom")} {
+		t.Run(name, func(t *testing.T) {
+			e := newTrkEnv(t, map[string]any{"kind": "jira", "url": "https://acme.example.com", "project": "AB"})
+			_ = e.stores[storeKeychain].Set(ctx, "jira:acme.example.com", secret.Secret{User: "me@example.com", Token: "not-a-real-token"})
+			s := &scripted{issues: map[string]tracker.Issue{"AB-1": issue("AB-1", "Parent"), "AB-2": issue("AB-2", "Child")}, errs: map[string]error{}}
+			e.tr = s
+			s.under("AB-2", "AB-1")
+			var short []string
+			for _, key := range []string{"AB-1", "AB-2"} {
+				var out pulled
+				e.out.Reset()
+				if code := e.json(&out, "tracker", "pull", key); code != 0 {
+					t.Fatalf("pull %s: %s", key, e.err.String())
+				}
+				short = append(short, out.Items[0].Task.Short)
+			}
+			s.under("AB-2", "AB-9")
+			s.errs["AB-1"] = readErr
+			got := e.warnings(short[1])
+			want := "the parent of AB-2 was not checked against AB-1 (task " + short[0] + "): " +
+				readErr.Error() + "; the tracker shows AB-2 under AB-9"
+			if len(got) != 1 || got[0] != want {
+				t.Errorf("warnings %q, want %q", got, want)
+			}
+		})
+	}
+}

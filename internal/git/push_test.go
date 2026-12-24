@@ -287,3 +287,24 @@ func TestPushReasonCutStream(t *testing.T) {
 		}
 	}
 }
+
+// A server's empty line arrives as "remote:" and must not count.
+func TestFollowUp155EmptyRemoteLines(t *testing.T) {
+	var b strings.Builder
+	var want []string
+	for i := 1; i <= 13; i++ {
+		fmt.Fprintf(&b, "remote:   line %d        \nremote:        \n", i)
+		want = append(want, fmt.Sprintf("remote:   line %d", i))
+	}
+	if got := failureLines(b.String()); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	for i := 14; i <= 25; i++ {
+		fmt.Fprintf(&b, "remote:\nremote:   line %d\n", i)
+		want = append(want, fmt.Sprintf("remote:   line %d", i))
+	}
+	want = append([]string{"(5 earlier lines not shown)"}, want[5:]...)
+	if got := failureLines(b.String()); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

@@ -165,10 +165,17 @@ type Blob struct {
 	Spec    string
 	Data    []byte
 	Missing bool
+	Err     error // git's error for a corrupt object; Missing is then set too
 }
 
+// maxCorrupt is how many corrupt objects one ReadBlobs call reads past. More
+// than that and the object store is taken to be unreadable.
+const maxCorrupt = 16
+
 // ReadBlobs reads every spec (for example "refs/rig/tasks/X:log.jsonl") with
-// one git cat-file --batch process. Results are in the order of specs.
+// one git cat-file --batch process. Results are in the order of specs. git
+// stops at a corrupt object, so that spec is reported Missing with its error
+// and the specs after it are read by another process.
 func (r Repo) ReadBlobs(ctx context.Context, specs []string) ([]Blob, error) {
 	if len(specs) == 0 {
 		return nil, nil
@@ -179,17 +186,49 @@ func (r Repo) ReadBlobs(ctx context.Context, specs []string) ([]Blob, error) {
 		}
 	}
 	args := []string{"cat-file", "--batch"}
-	// The store needs every log whole, so the output cap does not apply.
-	res, err := r.runOpts(ctx, proc.Options{AllStdout: true}, []byte(strings.Join(specs, "\n")+"\n"), nil, args...)
-	if err != nil {
-		return nil, wrap(args, res, err)
+	blobs := make([]Blob, 0, len(specs))
+	for corrupt := 0; len(blobs) < len(specs); corrupt++ {
+		left := specs[len(blobs):]
+		// The store needs every log whole, so the output cap does not apply.
+		res, err := r.runOpts(ctx, proc.Options{AllStdout: true}, []byte(strings.Join(left, "\n")+"\n"), nil, args...)
+		if err != nil && !corruptObject(res, err) {
+			return nil, wrap(args, res, err)
+		}
+		read, perr := parseBatch(res.Stdout, left)
+		blobs = append(blobs, read...)
+		if err == nil {
+			if perr != nil {
+				return nil, perr
+			}
+			break
+		}
+		if len(read) == len(left) || corrupt == maxCorrupt {
+			return nil, wrap(args, res, err)
+		}
+		blobs = append(blobs, Blob{Spec: left[len(read)], Missing: true, Err: wrap(args, res, err)})
 	}
-	rest := res.Stdout
+	return blobs, nil
+}
+
+// corruptObject reports whether cat-file stopped because an object is corrupt.
+// A message rig does not know is not one.
+func corruptObject(res proc.Result, err error) bool {
+	var ee *proc.ExitError
+	if !errors.As(err, &ee) || ee.Code != 128 {
+		return false
+	}
+	msg := lastLine(res.Stderr)
+	return strings.HasSuffix(msg, " is corrupt") || strings.HasPrefix(msg, "fatal: unable to stream ")
+}
+
+// parseBatch decodes the output of cat-file --batch. It returns the results
+// that are complete, and an error if they do not cover every spec.
+func parseBatch(rest []byte, specs []string) ([]Blob, error) {
 	blobs := make([]Blob, 0, len(specs))
 	for _, spec := range specs {
 		i := bytes.IndexByte(rest, '\n')
 		if i < 0 {
-			return nil, fmt.Errorf("git cat-file: output ended before %q", spec)
+			return blobs, fmt.Errorf("git cat-file: output ended before %q", spec)
 		}
 		header := string(rest[:i])
 		rest = rest[i+1:]
@@ -199,11 +238,11 @@ func (r Repo) ReadBlobs(ctx context.Context, specs []string) ([]Blob, error) {
 		}
 		f := strings.Fields(header)
 		if len(f) != 3 {
-			return nil, fmt.Errorf("git cat-file: %q: unexpected header %q", spec, header)
+			return blobs, fmt.Errorf("git cat-file: %q: unexpected header %q", spec, header)
 		}
 		size, err := strconv.Atoi(f[2])
-		if err != nil || size < 0 || len(rest) < size+1 {
-			return nil, fmt.Errorf("git cat-file: %q: bad header or short output %q", spec, header)
+		if err != nil || size < 0 || len(rest) < size+1 || rest[size] != '\n' {
+			return blobs, fmt.Errorf("git cat-file: %q: bad header or short output %q", spec, header)
 		}
 		blobs = append(blobs, Blob{Spec: spec, Data: append([]byte{}, rest[:size]...)})
 		rest = rest[size+1:]

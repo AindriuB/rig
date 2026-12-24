@@ -13,7 +13,15 @@ import (
 func initApp(t *testing.T, cwd string) (*app, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	return &app{stdout: &out, stderr: &errOut, cwd: cwd, getenv: func(string) string { return "" }}, &out, &errOut
+	// A home of its own: init reads the global config there.
+	home := t.TempDir()
+	getenv := func(k string) string {
+		if k == "HOME" || k == "USERPROFILE" {
+			return home
+		}
+		return ""
+	}
+	return &app{stdout: &out, stderr: &errOut, cwd: cwd, getenv: getenv}, &out, &errOut
 }
 
 func TestInitWritesEachTemplate(t *testing.T) {
@@ -403,4 +411,103 @@ func TestInitOutDotRigItselfRefused(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(repo, ".rig")); err == nil {
 		t.Error(".rig was created")
 	}
+}
+
+// initHints runs init as text and then as JSON, with global as the config file
+// unless it is "", and wants the hint that hint makes of the workflow's path.
+func initHints(t *testing.T, repo, global string, hint func(path string) string) (home string) {
+	t.Helper()
+	enc, err := json.Marshal(filepath.Join(repo, ".rig", "workflow.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := hint(string(enc))
+	a, out, errOut := initApp(t, repo)
+	home = a.getenv("HOME")
+	if global != "" {
+		writeGlobalConfig(t, home, global)
+	}
+	if code := a.run(ctx, []string{"init", "--template", "minimal"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out.String(), "Next steps:\n  "+want+"\n") {
+		t.Errorf("want the hint %s:\n%s", want, out)
+	}
+	j, jout, jerr := initApp(t, repo)
+	j.getenv = a.getenv
+	if code := j.run(ctx, []string{"init", "--template", "minimal", "--force", "--json"}); code != 0 {
+		t.Fatalf("--json: exit %d: %s", code, jerr)
+	}
+	var got struct{ Next []string }
+	if err := json.Unmarshal(jout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Next) == 0 || got.Next[0] != want {
+		t.Errorf("next = %q, want first %q", got.Next, want)
+	}
+	return home
+}
+
+// hintRepo is a repository whose origin has the key github.com/Acme/rig.
+func hintRepo(t *testing.T) string {
+	t.Helper()
+	isolate(t)
+	repo, _ := newRepo(t)
+	gitc(t, repo, "remote", "set-url", "origin", "git@github.com:Acme/rig.git")
+	return repo
+}
+
+func inSection(name string) func(string) string {
+	return func(path string) string {
+		return `set "workflow": ` + path + ` by hand in the section "` + name + `" that "repos" in ~/.rig/config.json already has`
+	}
+}
+
+func TestFollowUp155InitNamesSectionInOtherCase(t *testing.T) {
+	repo := hintRepo(t)
+	const rest = `"push.prefixes": ["only"]`
+	home := initHints(t, repo, `{"repos": {"github.com/acme/rig": {`+rest+`}}}`, inSection("github.com/acme/rig"))
+
+	workflow := filepath.Join(repo, ".rig", "workflow.json")
+	enc, _ := json.Marshal(workflow)
+	writeGlobalConfig(t, home, `{"repos": {"github.com/acme/rig": {"workflow": `+string(enc)+`, `+rest+`}}}`)
+	env := map[string]string{"HOME": home, "USERPROFILE": home}
+	for key, want := range map[string]string{"workflow": workflow, "push.prefixes": "only"} {
+		r := rig(t, repo, nil, env, "config", "get", key)
+		if r.code != 0 || !strings.Contains(r.out, want) || strings.Contains(r.out, "record") {
+			t.Errorf("config get %s: %+v", key, r)
+		}
+	}
+}
+
+func TestFollowUp155InitNamesExactSection(t *testing.T) {
+	for name, global := range map[string]string{
+		"alone":          `{"repos": {"github.com/Acme/rig": {}}}`,
+		"beside another": `{"repos": {"github.com/ACME/rig": {}, "github.com/Acme/rig": {}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			initHints(t, hintRepo(t), global, inSection("github.com/Acme/rig"))
+		})
+	}
+}
+
+func TestFollowUp155InitKeepsHint(t *testing.T) {
+	added := func(path string) string {
+		return `add "repos": {"github.com/Acme/rig": {"workflow": ` + path + `}} to ~/.rig/config.json by hand, merging the entry into any existing "repos" object instead of adding a second "repos" key`
+	}
+	for name, global := range map[string]string{
+		"no file":       "",
+		"other section": `{"repos": {"github.com/acme/other": {}}}`,
+		"not JSON":      `{"repos": {"github.com/Acme/rig": {}}`,
+		"bad key":       `{"repos": {"github.com/Acme/rig": {"no.such.key": 1}}}`,
+	} {
+		t.Run(name, func(t *testing.T) { initHints(t, hintRepo(t), global, added) })
+	}
+	t.Run("no origin", func(t *testing.T) {
+		repo := hintRepo(t)
+		gitc(t, repo, "remote", "remove", "origin")
+		initHints(t, repo, `{"repos": {"github.com/Acme/rig": {}}}`, func(path string) string {
+			return `add "workflow": ` + path + ` to ~/.rig/config.json by hand; it applies to all repositories`
+		})
+	})
 }
