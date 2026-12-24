@@ -215,23 +215,28 @@ func TestEvalBindingMatrix(t *testing.T) {
 		})
 	}
 	each("row_1", func(t *testing.T, e *cleanEnv) {
+		t.Helper()
 		ebSet(t, e, `requiredCriteria=["AC2","AC1"]`)
 		ebMove(t, e, "verified", e.tip, ebPass)
 	})
 	each("row_2", func(t *testing.T, e *cleanEnv) {
+		t.Helper()
 		ebSet(t, e, "specRev=B")
 		ebMove(t, e, "verified", e.tip, ebFail(ebSpecDiffers, ebSpecDiffersDoc))
 	})
 	each("row_3", func(t *testing.T, e *cleanEnv) {
+		t.Helper()
 		ebSet(t, e, "specRev=B")
 		ebRecord(t, e, e.tip, "B", ebBoth)
 		ebMove(t, e, "verified", e.tip, ebPass)
 	})
 	each("row_4_recorded", func(t *testing.T, e *cleanEnv) {
+		t.Helper()
 		ebRecord(t, e, e.tip, "", ebBoth)
 		ebMove(t, e, "verified", e.tip, ebFail("no spec recorded", `{"spec":{"field":"specRev","expected":"A"}}`))
 	})
 	each("row_4_expected", func(t *testing.T, e *cleanEnv) {
+		t.Helper()
 		ebSet(t, e, "specRev=")
 		ebMove(t, e, "verified", e.tip, ebFail("field specRev is not set",
 			`{"spec":{"field":"specRev","recorded":"A","fieldFault":"unset"}}`))
@@ -240,6 +245,7 @@ func TestEvalBindingMatrix(t *testing.T) {
 	only("row_6", []string{"AC1=pass", "AC3=pass"}, ebFail(`missing criteria "AC2", unexpected criteria "AC3"`,
 		`{"criteria":{"field":"requiredCriteria","missing":["AC2"],"unexpected":["AC3"]}}`))
 	each("row_7", func(t *testing.T, e *cleanEnv) {
+		t.Helper()
 		ebSet(t, e, `requiredCriteria=["AC1","AC2","AC3"]`)
 		ebMove(t, e, "verified", e.tip, ebFail(ebNoAC3, ebNoAC3Doc))
 		ebRecord(t, e, e.tip, "A", []string{"AC1=pass", "AC2=pass", "AC3=pass"})
@@ -248,10 +254,12 @@ func TestEvalBindingMatrix(t *testing.T) {
 	only("row_8", []string{"AC1=pass", "AC2=fail"}, ebFail(`failed criteria "AC2"`,
 		`{"criteria":{"field":"requiredCriteria","failed":["AC2"]}}`))
 	each("row_9", func(t *testing.T, e *cleanEnv) {
+		t.Helper()
 		ebRecord(t, e, e.tip, "A", []string{"AC1=pass"})
 		ebMove(t, e, "verified", e.tip, ebFail(ebNoAC2, ebNoAC2Doc))
 	})
 	each("row_10", func(t *testing.T, e *cleanEnv) {
+		t.Helper()
 		gitc(t, e.wt, "commit", "-q", "--allow-empty", "-m", "more")
 		ebMove(t, e, "verified", gitc(t, e.wt, "rev-parse", "HEAD"), ebWant{status: "stale"})
 	})
