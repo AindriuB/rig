@@ -12,9 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Several list items in one `--field`:** `--field tags=a,b` now stores one item, `a,b`. Repeat `--field` or pass a JSON array.
 - **A `repos` section in `~/.rig/config.json` that differs from `origin` only in upper and lower case** is now used. Check it: a mistake in it stops rig.
 - **Scripts that run `rig task new`:** a slug that already names a task, or that starts with `-`, is refused (exit 2). For a task that may exist, look for it first, or give the same `--once` key on every run.
-- **An `origin` address with an `@` after its host or a `?` in its path** has no repo key. Correct the address (`@` as `%40`), delete any `repos` section named after it, and set `tracker.url` for a GitHub or GitLab tracker.
+- **An `origin` address with an `@` after its host or a `?` in its path** has no repo key. A `repos` section named after it stops every command that reads the config until you correct the address (in one with `://`, write the `@` as `%40`), which can bring the section back into use, or delete that section by hand. While the address stays as it is, a GitHub or GitLab tracker needs `tracker.url`.
 - **`rig push` with a name or token in an http or https address of `origin`** no longer shows why a push failed; run `git push` for that. It also refuses a `remotes.origin` group, an address with a line break, and a missing or address-less `origin`.
-- **A hook whose program is a relative path that exists only in the folder rig runs in** is now not found. Make the path relative to the folder the hook runs in, or absolute.
 - **`rig task start` in a bare repository where no worktree has the default branch checked out** now exits 1. Add one with `git worktree add <dir> <branch>`.
 
 ### Added
