@@ -7,9 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Before you upgrade
+
+- **Several list items in one `--field`:** `--field tags=a,b` now stores one item, `a,b`. Repeat `--field` or pass a JSON array.
+- **A `repos` section in `~/.rig/config.json` that differs from `origin` only in upper and lower case** is now used. Check it: a mistake in it stops rig.
+- **Scripts that run `rig task new`:** a slug that already names a task, or that starts with `-`, is refused (exit 2). For a task that may exist, look for it first, or give the same `--once` key on every run.
+- **An `origin` address with an `@` after its host or a `?` in its path** has no repo key. Correct the address (`@` as `%40`), delete any `repos` section named after it, and set `tracker.url` for a GitHub or GitLab tracker.
+- **`rig push` with a name or token in an http or https address of `origin`** no longer shows why a push failed; run `git push` for that. It also refuses a `remotes.origin` group, an address with a line break, and a missing or address-less `origin`.
+- **A hook whose program is a relative path that exists only in the folder rig runs in** is now not found. Make the path relative to the folder the hook runs in, or absolute.
+- **`rig task start` in a bare repository where no worktree has the default branch checked out** now exits 1. Add one with `git worktree add <dir> <branch>`.
+
 ### Added
 
 - `rig pr wait --commit <rev> --workflow <file or name>` finds the CI run of a commit, waits up to three minutes for it to appear, then waits for it as `--run <id>` does. `--event` and `--branch` narrow the match. GitHub needs `--workflow`; GitLab finds the pipeline by commit and takes none. `rig features` lists it as `wait-commit`.
+
+### Changed
+
+- A plain value of a `list` or `paths` field is now one item, commas included, in `rig task new`, `task set`, `task edit` and `finding add`; `--field acceptance="Returns 200, not 500"` used to be stored as two. For several, repeat `--field` or pass a JSON array (`--field 'tags=["a","b"]'`). `tasks` fields still split at commas, stored values are not touched, and a script passing `a,b` now stores one item. `rig finding add` keeps every value of a repeated list field, not only the last, and `rig task edit` shows a list of several items as a JSON array.
+- `rig tracker report` lets the newest change win; it never sent the status it had reported last a second time, even after the task had moved away and back. Now it reads the issue: another status there is overwritten if the task has moved since that report. If the task has not moved, the issue changed last: the report is skipped, rig says what the tracker shows, and `--json` gains `trackerStatus`. A status rig cannot read is then not sent, with a warning. When a moved task's issue already shows the status, rig records a `tracker-report` event with equal `from` and `to`, which hooks on that kind see.
+- The release workflow pins the actions that run beside the signing key to full commit ids, not tags that can move.
+
+### Fixed
+
+- A task ref with no `log.jsonl` no longer makes every read and write of every task fail. It is left out, with one line on stderr that names it.
+- A task log whose `created` line rig cannot read no longer drops the task without a word, which also let a second task be made for its issue. It is named on stderr, and linking an issue it may hold is refused (exit 2).
+- Task logs that together pass 64 MiB no longer make every command that reads the store fail.
+- A relative program such as `./scripts/h.sh` is now looked up in the folder it starts in, not the folder rig runs in.
+- A hook or other program that exited in time, but left something holding its output open past its timeout, is no longer reported as timed out, and a hook no longer runs again for it. Its exit status decides.
+- Closing the terminal no longer leaves a `rig hooks deliver` hook program running while the next runner starts the same event again: SIGHUP now stops the run as an interrupt does. A runner started with `nohup` keeps running.
+- A host and a devcontainer that share a repository no longer both deliver one queued event. A lease names its machine, and another machine's lease is taken over only once its heartbeat is over 2 minutes old and then stays unchanged for 45 seconds, so a dead runner there takes about 3 minutes to replace. Both machines need this version.
+- After a workflow rename, rig no longer says that queued hooks will deliver a write to an older task. It says that the hook does not, and why, and the runner reports how many events it passed over.
+- The example review loop in docs/workflows.md let a task at its round cap return to `implementing` uncounted. Every move back now counts a round. A copy of the old example keeps the old moves.
+- `rig workflow validate` now warns on stderr about a move that enters a sha-bound state without recording a sha, after which the task could drop out of it with no hint why. The exit code does not change.
+- A workflow with a state that only a new commit reaches is no longer refused as unreachable.
+- `rig task move` no longer drops a `--sha`, `--pr` or `--reason` that the move does not take without saying so: stderr names each one.
+- `rig task move` recorded a short `--sha` as typed, so the task could leave a commit-bound state at once. It now records the full id when git, or else the ids already recorded on the task, give one commit that starts with it. Any other text, such as a branch or tag name, is recorded as given, with a warning.
+- The `shaIs` gate now accepts the full id of a commit that an older rig recorded short or in upper case.
+- `rig task move` warns when a short `--sha` fits more than one commit and it takes the one already recorded on the task, and names the full id.
+- `rig note add ""`, as from an unset shell variable, wrote a repository note; it now exits 2 and writes nothing.
+- A `rig tracker push` followed by a refresh no longer overwrites fields that push never sent, such as priority or labels. A mapped field the task had a value for and push did not send now stays with the task, so `rig task set` can change it. A task pushed by an older rig keeps its old owned list; `rig tracker refresh --dry-run` shows what a refresh would replace.
+- `rig tracker push` accepts a task's own type named in `tracker.push.types` or `tracker.push.levels`, in any letter case, and refuses any other. The task may take the tracker's spelling of it.
+- `rig task link` replaced a task's title and body with the issue's without a word. It now prints a line on stderr for each replaced field, and `--json` gains `replaced` with the old values.
+- `rig tracker refresh` ignored a parent added or changed on the issue after the link. It now gives a task with no parent the issue's current one, unless you cleared it, and records the parent the tracker showed. It never moves a task's parent, but warns when the issue is under another, or under none after the tracker once showed it under that one. It says to run `rig tracker push` for an issue push has not attached yet, and "not checked" when it cannot tell. A resumed push no longer moves a GitLab issue out of an epic in a higher-level group.
+- A failed GitLab lookup no longer makes `rig tracker refresh` report an epic as `gone`: the task is an `error` and the exit code is 2.
+- A wrong `tracker.url` path for Jira, or a GitLab network error that happened to contain 404, no longer makes `rig tracker refresh` report tasks as `gone` with exit 0. Only an answer that says the issue does not exist means that; anything else is an `error` and exit 2. A missing or inaccessible GitLab project is an `error` too.
+- `rig task finish` with a detached main checkout and no default branch merged onto no branch and deleted the task branch. It now exits 1 and changes nothing.
+- `rig task finish` exited 2 after merging a task branch that had been pushed and then committed to again. It now deletes the local branch and exits 0.
+- `rig task start` and `finish` now work in a bare repository with linked worktrees, also with `safe.bareRepository=explicit`: the worktree on the default branch serves as the main checkout. `start` used to make the new worktree inside the bare directory, and `finish` stopped with exit 2.
+- A `repos` section of `~/.rig/config.json` whose name differs from the `origin` address only in upper and lower case was ignored, `push.prefixes` included. It is now used when no section matches exactly, so an unknown key or a bad value in it now stops rig with an error naming the file, the section and the key, and must be fixed after upgrading. `rig config unset --repo` leaves a section it empties as `{}` while another differs from it only in case.
+- A config key written twice, flat (`"tracker.kind"`) and nested, read as either value at random. The nested one now wins, `rig config list` warns, and `set` and `unset` clean up both.
+- `rig login jira --store file` said "Logged in" while rig went on using an older keychain token for the account. It now removes that keychain entry once the new token is checked and stored, and exits 2 if that entry cannot be removed.
+- Nothing that happens to the standard error of `rig hooks deliver`, such as a paused terminal, stops its heartbeats, holds a lock or keeps it from ending on a signal, and a reader that goes away ends the run cleanly. Before, the same event could run a second time.
+- `rig push` says why it failed: it printed only git's last line, often just advice, which could hold a token. A failed push prints the reason git or a hook gave. When an address of `origin` holds a user name (except `git`, and except any name in an ssh address), a password or a query, rig prints a fixed message instead and says to run `git push` for the reason. So **with a name or token in an http address you no longer see the reason from rig**, and a valid address with an `@` in its path, a local path included, gets the fixed message too.
+- `rig push` exits 2, saying which, when there is no remote called `origin` or it has no URL, also where git would have taken the name for a folder or a rewrite rule and pushed there (an `origin` with no URL but a rewrite rule for that word is still pushed). It does the same for an address with a line break, and for a group of remotes also called `origin` (`remotes.origin`), to which newer versions of git push instead. An `origin` set only in your own git config counts; one set up only through `remote.origin.vcs` is refused although `git push` works.
+- `rig push` turns git's tracing (`GIT_TRACE` and the like) off, also to a file. For a trace, run `git push`.
+- rig's messages about `~/.rig/config.json`, and those of `rig login`, `rig logout` and the tracker, no longer print a user name, password, token or query from the address of `origin`. An address with an `@` after its host, or a `?` in what would be its key, has no repo key, also when it works (an `@` in its path): so no `--repo` section and no Jira login of its own. A section under the old name stops every command that reads the config until you correct the address or delete the section by hand, and a GitHub or GitLab tracker with such an address needs `tracker.url`. Usual https and ssh addresses keep their key.
 
 ## [1.2.2] - 2026-12-22
 
