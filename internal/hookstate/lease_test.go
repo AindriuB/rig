@@ -20,6 +20,11 @@ func writeLease(t *testing.T, dir, hook string, h Holder) {
 	}
 }
 
+// acquire is a single look by a caller of its own.
+func acquire(dir, hook, machine string) (*Lease, error) {
+	return new(Watch).Acquire(dir, hook, machine)
+}
+
 func ownStart(t *testing.T) uint64 {
 	t.Helper()
 	s, ok, err := proc.StartTime(os.Getpid())
@@ -31,7 +36,7 @@ func ownStart(t *testing.T) uint64 {
 
 func TestAC3LiveHolderKeepsLeaseDespiteOldBeat(t *testing.T) {
 	dir := t.TempDir()
-	l, err := Acquire(dir, "chat")
+	l, err := acquire(dir, "chat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +45,7 @@ func TestAC3LiveHolderKeepsLeaseDespiteOldBeat(t *testing.T) {
 	writeLease(t, dir, "chat", h)
 	old := time.Now().Add(-48 * time.Hour)
 	_ = os.Chtimes(leasePath(dir, "chat"), old, old)
-	_, err = Acquire(dir, "chat")
+	_, err = acquire(dir, "chat", "")
 	var he *HeldError
 	if !errors.As(err, &he) || he.Holder.PID != os.Getpid() {
 		t.Fatalf("err %v", err)
@@ -106,7 +111,7 @@ func TestAC4ExitedChildIsTakenOver(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if _, err := Acquire(dir, "chat"); err != nil {
+	if _, err := acquire(dir, "chat", ""); err != nil {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
@@ -125,7 +130,7 @@ func TestHelperSleep(t *testing.T) {
 func TestAC5DifferentStartTimeIsTakenOver(t *testing.T) {
 	dir := t.TempDir()
 	writeLease(t, dir, "chat", Holder{PID: os.Getpid(), Start: ownStart(t) + 12345, Token: "x", Beat: time.Now()})
-	if _, err := Acquire(dir, "chat"); err != nil {
+	if _, err := acquire(dir, "chat", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -141,7 +146,7 @@ func TestAC6OneWinnerOnStaleLease(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if _, err := Acquire(dir, "chat"); err == nil {
+			if _, err := acquire(dir, "chat", ""); err == nil {
 				wins.Add(1)
 			}
 		}()
@@ -155,7 +160,7 @@ func TestAC6OneWinnerOnStaleLease(t *testing.T) {
 
 func TestAC7ReleaseAfterTakeoverKeepsNewHolder(t *testing.T) {
 	dir := t.TempDir()
-	old, err := Acquire(dir, "chat")
+	old, err := acquire(dir, "chat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +168,7 @@ func TestAC7ReleaseAfterTakeoverKeepsNewHolder(t *testing.T) {
 	h := old.me
 	h.Start++
 	writeLease(t, dir, "chat", h)
-	nl, err := Acquire(dir, "chat")
+	nl, err := acquire(dir, "chat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,13 +181,13 @@ func TestAC7ReleaseAfterTakeoverKeepsNewHolder(t *testing.T) {
 	if err := old.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Acquire(dir, "chat"); err == nil {
+	if _, err := acquire(dir, "chat", ""); err == nil {
 		t.Fatal("new holder's lease was removed")
 	}
 	if err := nl.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Acquire(dir, "chat"); err != nil {
+	if _, err := acquire(dir, "chat", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -192,7 +197,7 @@ func TestUnparsableLeaseIsStale(t *testing.T) {
 	if err := os.WriteFile(leasePath(dir, "chat"), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Acquire(dir, "chat"); err != nil {
+	if _, err := acquire(dir, "chat", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -204,7 +209,7 @@ func TestAuditC4OtherMachineJudgedByBeat(t *testing.T) {
 		h := Holder{PID: os.Getpid(), Start: start, Token: "x", Machine: "there", Beat: time.Now().Add(-Stale + 10*time.Second)}
 		writeLease(t, dir, "chat", h)
 		var he *HeldError
-		if _, err := Acquire(dir, "chat", "here"); !errors.As(err, &he) {
+		if _, err := acquire(dir, "chat", "here"); !errors.As(err, &he) {
 			t.Fatalf("%s: fresh beat: %v", name, err)
 		}
 		h.Beat = time.Now().Add(-Stale)
@@ -228,7 +233,7 @@ func TestAuditC4LeaseWithNoMachineJudgedByProcess(t *testing.T) {
 	dir := t.TempDir()
 	writeLease(t, dir, "chat", Holder{PID: os.Getpid(), Start: ownStart(t), Token: "x", Beat: time.Now().Add(-time.Hour)})
 	var he *HeldError
-	if _, err := Acquire(dir, "chat", "here"); !errors.As(err, &he) {
+	if _, err := acquire(dir, "chat", "here"); !errors.As(err, &he) {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -240,7 +245,7 @@ func TestAuditC4WatchFirstLookRefuses(t *testing.T) {
 		dir := t.TempDir()
 		writeLease(t, dir, "chat", Holder{PID: os.Getpid(), Start: start, Token: "x", Machine: "there", Beat: time.Now().Add(-time.Hour)})
 		var he *HeldError
-		if _, err := Acquire(dir, "chat", "here"); !errors.As(err, &he) {
+		if _, err := acquire(dir, "chat", "here"); !errors.As(err, &he) {
 			t.Errorf("%s: a first look took the lease: %v", name, err)
 		}
 		if h, _, _ := Inspect(dir, "chat", "here"); h == nil || h.Token != "x" {

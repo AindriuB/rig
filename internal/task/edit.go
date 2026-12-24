@@ -61,19 +61,13 @@ func EditFile(wf *workflow.Workflow, t store.Task, render func(any) string) stri
 	return b.String()
 }
 
-// ParseEdit reads an edit file back into the values that changed. A value
-// changed when its section's text differs from the text EditFile wrote for
-// it, not when it differs from the stored value, so a value that does not
-// survive the round trip (trailing spaces, a newline in a title, CRLF) is left
-// alone unless the user touched it. A section that is missing leaves its field
-// alone.
-func ParseEdit(wf *workflow.Workflow, t store.Task, text string, render func(any) string) (map[string]any, error) {
-	changed, _, err := ParseEditPlain(wf, t, text, render)
-	return changed, err
-}
-
-// ParseEditPlain is ParseEdit, and also gives the item of each changed paths
-// field whose section held a plain value (see workflow.PlainPathItem).
+// ParseEditPlain reads an edit file back into the values that changed, and
+// also gives the item of each changed paths field whose section held a plain
+// value (see workflow.PlainPathItem). A value changed when its section's text
+// differs from the text EditFile wrote for it, not when it differs from the
+// stored value, so a value that does not survive the round trip (trailing
+// spaces, a newline in a title, CRLF) is left alone unless the user touched
+// it. A section that is missing leaves its field alone.
 func ParseEditPlain(wf *workflow.Workflow, t store.Task, text string, render func(any) string) (changed map[string]any, plain map[string]string, err error) {
 	known := map[string]bool{"body": true}
 	for n := range wf.Fields {

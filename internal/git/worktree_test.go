@@ -73,7 +73,7 @@ func TestWorktreeLifecycle(t *testing.T) {
 	if _, err := os.Stat(wt); err == nil {
 		t.Fatal("worktree directory still there")
 	}
-	if err := r.DeleteBranch(ctx, "task/a", false); err != nil {
+	if err := r.DeleteBranch(ctx, "task/a"); err != nil {
 		t.Fatalf("DeleteBranch: %v", err)
 	}
 	if ok, _ := r.BranchExists(ctx, "task/a"); ok {
@@ -161,6 +161,25 @@ func TestMergeNoFFOtherFailureIsAbortedAndReported(t *testing.T) {
 	}
 	if out := sh(t, repo, "status", "--porcelain"); out != "" {
 		t.Fatalf("tree left dirty: %q", out)
+	}
+}
+
+// The refusal comes first: in a directory that does not exist, git cannot run.
+func TestDeleteBranchUnmergedAndOption(t *testing.T) {
+	repo, _ := newRepo(t)
+	r := Repo{Dir: repo}
+	sh(t, repo, "checkout", "-q", "-b", "side")
+	sh(t, repo, "commit", "-q", "--allow-empty", "-m", "side")
+	sh(t, repo, "checkout", "-q", "main")
+	if err := r.DeleteBranch(ctx, "side"); err != nil {
+		t.Fatalf("DeleteBranch: %v", err)
+	}
+	if ok, _ := r.BranchExists(ctx, "side"); ok {
+		t.Fatal("unmerged branch still there")
+	}
+	err := Repo{Dir: filepath.Join(repo, "missing")}.DeleteBranch(ctx, "--all")
+	if err == nil || err.Error() != `git branch: invalid branch "--all"` {
+		t.Fatalf("err = %v, want the refusal", err)
 	}
 }
 

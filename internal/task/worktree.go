@@ -191,7 +191,7 @@ func RollBack(ctx context.Context, repo git.Repo, wt, branch, base string, branc
 		if tip == "" || tip != want {
 			return done(fmt.Sprintf("; the branch %s was left: it is not at %s", branch, base))
 		}
-		if derr := repo.DeleteBranch(ctx, branch, true); derr != nil {
+		if derr := repo.DeleteBranch(ctx, branch); derr != nil {
 			return done(fmt.Sprintf("; and the branch %s could not be removed again: %v", branch, derr))
 		}
 		removed = append(removed, "the branch")

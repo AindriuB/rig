@@ -613,7 +613,7 @@ func TestDeliverSkipsHookHeldByLiveRunner(t *testing.T) {
 	e := newDeliverEnv(t, fromStart(queuedHook))
 	e.newTask("a")
 	dir := filepath.Dir(e.statePath())
-	l, err := hookstate.Acquire(dir, "q")
+	l, err := acquireLease(dir, "q")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -747,10 +747,15 @@ func TestDeliverFollowKeepsRunningPastStateError(t *testing.T) {
 	}
 }
 
+// acquireLease is a single look by a caller of its own, with no machine id.
+func acquireLease(dir, hook string) (*hookstate.Lease, error) {
+	return new(hookstate.Watch).Acquire(dir, hook, "")
+}
+
 // AC3
 func TestDeliverTakenOverLeaseIsDropped(t *testing.T) {
 	dir := t.TempDir()
-	l, err := hookstate.Acquire(dir, "q")
+	l, err := acquireLease(dir, "q")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -790,7 +795,7 @@ func (e *deliverEnv) takeLease() {
 		e.t.Error(err)
 		return
 	}
-	other, err := hookstate.Acquire(filepath.Dir(e.statePath()), "q")
+	other, err := acquireLease(filepath.Dir(e.statePath()), "q")
 	if err != nil {
 		e.t.Error(err)
 		return
@@ -984,8 +989,8 @@ func TestDeliverFollowLogsLeaseErrorOnce(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	}
-	_, err1 := hookstate.Acquire(dir, "q")
-	_, err2 := hookstate.Acquire(dir, "q")
+	_, err1 := acquireLease(dir, "q")
+	_, err2 := acquireLease(dir, "q")
 	if err1 == nil || err2 == nil || err1.Error() == err2.Error() {
 		t.Fatalf("setup: want two failures with different text, got %v and %v", err1, err2)
 	}

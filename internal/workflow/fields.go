@@ -104,7 +104,7 @@ func EditListText(f Field, v any) (text string, ok bool) {
 	if len(items) == 0 {
 		return "", true
 	}
-	// A CR goes into JSON: ParseEdit reads CRLF as LF.
+	// A CR goes into JSON: ParseEditPlain reads CRLF as LF.
 	if s := items[0]; len(items) == 1 && s != "" && s == strings.TrimSpace(s) &&
 		!strings.HasPrefix(s, "[") && !strings.Contains(s, "\r") {
 		return s, true

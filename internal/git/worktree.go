@@ -158,17 +158,13 @@ func (r Repo) MergeNoFF(ctx context.Context, message, sha string) error {
 	return fmt.Errorf("git merge: %s: %w", reason, err)
 }
 
-// DeleteBranch deletes a local branch: with -d, which refuses an unmerged
-// one, or with -D when force is set.
-func (r Repo) DeleteBranch(ctx context.Context, branch string, force bool) error {
-	flag := "-d"
-	if force {
-		flag = "-D"
-	}
+// DeleteBranch deletes a local branch with -D, so an unmerged one goes too:
+// the caller must check first.
+func (r Repo) DeleteBranch(ctx context.Context, branch string) error {
 	if strings.HasPrefix(branch, "-") {
 		return fmt.Errorf("git branch: invalid branch %q", branch)
 	}
-	_, err := r.out(ctx, "branch", flag, "--", branch)
+	_, err := r.out(ctx, "branch", "-D", "--", branch)
 	return err
 }
 

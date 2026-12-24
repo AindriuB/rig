@@ -14,6 +14,7 @@ import (
 
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/memstore"
+	taskpkg "github.com/AindriuB/rig/internal/task"
 	"github.com/AindriuB/rig/internal/tracker"
 	"github.com/AindriuB/rig/internal/tracker/trackertest"
 	"github.com/AindriuB/rig/internal/workflow"
@@ -709,7 +710,7 @@ func TestEditFileRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := parseEdit(w.wf, cur, editFile(w.wf, cur))
+	changed, _, err := taskpkg.ParseEditPlain(w.wf, cur, editFile(w.wf, cur), renderValue)
 	if err != nil || len(changed) != 0 {
 		t.Fatalf("a file written and read back differs: %v, %v", changed, err)
 	}
@@ -1146,7 +1147,7 @@ func TestEditFileAuditF1ListsParseBack(t *testing.T) {
 				with := store.Task{Title: "T", Fields: map[string]any{field: c.items}}
 				base := store.Task{Title: "T", Fields: map[string]any{field: []any{"other"}}}
 				file := editFile(w.wf, with)
-				changed, err := parseEdit(w.wf, base, file)
+				changed, _, err := taskpkg.ParseEditPlain(w.wf, base, file, renderValue)
 				if err != nil || len(changed) != 1 || !sameValue(changed[field], c.items) {
 					t.Errorf("parsed %#v (%v), want %#v from\n%s", changed, err, c.items, file)
 				}

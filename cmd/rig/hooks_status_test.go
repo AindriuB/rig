@@ -290,7 +290,7 @@ func TestAuditC4WatchSkipInterrupted(t *testing.T) {
 // AC3 / the runner race: skip refuses while a live runner holds the lease.
 func TestHooksSkipRefusesLiveRunner(t *testing.T) {
 	e := newParkedEnv(t)
-	l, err := hookstate.Acquire(filepath.Dir(e.statePath()), "q")
+	l, err := acquireLease(filepath.Dir(e.statePath()), "q")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestHooksWarnsOnceWithNoRunner(t *testing.T) {
 	if !strings.Contains(r.errOut, "rig task move: warning: ") || !strings.Contains(r.errOut, "rig hooks deliver --follow") {
 		t.Fatalf("stderr = %q", r.errOut)
 	}
-	l, err := hookstate.Acquire(filepath.Dir(e.statePath()), "q")
+	l, err := acquireLease(filepath.Dir(e.statePath()), "q")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func TestHooksWarnsOnStaleHeartbeat(t *testing.T) {
 		e := newDeliverEnv(t, fromStart(queuedHook))
 		a := e.newTask("a")
 		dir := filepath.Dir(e.statePath())
-		l, err := hookstate.Acquire(dir, "q")
+		l, err := acquireLease(dir, "q")
 		if err != nil {
 			t.Fatal(err)
 		}
