@@ -77,7 +77,10 @@ Per task: the issue type (from `tracker.push`), title, body, acceptance
 criteria, one marker label and the parent issue's key. Acceptance criteria go
 only to Jira with `tracker.jira.acceptanceField` set (on GitHub the adapter
 can write them into the body as a checklist, but push does not send them), and
-come from the field the workflow maps to the `acceptance` attribute. Findings,
+come from the field the workflow maps to the `acceptance` attribute. A
+criterion's white space is sent as written, except that its ends are trimmed, a
+line break with the white space around it becomes one space, and a tab or other
+white space beside a `*` or `_` is sent as a space. Findings,
 notes, counters, events and other fields never leave. `--dry-run` prints the
 exact payload per task and writes nothing.
 
