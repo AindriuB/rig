@@ -228,8 +228,8 @@ func wikiInline(s string) string {
 }
 
 // wikiEmphasisEnd returns the index of the marker closing the one at s[i], or
-// -1. The opening marker follows a non-word character and precedes a non-space;
-// the closing one follows a non-space, is not escaped and precedes a non-word
+// -1. The opening marker follows a non-word character, other than an unescaped
+// copy of itself, and precedes a non-space; the closing one follows a non-space, is not escaped and precedes a non-word
 // character.
 func wikiEmphasisEnd(s string, i int) int {
 	c := s[i]
@@ -237,7 +237,7 @@ func wikiEmphasisEnd(s string, i int) int {
 		return -1
 	}
 	if i > 0 {
-		if r, _ := utf8.DecodeLastRuneInString(s[:i]); unicode.IsLetter(r) || unicode.IsDigit(r) || r == rune(c) {
+		if r, _ := utf8.DecodeLastRuneInString(s[:i]); unicode.IsLetter(r) || unicode.IsDigit(r) || r == rune(c) && !wikiEscaped(s, i-1) {
 			return -1
 		}
 	}

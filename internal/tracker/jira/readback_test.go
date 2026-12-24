@@ -54,6 +54,15 @@ func TestReadBackCriteria(t *testing.T) {
 	}
 }
 
+// A v2 create keeps the escaped star before bold text.
+func TestReadBackCriterionEscapedStarBeforeBold(t *testing.T) {
+	want := []string{`\***x** y`}
+	created, read := readBack(t, 2, tracker.NewIssue{Acceptance: want})
+	if !slices.Equal(created.Acceptance, want) || !slices.Equal(read.Acceptance, want) {
+		t.Errorf("Create = %q, Issue = %q, want %q", created.Acceptance, read.Acceptance, want)
+	}
+}
+
 // AC2
 func TestReadBackCriterionLineBreak(t *testing.T) {
 	sent := []string{"  one \t\n\n  two  words\r\nthree\rfour \n", "next", "last"}
@@ -102,6 +111,11 @@ func TestReadBackWikiEscapes(t *testing.T) {
 		`_a\_b_`:                `*a_b*`,
 		`[a\_b|https://e.io]`:   `[a_b](https://e.io)`,
 		`[\*x\*|https://e.io]`:  `[\*x\*](https://e.io)`,
+		// An escaped marker just before markup does not switch it off.
+		`\**Note:* prices exclude VAT`: `\***Note:** prices exclude VAT`,
+		`\__x_`:                        `_*x*`,
+		// An unescaped one still does.
+		`a**x*`: `a**x*`,
 		// Unescaped markup reads as before.
 		`*x*`:                     `**x**`,
 		`_x_`:                     `*x*`,
