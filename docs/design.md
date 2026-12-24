@@ -299,14 +299,19 @@ warning: --pr is not recorded: the move from <from> to <to> does not take it`.
 argument is empty; leave it out for a repository note`; with no task argument it
 writes a repository note.
 
-**Damaged logs.** A task or note ref with no `log.jsonl`, or a task log whose
-`created` event rig cannot read, is left out of every read and never written to.
+**Damaged logs.** A task or note ref with no `log.jsonl` or with a corrupt git
+object, or a task log whose `created` event rig cannot read, is left out of every
+read and never written to.
 A command that reads it prints one stderr line, `rig: <ref> cannot be read; it is
 left out`; `--json` output is unchanged. `rig task show` with the full id of a
 damaged log exits 2 and says that it cannot be read. `rig task new --from`, `rig
 tracker pull` and `rig task link` refuse (exit 2, nothing written) an issue that
 a damaged log may link: `<ref> cannot be read and holds a link to <key>; not
-linking it again`.
+linking it again`. Nothing in a log with a corrupt object can be read, so it
+refuses no link and `rig task new --once` does not see it. Adding a repository
+note to a corrupt notes log fails with git's error, which names the object. More
+than 16 corrupt objects in one read, or any other failure to read them, is still
+an error.
 
 **Hooks and the event feed (0.7.0).** A hook is given
 `{"format":1,"event","task","effective"}` on standard input, and `rig events
@@ -660,7 +665,8 @@ state`.
   follows the normal one. When the tracker's capabilities alone empty the
   request, the run exits 0 with the warnings and the normal (or dry-run) line,
   and `skipped` is false. A check that cannot be recorded exits 2 with
-  `could not record the status check`.
+  `could not record the status check`, or `sent, but could not record it` when a
+  comment was sent too.
 - There is no lock: two report runs at once can both send, and a change a person
   makes between the read and the send is overwritten.
 - `--if-linked` is a different skip: for a task with no tracker link, or a

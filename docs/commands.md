@@ -24,8 +24,10 @@ Naming two different formats, or an unknown one, is exit 2.
 An unknown flag always exits 2. `--json` output and the exit codes are a
 stable contract, described in [design.md](design.md).
 
-A damaged task log does not stop other commands: it is left out, and a command
-that reads it prints `rig: <ref> cannot be read; it is left out` on stderr.
+A damaged task log, one with a corrupt git object included, does not stop other
+commands: it is left out, and a command that reads it prints `rig: <ref> cannot
+be read; it is left out` on stderr. More than 16 corrupt objects in one read, or
+any other failure to read them, is still an error.
 
 ## Tasks
 
@@ -210,7 +212,7 @@ rig tracker status                        Check the tracker connection and confi
 | `rig tracker pull` | Creates linked tasks from one issue, a search or a label, and with `--children` the issue's sub-issues. | 0; 1 `--state` refused; 2 on any error, or if any issue failed |
 | `rig tracker push` | Creates an issue on the tracker for a task that has none, and with `--tree` for its unlinked descendants, then links each. The type comes from the workflow's `tracker.push`. `--dry-run` prints what would be sent. | 0; 1 refused before anything is created; 2 on any other error, including a create that failed part way |
 | `rig tracker refresh` | Re-reads linked issues and overwrites the owned fields of their tasks with the tracker's values. `--dry-run` writes nothing. | 0; 2 on any error, or if any task failed |
-| `rig tracker report` | Sends a linked task's progress to its issue: a status from the workflow's `tracker.report.status`, then a comment (`pr`, `state` or `summary`; findings and notes only with `--include`). With neither `--status` nor `--comment` it sends the status and a `state` comment. Each send is recorded in a `tracker-report` event (the status as `from`, `to` and the requested `asked`). A comment already sent is skipped. For a status already reported, rig reads the issue: another status there is overwritten if the task has moved since, and otherwise left alone (`--json` has `trackerStatus`; unread, nothing is sent and rig warns). The wanted status found there after a move is recorded as an event with equal `from` and `to`, and not sent. `--dry-run` prints what would be sent and writes nothing. With `--if-linked`, a task with no tracker link, or a repository with no tracker, sends nothing and exits 0 (`--json` prints `{"skipReason": "not linked"}` or `"no tracker"`). | 0; 1 no status mapped for the state, no such transition, or no pull request for `--comment pr`, with nothing sent; 2 on any other error |
+| `rig tracker report` | Sends a linked task's progress to its issue: a status from the workflow's `tracker.report.status`, then a comment (`pr`, `state` or `summary`; findings and notes only with `--include`). With neither `--status` nor `--comment` it sends the status and a `state` comment. Each send is recorded in a `tracker-report` event (the status as `from`, `to` and the requested `asked`). A comment the same as the last one of its kind is skipped. For a status the same as the last one reported, rig reads the issue: another status there is overwritten if the task has moved since, and otherwise left alone (`--json` has `trackerStatus`; unread, nothing is sent and rig warns). The wanted status found there after a move is recorded as an event with equal `from` and `to`, and not sent. `--dry-run` prints what would be sent and writes nothing. With `--if-linked`, a task with no tracker link, or a repository with no tracker, sends nothing and exits 0 (`--json` prints `{"skipReason": "not linked"}` or `"no tracker"`). | 0; 1 no status mapped for the state, no such transition, or no pull request for `--comment pr`, with nothing sent; 2 on any other error |
 | `rig tracker show`, `rig tracker status` | Prints one issue; or prints the tracker kind and the scope it came from, whether its configuration is trusted, what it supports and whether the login works, and, for Jira, whether the configured project exists. Neither writes. | 0; 2 on any error |
 
 ## Hooks
