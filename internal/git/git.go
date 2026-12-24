@@ -3,12 +3,15 @@
 package git
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +37,10 @@ const (
 var env = []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0"}
 
 func (r Repo) run(ctx context.Context, timeout time.Duration, args ...string) (proc.Result, error) {
+	return r.runWith(ctx, proc.Options{Env: env, Timeout: timeout}, args...)
+}
+
+func (r Repo) runWith(ctx context.Context, o proc.Options, args ...string) (proc.Result, error) {
 	full := args
 	switch {
 	case r.GitDir != "":
@@ -41,7 +48,7 @@ func (r Repo) run(ctx context.Context, timeout time.Duration, args ...string) (p
 	case r.Dir != "":
 		full = append([]string{"-C", r.Dir}, args...)
 	}
-	return proc.Run(ctx, proc.Options{Env: env, Timeout: timeout}, "git", full...)
+	return proc.Run(ctx, o, "git", full...)
 }
 
 func (r Repo) out(ctx context.Context, args ...string) (string, error) {
@@ -335,13 +342,123 @@ var plainBranchRE = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 // ErrRejected reports a push the remote, or a local hook, turned down.
 var ErrRejected = errors.New("push rejected")
 
+// ErrNoRemote and ErrNoURL are PushURLs' answers for a remote git cannot push to.
+var (
+	ErrNoRemote = errors.New("no such remote")
+	ErrNoURL    = errors.New("remote has no URL")
+	// ErrLineBreak is a url with a line break, ErrPushLineBreak a pushurl.
+	ErrLineBreak     = errors.New("remote address has a line break")
+	ErrPushLineBreak = fmt.Errorf("push %w", ErrLineBreak)
+	// ErrRemoteGroup: git would push to the group instead of the remote.
+	ErrRemoteGroup = errors.New("a group of remotes has the remote's name")
+)
+
+// PushURLs is where `git push <remote>` would send.
+func (r Repo) PushURLs(ctx context.Context, remote string) ([]string, error) {
+	configured, err := r.configuredURL(ctx, remote)
+	if err != nil {
+		return nil, err
+	}
+	res, err := r.run(ctx, queryTimeout, "remote", "get-url", "--push", "--all", "--", remote)
+	var ee *proc.ExitError
+	if errors.As(err, &ee) && ee.Code == 2 {
+		if !configured {
+			return nil, ErrNoRemote
+		}
+		return r.outsidePushURLs(ctx, remote)
+	}
+	if err != nil {
+		return nil, cannotRead(remote, res, err)
+	}
+	// One newline only: an empty last address has to stay.
+	urls := strings.Split(strings.TrimSuffix(string(res.Stdout), "\n"), "\n")
+	for i := range urls {
+		urls[i] = strings.TrimSuffix(urls[i], "\r")
+	}
+	return pushable(remote, urls)
+}
+
+// configuredURL reports whether any git config gives remote an address. It
+// refuses a group of remotes of that name, and then an address with a line
+// break: get-url's answers are read line by line.
+func (r Repo) configuredURL(ctx context.Context, remote string) (bool, error) {
+	name := regexp.QuoteMeta(remote)
+	key := `^(remote\.` + name + `\.(url|pushurl)|remotes\.` + name + `)$`
+	// GIT_CONFIG changes the file `git config` reads, and nothing for a push.
+	o := without(proc.Options{Env: env, Timeout: queryTimeout}, "GIT_CONFIG")
+	res, err := r.runWith(ctx, o, "config", "-z", "--get-regexp", key)
+	var ee *proc.ExitError
+	if errors.As(err, &ee) && ee.Code == 1 {
+		return false, nil
+	}
+	if err != nil {
+		return false, cannotRead(remote, res, err)
+	}
+	entries := strings.Split(string(res.Stdout), "\x00")
+	for _, entry := range entries {
+		if name, _, _ := strings.Cut(entry, "\n"); name == "remotes."+remote {
+			return false, ErrRemoteGroup
+		}
+	}
+	for _, entry := range entries {
+		// A key with no value has no line feed after it.
+		name, value, _ := strings.Cut(entry, "\n")
+		if !strings.ContainsAny(value, "\r\n") {
+			continue
+		}
+		if strings.HasSuffix(name, ".pushurl") {
+			return false, ErrPushLineBreak
+		}
+		return false, ErrLineBreak
+	}
+	return true, nil
+}
+
+// pushable refuses a remote with no address, or with one git would take for a
+// folder: an empty one, or the remote's name, which git also answers for none.
+func pushable(remote string, urls []string) ([]string, error) {
+	noURL := func(u string) bool { return u == "" || u == remote }
+	if len(urls) == 0 || slices.ContainsFunc(urls, noURL) {
+		return nil, ErrNoURL
+	}
+	return urls, nil
+}
+
+// outsidePushURLs answers for a remote that get-url denies and a config does
+// set, so the user's or the system's: `remote -v` gives the URLs git really
+// pushes to, rewrites applied.
+func (r Repo) outsidePushURLs(ctx context.Context, remote string) ([]string, error) {
+	res, err := r.run(ctx, queryTimeout, "remote", "-v")
+	if err != nil {
+		return nil, cannotRead(remote, res, err)
+	}
+	var urls []string
+	for _, l := range strings.Split(string(res.Stdout), "\n") {
+		name, u, _ := strings.Cut(strings.TrimSuffix(l, "\r"), "\t")
+		if u, ok := strings.CutSuffix(u, " (push)"); ok && name == remote {
+			urls = append(urls, u)
+		}
+	}
+	return pushable(remote, urls)
+}
+
+func cannotRead(remote string, res proc.Result, err error) error {
+	reason := failureLines(string(res.Stderr))
+	if len(reason) == 0 {
+		return fmt.Errorf("cannot read the remote %s: %w", remote, err)
+	}
+	return fmt.Errorf("cannot read the remote %s%s", remote, withColon(reason))
+}
+
 // Push sends one local branch to the branch of the same name on remote and
 // sets it as the upstream. The refspec is spelled out in full, so neither
 // `push.default` nor a configured `remote.<name>.push` can widen it, and it
 // carries no `+`, so it can never force. Tags do not follow.
 //
 // Push does not decide whether the branch may be pushed; the caller does.
-func (r Repo) Push(ctx context.Context, remote, branch string) error {
+// urls are the remote's push URLs: when one holds credentials, the error carries
+// nothing that git wrote.
+func (r Repo) Push(ctx context.Context, remote, branch string, urls ...string) error {
 	if remote == "" || strings.HasPrefix(remote, "-") {
 		return fmt.Errorf("git push: invalid remote %q", remote)
 	}
@@ -353,15 +470,233 @@ func (r Repo) Push(ctx context.Context, remote, branch string) error {
 	}
 	ref := "refs/heads/" + branch
 	args := []string{"push", "--no-follow-tags", "--set-upstream", "--", remote, ref + ":" + ref}
-	res, err := r.run(ctx, pushTimeout, args...)
+	// Decided from the addresses alone, before git runs.
+	withhold := slices.ContainsFunc(urls, holdsCredentials)
+	res, err := r.runWith(ctx, untraced(pushTimeout), args...)
+	if err == nil {
+		return nil
+	}
+	return pushError(res, err, withhold)
+}
+
+// traceVars are git's variables that name a trace target.
+var traceVars = []string{
+	"GIT_TRACE", "GIT_TRACE_CURL", "GIT_TRACE_FSMONITOR", "GIT_TRACE_PACK_ACCESS", "GIT_TRACE_PACKET",
+	"GIT_TRACE_PACKFILE", "GIT_TRACE_PERFORMANCE", "GIT_TRACE_REFS", "GIT_TRACE_SETUP", "GIT_TRACE_SHALLOW",
+	"GIT_TRACE_WORKING_TREE_ENCODING", "GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF",
+}
+
+// untraced turns all of git's tracing off, to a file included: rig prints no
+// trace, and a user who wants one runs git push.
+func untraced(timeout time.Duration) proc.Options {
+	o := proc.Options{Env: slices.Clone(env), Timeout: timeout}
+	for _, name := range traceVars {
+		// "0" also overrides a trace2.*Target of the user's or system's config.
+		o.Env = append(o.Env, name+"=0")
+	}
+	// Set to anything, even "0", GIT_CURL_VERBOSE traces: it must not be passed on.
+	return without(o, "GIT_CURL_VERBOSE")
+}
+
+// without keeps the variable, its name in any case, out of what o inherits.
+func without(o proc.Options, variable string) proc.Options {
+	if _, ok := os.LookupEnv(variable); ok {
+		for _, kv := range os.Environ() {
+			if name, _, _ := strings.Cut(kv, "="); !strings.EqualFold(name, variable) {
+				o.EnvAllow = append(o.EnvAllow, name)
+			}
+		}
+	}
+	return o
+}
+
+// withheld is printed in place of git's text when an address holds credentials.
+const withheld = "git's message is not shown, because an address of origin may hold a user name, " +
+	`password or token; run "git push" to see it`
+
+var (
+	helperRE  = regexp.MustCompile(`^[A-Za-z0-9+.-]+::`)
+	encodedRE = regexp.MustCompile(`(?i)%(40|3a|2f|3f|23|25)`)
+	plainRE   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*$`)
+	scpRE     = regexp.MustCompile(`^[^@/:#%]+@[^@/:]+:[^@]*$`)
+)
+
+// holdsCredentials reads an address by the task file's table, first row that
+// fits. It fails closed: only what the table calls clean is clean.
+func holdsCredentials(address string) bool {
+	scheme, rest, isURL := strings.Cut(address, "://")
+	switch {
+	case helperRE.MatchString(address),
+		strings.Contains(address, "?"), encodedRE.MatchString(address),
+		isURL && (strings.Contains(address, "#") || !plainRE.MatchString(scheme)):
+		return true
+	case !strings.Contains(address, "@"):
+		return false
+	case isURL:
+		user := rest[:strings.LastIndex(rest, "@")]
+		ssh := slices.Contains([]string{"ssh", "git+ssh", "ssh+git"}, strings.ToLower(scheme))
+		return user == "" || strings.ContainsAny(user, "@:/%") || user != "git" && !ssh
+	}
+	return !scpRE.MatchString(address)
+}
+
+// pushError words a failed push from what git wrote.
+func pushError(res proc.Result, err error, withhold bool) error {
+	lines := []string{withheld}
+	if !withhold {
+		// Some versions of git leave a pre-push hook's stdout on stdout.
+		stdout := whole(res.Stdout, res.StdoutTruncated)
+		stderr := whole(res.Stderr, res.StderrTruncated)
+		lines = failureLines(string(stdout) + "\n" + string(stderr))
+		if res.StdoutTruncated || res.StderrTruncated {
+			lines = append(lines, "(git's output was too long; the rest is not shown)")
+		}
+	}
 	var ee *proc.ExitError
-	if errors.As(err, &ee) {
-		return fmt.Errorf("%w: %s", ErrRejected, lastLine(res.Stderr))
+	switch {
+	case errors.As(err, &ee):
+		return fmt.Errorf("%w%s", ErrRejected, withColon(lines))
+	case len(lines) == 0:
+		return fmt.Errorf("git push: %w", err)
+	case len(lines) == 1:
+		return fmt.Errorf("git push: %s: %w", lines[0], err)
 	}
-	if err != nil {
-		return wrap(args, res, err)
+	return fmt.Errorf("git push: %w:%s", err, listed(lines))
+}
+
+// whole drops the unfinished last line of a cut stream: it may hold half a secret.
+func whole(stream []byte, cut bool) []byte {
+	if !cut {
+		return stream
 	}
-	return nil
+	return stream[:bytes.LastIndexAny(stream, "\r\n")+1]
+}
+
+func withColon(lines []string) string {
+	switch len(lines) {
+	case 0:
+		return ""
+	case 1:
+		return ": " + lines[0]
+	}
+	return ":" + listed(lines)
+}
+
+// listed is one line after a space, or each of several on its own line.
+func listed(lines []string) string {
+	if len(lines) == 1 {
+		return " " + lines[0]
+	}
+	return "\n  " + strings.Join(lines, "\n  ")
+}
+
+const (
+	maxLines   = 20
+	maxLineLen = 500 // characters
+)
+
+// failureLines picks the lines of git's output that give a reason, redacted.
+// Unknown lines stay.
+func failureLines(out string) []string {
+	// Redact before splitting and cutting, so no half of a secret is left.
+	raw := strings.Split(strings.ReplaceAll(redact(out), "\r", "\n"), "\n")
+	var all []string
+	for _, l := range raw {
+		if l = strings.TrimRight(l, " \t"); l != "" {
+			all = append(all, l)
+		}
+	}
+	var lines, summary []string
+	for i := 0; i < len(all); i++ {
+		l, next := all[i], ""
+		if i+1 < len(all) {
+			next = all[i+1]
+		}
+		switch {
+		case strings.HasPrefix(l, "hint:"):
+		case l == "Please make sure you have the correct access rights" && next == "and the repository exists.":
+			i++
+		case strings.HasPrefix(l, "To ") && strings.HasPrefix(next, " ! ["):
+		case strings.HasPrefix(l, "error: failed to push some refs to "):
+			summary = append(summary, l)
+		case strings.HasPrefix(l, " ! ["):
+			lines = append(lines, l[1:]) // git pads its ref status by one
+		default:
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		lines = summary
+	}
+	dropped := max(0, len(lines)-maxLines)
+	lines = lines[dropped:]
+	for i, l := range lines {
+		if r := []rune(l); len(r) > maxLineLen {
+			lines[i] = string(r[:maxLineLen])
+		}
+	}
+	if dropped > 0 {
+		lines = append([]string{fmt.Sprintf("(%d earlier lines not shown)", dropped)}, lines...)
+	}
+	return lines
+}
+
+var (
+	schemeRE = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
+	authRE   = regexp.MustCompile(`(?i)authorization:[ \t]*([^\r\n]*[^ \t\r\n])`)
+)
+
+// hidden is a stretch of text to be replaced by with.
+type hidden struct {
+	from, to int
+	with     string
+}
+
+// redact removes from text, in every URL, all up to the last "@" and all after
+// the first "?", and Authorization header values. All are found in the text as
+// given and replaced in one pass.
+func redact(text string) string {
+	var spans []hidden
+	// Every scheme://, so that a URL inside another one is covered too.
+	for _, m := range schemeRE.FindAllStringIndex(text, -1) {
+		start, word := m[1], text[m[1]:]
+		if i := strings.IndexAny(word, " \t\n\f\r"); i >= 0 {
+			word = word[:i]
+		}
+		if at := strings.LastIndex(word, "@"); at >= 0 {
+			spans = append(spans, hidden{start, start + at + 1, ""})
+		}
+		if q := strings.Index(word, "?"); q >= 0 {
+			// The quote or colon that closes the URL in a message is not the query.
+			end := len(strings.TrimRight(word, `'":,.)`))
+			spans = append(spans, hidden{start + q + 1, start + end, "<redacted>"})
+		}
+	}
+	for _, m := range authRE.FindAllStringSubmatchIndex(text, -1) {
+		spans = append(spans, hidden{m[2], m[3], "<redacted>"})
+	}
+	return replace(text, spans)
+}
+
+// replace applies the spans at once. Overlapping ones become one: it reads as
+// the outer span when one holds the rest, else as <redacted>.
+func replace(text string, spans []hidden) string {
+	slices.SortFunc(spans, func(a, b hidden) int { return cmp.Or(a.from-b.from, b.to-a.to) })
+	var b strings.Builder
+	done := 0
+	for i := 0; i < len(spans); {
+		s := spans[i]
+		for i++; i < len(spans) && spans[i].from < s.to; i++ {
+			if spans[i].to > s.to {
+				s.to, s.with = spans[i].to, "<redacted>"
+			}
+		}
+		b.WriteString(text[done:s.from])
+		b.WriteString(s.with)
+		done = s.to
+	}
+	b.WriteString(text[done:])
+	return b.String()
 }
 
 // UnlandedCount is the number of commits reachable from tip but not from ref.

@@ -96,7 +96,26 @@ func (a *app) push(ctx context.Context, args []string) int {
 		return refuse("no local branch %s", branch)
 	}
 
-	if err := repo.Push(ctx, "origin", branch); err != nil {
+	// Last check: without a remote, git would take "origin" for an address.
+	urls, err := repo.PushURLs(ctx, "origin")
+	const lineBreak = `the address of the remote origin has a line break in it; set it again with "git remote %s origin <url>"`
+	switch {
+	case errors.Is(err, git.ErrRemoteGroup):
+		return refuse("a group of remotes is also called origin, and git would push to that group; " +
+			"rename or remove remotes.origin in your git config")
+	case errors.Is(err, git.ErrPushLineBreak): // before ErrLineBreak, which it wraps
+		return refuse(lineBreak, "set-url --push")
+	case errors.Is(err, git.ErrLineBreak):
+		return refuse(lineBreak, "set-url")
+	case errors.Is(err, git.ErrNoRemote):
+		return refuse(`there is no remote called origin; add one with "git remote add origin <url>"`)
+	case errors.Is(err, git.ErrNoURL):
+		return refuse(`the remote origin has no URL; set one with "git remote set-url origin <url>"`)
+	case err != nil:
+		return refuse("%v", err)
+	}
+
+	if err := repo.Push(ctx, "origin", branch, urls...); err != nil {
 		_, _ = fmt.Fprintf(a.stderr, "rig push: %s: %v\n", branch, err)
 		return 1
 	}
