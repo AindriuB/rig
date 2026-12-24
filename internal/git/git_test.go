@@ -172,7 +172,7 @@ func TestPush(t *testing.T) {
 	sh(t, repo, "config", "push.followTags", "true")
 
 	r := Repo{Dir: repo}
-	if err := r.Push(ctx, "origin", "task/07-foo"); err != nil {
+	if err := r.Push(ctx, "origin", "task/07-foo", []string{remote}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := sh(t, remote, "rev-parse", "task/07-foo"), sh(t, repo, "rev-parse", "HEAD"); got != want {
@@ -190,17 +190,17 @@ func TestPush(t *testing.T) {
 
 	// A rewritten branch is not a fast-forward, and Push never forces.
 	sh(t, repo, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten")
-	if err := r.Push(ctx, "origin", "task/07-foo"); !errors.Is(err, ErrRejected) {
+	if err := r.Push(ctx, "origin", "task/07-foo", []string{remote}); !errors.Is(err, ErrRejected) {
 		t.Fatalf("non-fast-forward push: err = %v, want ErrRejected", err)
 	}
-	if err := r.Push(ctx, "origin", "task/no-such"); !errors.Is(err, ErrRejected) {
+	if err := r.Push(ctx, "origin", "task/no-such", []string{remote}); !errors.Is(err, ErrRejected) {
 		t.Fatalf("missing branch: err = %v, want ErrRejected", err)
 	}
 
 	// A name that is not one plain branch never reaches git.
 	sh(t, repo, "branch", "task/08-bar")
 	for _, bad := range []string{"task/*", "task/07-foo:main", "+task/07-foo", "", "task/a b", "task/../main", "/task/x", "task//x", "task/x/", "refs/heads/*"} {
-		err := r.Push(ctx, "origin", bad)
+		err := r.Push(ctx, "origin", bad, []string{remote})
 		if err == nil || errors.Is(err, ErrRejected) {
 			t.Errorf("Push(%q) = %v, want a refusal before git runs", bad, err)
 		}
@@ -238,5 +238,21 @@ func TestGitDirNamesABareRepository(t *testing.T) {
 
 	if b, err := (Repo{GitDir: remote}).HeadBranch(ctx); err != nil || b != "main" {
 		t.Fatalf("HeadBranch = %q, %v", b, err)
+	}
+}
+
+// With no address to judge, git's text is withheld.
+func TestPushWithoutAddressesWithholds(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	repo, _ := newRepo(t)
+	for _, urls := range [][]string{nil, {}} {
+		err := Repo{Dir: repo}.Push(ctx, "origin", "task/no-such", urls)
+		if !errors.Is(err, ErrRejected) {
+			t.Fatalf("%#v: err = %v, want ErrRejected", urls, err)
+		}
+		if got := err.Error(); got != "push rejected: "+fixedMessage {
+			t.Errorf("%#v: got %q", urls, got)
+		}
 	}
 }

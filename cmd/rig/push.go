@@ -115,7 +115,7 @@ func (a *app) push(ctx context.Context, args []string) int {
 		return refuse("%v", err)
 	}
 
-	if err := repo.Push(ctx, "origin", branch, urls...); err != nil {
+	if err := repo.Push(ctx, "origin", branch, urls); err != nil {
 		_, _ = fmt.Fprintf(a.stderr, "rig push: %s: %v\n", branch, err)
 		return 1
 	}

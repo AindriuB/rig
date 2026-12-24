@@ -456,9 +456,9 @@ func cannotRead(remote string, res proc.Result, err error) error {
 // carries no `+`, so it can never force. Tags do not follow.
 //
 // Push does not decide whether the branch may be pushed; the caller does.
-// urls are the remote's push URLs: when one holds credentials, the error carries
-// nothing that git wrote.
-func (r Repo) Push(ctx context.Context, remote, branch string, urls ...string) error {
+// urls are the remote's push URLs: when one holds credentials, or the list is
+// empty or nil, the error carries nothing that git wrote.
+func (r Repo) Push(ctx context.Context, remote, branch string, urls []string) error {
 	if remote == "" || strings.HasPrefix(remote, "-") {
 		return fmt.Errorf("git push: invalid remote %q", remote)
 	}
@@ -471,7 +471,7 @@ func (r Repo) Push(ctx context.Context, remote, branch string, urls ...string) e
 	ref := "refs/heads/" + branch
 	args := []string{"push", "--no-follow-tags", "--set-upstream", "--", remote, ref + ":" + ref}
 	// Decided from the addresses alone, before git runs.
-	withhold := slices.ContainsFunc(urls, holdsCredentials)
+	withhold := len(urls) == 0 || slices.ContainsFunc(urls, holdsCredentials)
 	res, err := r.runWith(ctx, untraced(pushTimeout), args...)
 	if err == nil {
 		return nil

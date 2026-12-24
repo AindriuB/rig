@@ -106,7 +106,7 @@ func TestPushReasonDeadlineHidesCredentials(t *testing.T) {
 	}
 	short, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := Repo{Dir: repo}.Push(short, "origin", "task/07-foo", remote, "http://u:not-a-real-token@h.invalid/r")
+	err := Repo{Dir: repo}.Push(short, "origin", "task/07-foo", []string{remote, "http://u:not-a-real-token@h.invalid/r"})
 	if !errors.Is(err, proc.ErrTimeout) {
 		t.Fatalf("err = %v, want a timeout", err)
 	}
@@ -167,7 +167,7 @@ func TestPushReasonFixedMessage(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", address, err)
 		}
-		err = repo.Push(ctx, "origin", "task/07-foo", urls...)
+		err = repo.Push(ctx, "origin", "task/07-foo", urls)
 		if !errors.Is(err, ErrRejected) {
 			t.Fatalf("%q: %v", address, err)
 		}
