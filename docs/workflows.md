@@ -230,6 +230,40 @@ enum. They cannot carry `owns`. A finding's severity must be one of
 `findings.severities`; `NOTE` or any severity no `noOpenFindings` gate names
 never blocks anything.
 
+**Writing a value.** `--field <name>=<value>` on `rig task new`, `task set` and
+`finding add` reads a `list`, `paths` or `tasks` value like this:
+
+- **One item.** A plain `list` or `paths` value is one item, commas included:
+  `--field 'acceptance=Returns 200, not 500'`. A `tasks` value is split at
+  commas, and empty items are dropped.
+- **Several items.** Repeat `--field`, or give a JSON array of strings:
+  `--field 'tags=["a","b"]'`.
+- **No items.** An empty value, as in `--field tags=`, is an empty list.
+- **White space** at the ends of a plain value is cut, and of each part of a
+  split `tasks` value. Items of a JSON array are kept as written.
+- **An item that starts with `[`.** A value that starts with `[` is read as a
+  JSON array, and is refused (exit 2) if it is not one. Put such an item inside
+  an array: `--field 'tags=["[draft] title"]'`.
+
+`rig task edit` uses the same form for the text of a section: a `list` or
+`paths` section typed over several lines is one item, line breaks included. It
+shows a `list` or `paths` value of several items as a JSON array, and leaves a
+section you did not change alone.
+
+A plain `paths` value can look like several items. rig stores it as given, with
+the same exit code, and warns on stderr, also with `--json`:
+
+- `rig task new`, `task set` and `finding add`, for a value that holds a comma
+  and matches no tracked file:
+  `rig task set: warning: field owns: "a.go,b.go" is one item, commas included; for several, repeat --field or pass a JSON array`
+- `rig task edit`, for a changed section: the same with
+  `for several, write a JSON array` at the end, and, for one typed over several
+  lines, `line breaks included` in place of `commas included`, whatever files it
+  matches.
+
+There is no warning for a JSON array, or for a one-line value with a comma that
+matches a tracked file. `{a,b}` is not expanded, so `src/{a,b}.go` is one glob.
+
 ### Evals
 
 The top-level `evals` key declares the stages an evaluator can record with
