@@ -1,0 +1,29 @@
+{
+  "name": "eval-binding",
+  "version": 1,
+  "initial": "open",
+  "onNewCommit": "open",
+  "branch": "task/{slug}",
+  "states": {
+    "open": { "action": "verify" },
+    "verified": { "action": "finish", "shaBound": true },
+    "done": { "final": true }
+  },
+  "fields": {
+    "specRev": { "type": "string" },
+    "requiredCriteria": { "type": "list" }
+  },
+  "evals": {
+    "acceptance": {
+      "actors": ["acceptance"],
+      "verdicts": ["pass", "fail"],
+      "pass": ["pass"],
+      "specField": "specRev",
+      "criteriaField": "requiredCriteria"
+    }
+  },
+  "transitions": [
+    { "from": "open", "to": "verified", "takes": "sha", "gates": [{ "evals": ["acceptance"] }] },
+    { "from": "verified", "to": "done", "gates": [{ "evals": ["acceptance"] }] }
+  ]
+}
