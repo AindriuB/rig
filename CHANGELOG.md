@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-24
+
+### Before you upgrade
+
+- **The new workflow keys `specField` and `criteriaField`** are optional: a workflow file without them works as before. rig 1.3.0 and older refuse the whole file that has either key, so upgrade every machine, CI included, that reads the file before you add one. `rig features` lists `eval-requirements` where they work.
+
 ### Added
 
-- A workflow stage can require more of the record that decides it: `specField` names a task field its `--spec` must equal, and `criteriaField` a list field holding exactly its `--criterion` IDs, each passing. `rig task situation` gains `reason` on every failing stage, and `details`, also on the gate's `evidence` entries, when one of these two checks fails. `rig workflow explain` names the fields. `rig features` lists it as `eval-requirements`; rig 1.3.0 and older refuse a file with either key.
+- A workflow stage can require more of the record that decides it: `specField` names a task field its `--spec` must equal, and `criteriaField` a list field holding exactly its `--criterion` IDs, each passing. See [docs/workflows.md](docs/workflows.md#requiring-the-spec-revision-and-the-criteria).
+- `rig task situation --json` gains `reason` on every failing stage, and `details` when one of these two checks fails. The `evals` gate's `evidence` entries gain the same `details`.
+- `rig workflow explain` names the fields a stage requires.
+- [docs/workflows.md](docs/workflows.md#checking-the-report-behind-a-record) shows how a `command` gate can check the report behind a record, with an example verifier.
 
 ## [1.3.0] - 2026-12-24
 
@@ -330,7 +339,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/AindriuB/rig/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/AindriuB/rig/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/AindriuB/rig/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/AindriuB/rig/compare/v1.2.0...v1.2.1
