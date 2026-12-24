@@ -130,18 +130,13 @@ func (w *Watch) ended(h Holder, now time.Time) bool {
 	return now.Sub(w.since) >= WatchFor
 }
 
-// Acquire is a single look with no watch behind it: given this machine's id,
-// it never takes a lease that names another one. Leave machine out when the id
-// cannot be read; every lease is then judged by its process.
-func Acquire(dir, hook string, machine ...string) (*Lease, error) {
-	return new(Watch).Acquire(dir, hook, ownID(machine))
-}
-
 // Acquire looks at hook's lease in dir once and takes it if it can; it never
 // waits. If the lease is held, it returns a *HeldError naming the holder. A
 // stale lease is judged and taken over under one short lock, so of any number
 // of racing callers exactly one wins, and no heartbeat lands in between.
-// Another machine's old lease is taken by the look that ends the watch.
+// Another machine's old lease is taken by the look that ends the watch. Pass
+// "" as machine when the id cannot be read; every lease is then judged by its
+// process.
 func (w *Watch) Acquire(dir, hook, machine string) (*Lease, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("acquire lease: %w", err)

@@ -848,7 +848,3 @@ func (w *work) updateFields(ctx context.Context, t store.Task, changed map[strin
 }
 
 func editFile(wf *workflow.Workflow, t store.Task) string { return task.EditFile(wf, t, renderValue) }
-
-func parseEdit(wf *workflow.Workflow, t store.Task, text string) (map[string]any, error) {
-	return task.ParseEdit(wf, t, text, renderValue)
-}
