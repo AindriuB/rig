@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/AindriuB/rig/internal/tracker"
 )
@@ -131,7 +132,7 @@ func (a *Adapter) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issu
 	if id := a.cfg.AcceptanceField; id != "" && len(ni.Acceptance) > 0 {
 		var md strings.Builder
 		for _, item := range ni.Acceptance {
-			md.WriteString("- " + strings.Join(strings.Fields(item), " ") + "\n")
+			md.WriteString("- " + oneLine(item) + "\n")
 		}
 		if d == v3 {
 			fields[id] = markdownToADF(md.String())
@@ -158,6 +159,26 @@ func (a *Adapter) Create(ctx context.Context, ni tracker.NewIssue) (tracker.Issu
 		return tracker.Issue{Key: resp.Key, URL: a.browse(resp.Key)}, fmt.Errorf("jira: created %s but could not read it back: %w", resp.Key, err)
 	}
 	return is, nil
+}
+
+// oneLine trims s and replaces each line break, with the white space around
+// it, by one space. A tab or other white space beside a '*' or '_' becomes a
+// space too: emphasisEnd would otherwise read `cron<TAB>*<TAB>*` as emphasis.
+func oneLine(s string) string {
+	var parts []string
+	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if p = strings.TrimSpace(p); p != "" {
+			parts = append(parts, p)
+		}
+	}
+	r := []rune(strings.Join(parts, " "))
+	marker := func(i int) bool { return i >= 0 && i < len(r) && (r[i] == '*' || r[i] == '_') }
+	for i := range r {
+		if unicode.IsSpace(r[i]) && (marker(i-1) || marker(i+1)) {
+			r[i] = ' '
+		}
+	}
+	return string(r)
 }
 
 // setParent adds the parent to fields the way the deployment expects.
