@@ -50,6 +50,20 @@ and worktree of a repository finds the same `--repo` section, a fresh clone
 needs no setup, and backing up one file keeps all of it (see Q20).
 A repository with no `origin` has no repo key; `--repo` is then exit 2.
 
+A section is found in any case: the one named exactly as the repo key wins, else
+one that differs from it only in upper and lower case. So repositories on one
+host whose paths differ only in case share one section, unless each has its own.
+
+An address with an `@` after its host, or a `?` in what would be its key, is
+unclear: what stands there may be a password or token. It has no repo key, also
+when it works (an `@` in its path), and nor does an address that cannot be read
+as a URL or names no host and path. `--repo` is then exit 2, as with no
+`origin`, and there is no Jira login of the repository's own. rig never renames
+or deletes a section under the name such an address had before: while one
+exists, every command that reads the config exits with an error until the
+address is corrected (`@` as `%40` in an address with `://`) or the section
+deleted by hand.
+
 A key is looked up `--local`, then `--repo`, then `.claude/rig.json` for the
 two keys it holds (it is specific to the project, so it beats the global
 file), then `--global`, then the built-in default.
