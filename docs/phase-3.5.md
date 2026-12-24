@@ -81,6 +81,12 @@ come from the field the workflow maps to the `acceptance` attribute. Findings,
 notes, counters, events and other fields never leave. `--dry-run` prints the
 exact payload per task and writes nothing.
 
+The tracker owns a mapped field of the new link only if push left nothing of the
+task's to lose. A mapped field the task had a value for and push did not send is
+not owned, so `rig task set` can change it. Title and body are always owned, and
+so is a field the task has empty. For an issue found by its marker, a field
+counts as sent only when the issue holds the task's value.
+
 The marker label is `rig/<repo>/<slug>-<hash>`: `<repo>` is the main checkout's
 directory name made label-safe (lowercase, other characters `-`, at most 24
 characters), and `<hash>` the first 8 hex characters of the SHA-256 of the
@@ -90,7 +96,8 @@ builds are not migrated.
 
 ### Which type a task gets
 
-A task's own `type` field if set (it must be in `tracker.push.types`), else its
+A task's own `type` field if set (it must be in `tracker.push.types` or
+`tracker.push.levels`, in any letter case; any other is refused), else its
 linked issue's type, else one level below its parent's (the parent's position
 in `tracker.push.levels`), else the first level. rig refuses (exit 1, nothing
 created) a type or depth the workflow does not allow, a type the tracker does
