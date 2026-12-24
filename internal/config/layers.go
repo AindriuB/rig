@@ -61,6 +61,7 @@ type Layers struct {
 	root       string
 	repoKey    string // "" when the remote has none
 	remoteErr  error  // why repoKey is "", if a remote was given
+	section    string // the global file's repos section in use; "" when none
 	globalPath string
 	localPath  string
 
@@ -129,6 +130,7 @@ func Open(o Options) (*Layers, error) {
 				l.globalPath, quoteAll(alike), name))
 		}
 		if section, ok := repos[name]; ok && l.repoKey != "" {
+			l.section = name
 			where := fmt.Sprintf("%s repos[%q]", l.globalPath, name)
 			var twice []string
 			if l.repo, _, twice, err = flattenFile(where, section, nil); err != nil {
@@ -210,6 +212,10 @@ func quoteAll(names []string) string {
 
 // RepoKey is this repository's key in the global file, "" if it has none.
 func (l *Layers) RepoKey() string { return l.repoKey }
+
+// RepoSection is the name of the global file's repos section in use for this
+// repository, false when the file has none.
+func (l *Layers) RepoSection() (string, bool) { return l.section, l.section != "" }
 
 // RemoteUnclear reports that the origin remote may hold a secret where its
 // host or path should be, so nothing may be taken from it.
@@ -293,8 +299,10 @@ func (l *Layers) List() []Value {
 	return out
 }
 
-// Warnings returns what is wrong but not fatal: keys a project file may not
-// set, and a tracker that a command needing it would refuse.
+// Warnings returns what is wrong but not fatal: repos sections that differ only
+// in case, a key written more than once, keys a project file may not set, a
+// local tracker.url that is dropped, a tracker.kind that turns nothing on, and
+// a tracker that a command needing it would refuse.
 func (l *Layers) Warnings() []string {
 	out := slices.Clone(l.warnings)
 	if _, inert := l.TrackerKind(); inert.Kind != "" {

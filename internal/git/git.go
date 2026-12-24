@@ -582,11 +582,8 @@ func withColon(lines []string) string {
 	return ":" + listed(lines)
 }
 
-// listed is one line after a space, or each of several on its own line.
+// listed is each of several lines on its own line.
 func listed(lines []string) string {
-	if len(lines) == 1 {
-		return " " + lines[0]
-	}
 	return "\n  " + strings.Join(lines, "\n  ")
 }
 
@@ -602,7 +599,8 @@ func failureLines(out string) []string {
 	raw := strings.Split(strings.ReplaceAll(redact(out), "\r", "\n"), "\n")
 	var all []string
 	for _, l := range raw {
-		if l = strings.TrimRight(l, " \t"); l != "" {
+		// A server's empty line arrives as a bare "remote:".
+		if l = strings.TrimRight(l, " \t"); l != "" && l != "remote:" {
 			all = append(all, l)
 		}
 	}
