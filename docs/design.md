@@ -47,7 +47,7 @@ has to recognise one in arbitrary shell.
 
 - **Go, standard library where possible.** One static binary, no runtime.
 - **Forge adapters only.** `gh` now, `glab` next. Git is called directly; there
-  is no git abstraction to swap.
+  is no git abstraction to swap. rig needs Git 2.31 or later.
 - **The forge is auto-detected** from the `origin` remote's host. The layered
   config (`rig config`) overrides it, by the scope order `rig config get`
   reports (local, repo section, `.claude/rig.json`, global), then origin
@@ -155,11 +155,11 @@ anything in the tables below raises the major version.
 | `rig task edit <task> [--json] [--repo <dir>]` | 0 saved, or nothing changed; 1 a field changed underneath the edit, or the edit changes a field the linked tracker owns, nothing written; 2 on any error, including no terminal and no `$VISUAL`/`$EDITOR`, or a file that does not parse |
 | `rig task list [--state <s>]… [--all] [--parent <task> \| --roots \| --tree] [--format <text\|json\|markdown> \| --json \| --markdown] [--repo <dir>]` | 0; 2 on any error, including two different formats and more than one of `--parent`, `--roots`, `--tree` |
 | `rig task parent <task> <parent\|none> [--json] [--repo <dir>]` | 0; 1 the parent does not exist or would make a cycle, nothing written; 2 on any error |
-| `rig task link <task> [<kind>:]<key> [--json] [--repo <dir>]` | 0; 1 the issue is already linked to another task, nothing written; 2 on any error. If the link is written and the refresh after it fails, exit 2 and the link stays |
+| `rig task link <task> [<kind>:]<key> [--json] [--repo <dir>]` | 0; 1 the issue is already linked to another task, nothing written; 2 on any error. If the link is written and the refresh after it fails, exit 2 and the link stays. Each field the issue's value replaced is named on stderr |
 | `rig task unlink <task> [--json] [--repo <dir>]` | 0; 1 the task is not linked; 2 on any error |
-| `rig task start <task> [--task-file <path>] [--json] [--repo <dir>]` | 0 made; 1 refused (no task file and no `owns` field, or the path or branch is taken), nothing created; 2 usage or any other error, and what was half made is removed again |
+| `rig task start <task> [--task-file <path>] [--json] [--repo <dir>]` | 0 made; 1 refused (no task file and no `owns` field, the path or branch is taken, or a bare layout with no worktree on the default branch), nothing created; 2 usage or any other error, and what was half made is removed again |
 | `rig task finish <task> --sha <sha> [--json] [--repo <dir>]` | 0 merged (the worktree is kept, with the reason, when it could not be removed); 1 refused, or a merge conflict that was aborted, nothing changed; 2 usage (`<sha>` must be the full commit id, 40 or 64 lowercase hex; a branch name, `HEAD` or an abbreviated id is refused) or any other error |
-| `rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--claim <id> [--release-on-refusal]] [--json] [--repo <dir>]` | 0 moved; 1 refused by a gate or the workflow, nothing written (with `--release-on-refusal` the claim is released); 2 on any error |
+| `rig task move <task> <state> [--sha <sha>] [--pr <n>] [--reason <text>] [--claim <id> [--release-on-refusal]] [--json] [--repo <dir>]` | 0 moved, with a warning on stderr for anything not recorded as meant (see `--sha` below); 1 refused by a gate or the workflow, nothing written (with `--release-on-refusal` the claim is released); 2 on any error |
 | `rig task set <task> --field <name>=<value>… [--json] [--repo <dir>]` | 0; 1 a field changed underneath, or the field is owned by the tracker the task is linked to, nothing written; 2 on any error |
 | `rig task count <task> <counter> [--json] [--repo <dir>]` | 0; 1 `cap-reached` at a budgeted cap, nothing written; 2 on any error |
 | `rig task drop <task> --reason <text> [--actor <name>] [--once <k>] [--json] [--repo <dir>]` | as `rig task move` to the workflow's drop state: 0 moved; 1 refused (no drop state, no transition into it, or a gate), nothing written; 2 on any error, including no `--reason` |
@@ -177,12 +177,12 @@ anything in the tables below raises the major version.
 | `rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]… [--sha <sha>] [--json] [--repo <dir>]` | 0, also for a duplicate; 1 `sha-unknown`, nothing written; 2 on any other error, including a malformed `--sha` |
 | `rig finding list <task> [--status <s>]… [--blocking] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig finding set <task> <finding> --status <s> [--json] [--repo <dir>]` | 0; 2 on any error |
-| `rig note add [<task>] --kind <k> --text <text> [--sha <sha>] [--json] [--repo <dir>]` | 0; 1 `sha-unknown`, nothing written; 2 on any other error, including a malformed `--sha` and `--sha` with no task |
+| `rig note add [<task>] --kind <k> --text <text> [--sha <sha>] [--json] [--repo <dir>]` | 0; 1 `sha-unknown`, nothing written; 2 on any other error, including an empty `<task>`, a malformed `--sha` and `--sha` with no task |
 | `rig note list [<task>] [--kind <k>] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig workflow show [--tree \| --graph \| --json] [--repo <dir>]` | 0; 2 on any error, including more than one of `--tree`, `--graph` and `--json` |
 | `rig workflow validate [<file>] [--json] [--repo <dir>]` | 0 valid; 1 invalid; 2 on any error |
 | `rig workflow explain [<file>] [--json] [--repo <dir>]` | 0; 2 invalid file or any error |
-| `rig workflow try [<file>] [--json] [--repo <dir>]` | 0 every move can be taken, every state is reached and none is a dead end; 1 a move is unreachable, a state has no move reaching it or a non-final state has no way out; 2 on any error. Gates that need the outside world are assumed to pass and reported as `assumed` |
+| `rig workflow try [<file>] [--json] [--repo <dir>]` | 0 every move can be taken, every state is reached (a state only a new commit reaches counts as reached) and none is a dead end; 1 a move is unreachable, a state has no move or new commit reaching it or a non-final state has no way out; 2 on any error. Gates that need the outside world are assumed to pass and reported as `assumed` |
 | `rig workflow diff <file> [--json] [--repo <dir>]` | 0 no task stranded; 1 some task stranded; 2 on any error |
 | `rig next [--who agent\|human] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig context <task> [--budget <tokens>] [--format <text\|json\|markdown> \| --json \| --markdown] [--repo <dir>]` | 0; 2 on any error, including two different formats |
@@ -193,7 +193,7 @@ anything in the tables below raises the major version.
 | `rig tracker pull <key> \| --query <q> \| --label <l> [--children[=<depth>]] [--limit <n>] [--state <s>] [--json] [--repo <dir>]` | 0; 1 `--state` is not an intake state, before anything is read; 2 on any error, and at the end if any issue failed (the others are still made) |
 | `rig tracker refresh [<task> \| --all] [--dry-run] [--json] [--repo <dir>]` | 0; 2 on any error, and at the end if any task failed (the others are still refreshed) |
 | `rig tracker report <task> [--status] [--comment pr\|state\|summary] [--include findings\|notes]… [--dry-run] [--actor <name>] [--once <k>] [--if-linked] [--json] [--repo <dir>]` | 0, also when an earlier report already sent the same (skipped), and with `--if-linked` when the task has no tracker link or the repository has no tracker (nothing sent, nothing written); 1 the task's state has no `tracker.report.status` entry, the tracker has no transition to that status, or `--comment pr` and the task has no pull request, with nothing sent; 2 on any other error, including no tracker, an unlinked task, and a comment that failed after the status was sent (the status is recorded) |
-| `rig tracker push <task> [--tree] [--dry-run] [--actor <name>] [--json] [--repo <dir>]` | 0 pushed, or nothing to push (every selected task already linked, and no linked child still waits to be attached to its parent); 1 refused before anything is created: a type outside `tracker.push.types`, a depth beyond `tracker.push.levels`, a type the tracker lacks or places not below its parent's, an unlinked parent not in the run, a tracker that cannot create; 2 on any other error, including a create that failed part way (what was made stays linked) and a linked child whose parent attach is still incomplete or cannot be confirmed |
+| `rig tracker push <task> [--tree] [--dry-run] [--actor <name>] [--json] [--repo <dir>]` | 0 pushed, or nothing to push (every selected task already linked, and no linked child still waits to be attached to its parent); 1 refused before anything is created: a task's own type outside `tracker.push.types` and `tracker.push.levels`, a depth beyond `tracker.push.levels`, a type the tracker lacks or places not below its parent's, an unlinked parent not in the run, a tracker that cannot create; 2 on any other error, including a create that failed part way (what was made stays linked) and a linked child whose parent attach is still incomplete or cannot be confirmed |
 | `rig tracker show <key> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig tracker status [--json] [--repo <dir>]` | 0, also when the login does not work (it says so); 2 on any other error |
 | `rig hooks start [--json] [--] <cmd> [args...]` | 0; 2 on any error |
@@ -274,6 +274,33 @@ with different values, is exit 2 with nothing written, and every other command
 rejects them as unknown options (exit 2); `RIG_JIRA_TOKEN` overrides a stored Jira token at use
 time.
 
+**`--sha` and unused flags on `task move`.** A move that takes a commit
+records the full id when `--sha` abbreviates one (4 or more hex digits, in any
+case), and its gates check that id. git resolves the text as typed. When git
+finds no commit, or finds several, the one full id already recorded on the task
+that starts with it is used. Any other text, such as the name of a branch or a
+tag, is recorded as given, with `rig task move: warning: --sha "<text>" is not a
+full commit id; recorded as given`. When the recorded ids decide and another
+commit of the repository fits too, the warning is `--sha "<text>" fits more than
+one commit; recorded as <full id>, the one already recorded on the task` (if rig
+cannot check for other commits, it says `may fit`). The `shaIs` gate also
+accepts the full id of a commit that an older rig recorded short or in upper
+case. A `--sha`, `--pr` or `--reason` that the move does not take is not
+recorded: the move goes ahead and stderr says, for example, `rig task move:
+warning: --pr is not recorded: the move from <from> to <to> does not take it`.
+`rig note add` with an empty task argument, `""`, is exit 2 with `the task
+argument is empty; leave it out for a repository note`; with no task argument it
+writes a repository note.
+
+**Damaged logs.** A task or note ref with no `log.jsonl`, or a task log whose
+`created` event rig cannot read, is left out of every read and never written to.
+A command that reads it prints one stderr line, `rig: <ref> cannot be read; it is
+left out`; `--json` output is unchanged. `rig task show` with the full id of a
+damaged log exits 2 and says that it cannot be read. `rig task new --from`, `rig
+tracker pull` and `rig task link` refuse (exit 2, nothing written) an issue that
+a damaged log may link: `<ref> cannot be read and holds a link to <key>; not
+linking it again`.
+
 **Hooks and the event feed (0.7.0).** A hook is given
 `{"format":1,"event","task","effective"}` on standard input, and `rig events
 --json` prints the same object per line without `effective`. `format` is the
@@ -323,6 +350,18 @@ plus `RIG_ACTOR=hook:<name>` and `RIG_HOOK_*`. The full reference is
   starts from `HEAD`: BASE reads `HEAD @ <short sha> (HEAD)`, with no
   local or origin comparison. The worktree is
   `<worktrees.root>/<repository directory name>/<slug>`.
+
+  In a bare repository with linked worktrees, the main worktree takes the main
+  checkout's part: it is the worktree that has the default branch checked out
+  (`origin`'s, else `main`, `master`, `trunk` or `develop`, else the branch the
+  bare repository's `HEAD` names). `rig task start` reads its config and puts the
+  new worktree under its `worktrees.root`; `rig task finish` merges there. With
+  no such worktree both exit 1 and change nothing: `no worktree has <branch>
+  checked out: nothing changed. Add one (git worktree add <dir> <branch>), then
+  run again.` Task files, for `rig task start`, `rig push` and a relative `spec`
+  field, are looked for in the main worktree, then in the folder git lists for
+  the bare repository, then in the repository around that folder; the first that
+  has the file wins.
 - `rig task finish`, on success: `MERGED: <branch> @ <short sha> -> <base>`,
   then `REMOVED: <worktree>`, or `KEPT:   <worktree> (<reason>)` when the
   worktree could not be removed or the branch moved during the merge (its
@@ -334,7 +373,8 @@ where git never commits it. A caller that guards file ownership (the kit's
 owns-guard) reads it to find the task file. Its contract: one line, the path of
 the task file with forward slashes even on Windows, ending in a single LF, with
 no byte order mark. The path is absolute: rig finds the file in
-`docs/plan/tasks` of the main checkout or its enclosing workspace repository,
+`docs/plan/tasks` of the main checkout or its enclosing workspace repository
+(for a bare layout, see `rig task start` above),
 or resolves `--task-file` against the working directory. If the file cannot be written,
 `rig task start` removes what it made and exits 2, so a worktree is never left
 without its marker.
@@ -467,6 +507,11 @@ there is none) and `external` (absent when the task is not linked):
 - `rig tracker pull --json` is `{items, skipped}`; an item is `{task, key,
   existing, parent, warnings}`, where `task` is a task as above and `parent`
   is the short id of its parent task, or `""`.
+- `rig task link --json` is the task with `replaced`, a list of `{field, lost}`
+  holding each value the issue's replaced, `[]` when there was none. With or
+  without `--json`, stderr has one line for each:
+  `rig task link: replaced <field> with the issue's; the task's log keeps the
+  old value`.
 - `rig tracker refresh --json` is `{tasks}`; an entry is `{task, key, status,
   changed, replaced, error?, warnings?}`. `status` is `unchanged`, `updated`,
   `gone` or `error`; `changed` lists the fields that changed; `replaced` is a
@@ -533,7 +578,14 @@ descendants, parents first, then links each task to its issue. See
   (`rig/push/<task>.lock`) stops two pushes of one task at once. An older rig
   skips the event kind.
 - After the create the task gets an `external` link and a `tracker-sync`
-  snapshot in one write, so the tracker owns the owned fields from then on.
+  snapshot in one write, so the tracker owns the link's owned fields from then
+  on. They are the workflow's mapped fields, less each one the task had a value
+  for and push did not send: that one is not owned, so `rig task set` can change
+  it. Title and body are always owned, and so is a field the task has empty. For
+  an issue found by its marker, a field counts as sent only when the issue holds
+  the task's value.
+- A task's own `type` may be a name in `tracker.push.types` or
+  `tracker.push.levels`, in any letter case; push refuses any other.
 - A resume writes its `parentKey` record only while the attach is still
   pending, checked under the lock on the log it commits against. It leaves an
   existing `tracker-sync` snapshot alone, so a later refresh compares against

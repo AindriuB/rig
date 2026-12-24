@@ -92,7 +92,7 @@ All changes are additions. The event format version `v` stays 1.
 |---|---|---|
 | `parent` | `{task}` | The task's parent: a task ULID, or `""` to clear. The last one wins. |
 | `external` | `{kind, host, project, key, url, type, owned[], parentKey}` | Links the task to an issue. `owned` lists the rig fields the tracker owns. `type` is the tracker's own level label. `parentKey` is the issue's parent when that parent has no task yet, and also the parent a push confirmed the issue is attached to when that parent has a task. The **clear form** has an empty `kind` and an empty `key` and removes the link (`rig task unlink` writes it). One of the two empty and the other not is not a valid event and is skipped. |
-| `tracker-sync` | `{at, rev, values{field: value}}` | A snapshot of the owned fields as the tracker last gave them, and the tracker's revision. It is what drift is measured against. |
+| `tracker-sync` | `{at, rev, values{field: value}, parent?}` | A snapshot of the owned fields as the tracker last gave them, and the tracker's revision. It is what drift is measured against. `parent` is `{kind, host?, project?, child, issue?, foreign?}`: the parent the tracker showed for the issue `child`, as `issue` (its key there) or `foreign` (one with no key there). A left-out `parent` does not say the issue has none: the writer did not look or could not tell, or saw none, and it clears nothing. |
 | `tracker-report` | `{kind, key, status?, comment?, at}` | What `rig tracker report` sent. It makes report idempotent (0.5.0). |
 
 `created` data gains the optional `parent`, `external` and `snapshot`, so
@@ -104,11 +104,13 @@ reader folds them the same whichever event carries them.
 `Task` gains `Parent` (a ULID, `omitempty`) and `External`:
 
 ```
-external: {kind, host, project, key, url, type, owned[], parentKey, syncedAt, rev, snapshot}
+external: {kind, host, project, key, url, type, owned[], parentKey, syncedAt, rev, snapshot, seenParents[]}
 ```
 
-`parentKey` and `snapshot` (the owned values as the tracker last gave them,
-which is what drift is measured against) are on the stored link only. The
+`parentKey`, `snapshot` (the owned values as the tracker last gave them,
+which is what drift is measured against) and `seenParents` (the key of every
+parent the tracker showed for the issue under the current link) are on the
+stored link only. The
 `--json` task shows the link without them: `{kind, host, project, key, url,
 type, owned, syncedAt, rev, drift}`.
 
@@ -129,8 +131,29 @@ levels.
 - `parent` is not a mappable attribute, so it is never in a task's `owned` set
   and `rig task parent` is never refused for a linked task. This replaces the
   plan's rule that the tracker decides a linked task's parent. A refresh sets a
-  parent only for a task that has none, from the link's `parentKey`, once that
-  parent has a task; it never moves or clears a parent you set.
+  parent only for a task that has none, from the issue's current parent, not the
+  stored `parentKey`, once that parent has a task; a repeated `rig task link`
+  does the same. A parent you cleared with `rig task parent <task> none` counts
+  as set by you, so it stays cleared until the task is linked to another issue.
+- A refresh never moves or clears a parent a task has. When the parent task is
+  linked in the same tracker and the issue is not under its issue, the task's
+  `warnings` say so:
+  - Under another parent: `<key> is under <other>, but the task's parent is
+    <parent key> (task <parent>); to move it run rig task parent <task>
+    <new parent>`. If that move is impossible, the warning ends with why.
+  - It says that the issue moved (`is now under`, or under `no parent`) only if
+    the tracker once showed it under that parent's issue under the current
+    link. A task an older rig imported with its parent counts too, until either
+    task is linked again.
+  - A pushed issue not yet attached: `<key> is not attached to its parent
+    <parent key> (task <parent>) yet; run rig tracker push <task>`.
+  - A Jira parent with a new key: the warning says to run `rig task link
+    <parent> <new key>`.
+  - A check that fails: `the parent of <key> was not checked against <parent
+    key> (task <parent>): <error>`, with no command. An issue that cannot be
+    read at all is an `error` for the task.
+
+  A refresh records the parent the tracker showed; `--dry-run` records nothing.
 
 ### Links and uniqueness
 
@@ -201,7 +224,11 @@ spelling is fixed when the key is added to [workflows.md](workflows.md).)
   refused (exit 1).
 - `map`: a rig field to a neutral attribute: `title`, `description`,
   `acceptance`, `priority`, `assignee`, `labels`, `type`. The mapped fields
-  are the **owned set**. The default is `title` and `body` only.
+  are the **owned set**. The default is `title` and `body` only. A link that
+  `rig tracker push` makes owns less: a mapped field the task had a value for
+  and push did not send is not owned, so `rig task set` can change it. For an
+  issue found by its marker, a field counts as sent only when the issue holds
+  the task's value.
 - `report.status`: a rig state to the tracker's status *name*. The adapter
   looks up the transition that reaches that name. A state with no entry has
   nothing to report.
@@ -381,7 +408,7 @@ codes of [phase-2.md](phase-2.md): **0** done; **1** refused, nothing written;
 | Command | What it does | `--json` |
 |---|---|---|
 | `rig task new --from <kind>:<key>\|<key> [--state <s>] [--slug <s>] [--field <name>=<value>]…` | Creates a linked task from an issue. A thin wrapper over the intake function `rig tracker pull` also uses. The slug is made from the key and title, at most 40 characters, unless `--slug` is given. If the key is already linked, returns the existing task, exit 0, with a line on stderr. `--state` outside the workflow's intake states is exit 1. | the Task |
-| `rig tracker pull <key> \| --query <q> \| --label <l> [--children[=<depth>]] [--limit <n>] [--state <s>]` | Creates tasks from one issue, a search or a label, and with `--children` the issue's descendants to `<depth>`. A parent already in the store is linked; otherwise `external.parentKey` is kept and resolved at the next refresh. Parents are never created for you. | `{items: [{task, key, existing, parent, warnings[]}], skipped}`; `task` is the Task and `parent` is the parent task's short id, or `""` |
+| `rig tracker pull <key> \| --query <q> \| --label <l> [--children[=<depth>]] [--limit <n>] [--state <s>]` | Creates tasks from one issue, a search or a label, and with `--children` the issue's descendants to `<depth>`. A parent already in the store is linked; otherwise `external.parentKey` is kept, and a later refresh uses the issue's current parent, not the stored `parentKey`. Parents are never created for you. | `{items: [{task, key, existing, parent, warnings[]}], skipped}`; `task` is the Task and `parent` is the parent task's short id, or `""` |
 | `rig tracker refresh [<task> \| --all] [--dry-run]` | Re-reads the issue and brings the owned fields up to date. The tracker wins. Writes `field` events and one `tracker-sync`. A deleted issue is `gone` and writes nothing. | `{tasks: [{task, key, status, changed[], replaced[], error?}]}` |
 | `rig tracker show <key>` | Reads one issue and prints it. Writes nothing. | the Issue |
 | `rig tracker status` | Tracker kind, whether the config is trusted, the adapter's capabilities and whether login works. Writes nothing. | `{kind, trusted, capabilities, login}` |

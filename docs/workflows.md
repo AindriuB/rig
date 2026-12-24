@@ -417,7 +417,9 @@ repository cannot change it.
   are `title`, `description`, `acceptance`, `priority`, `assignee`, `labels`
   and `type`. The mapped fields are the **owned fields**: the tracker supplies
   them, and `rig task set` and `rig task edit` refuse to change them on a
-  linked task (exit 1). A key of `map` is a field the workflow declares, or
+  linked task (exit 1). A link that `rig tracker push` makes owns less: a
+  mapped field the task had a value for and push did not send is not owned, so
+  `rig task set` can change it. A key of `map` is a field the workflow declares, or
   `title`, or `body`. An owned field is not `owns: true`. `labels` and
   `acceptance` need a `list` field; every other attribute needs a `string` or
   `text` field. Each attribute is mapped from at most one field. With no `map`,
@@ -434,8 +436,9 @@ repository cannot change it.
     chooses its type. A task that has a `type` field, or a linked issue with a
     type, uses that instead, and its children continue from it. A task deeper
     than the list is refused (exit 1).
-  - `types` lists the names a task's own `type` field may choose; any other is
-    refused.
+  - `types` lists the names a task's own `type` field may choose. A name in
+    `levels` is accepted too, because push itself writes those to tasks.
+    Letter case is ignored, and any other name is refused.
   - rig hardcodes no type names: it neither knows `Epic`, `Story` nor `Task`.
     The names are whatever your tracker calls them, and rig checks them
     against the tracker's list before it creates anything. A tracker that lists
