@@ -150,8 +150,9 @@ levels.
   - A Jira parent with a new key: the warning says to run `rig task link
     <parent> <new key>`.
   - A check that fails: `the parent of <key> was not checked against <parent
-    key> (task <parent>): <error>`, with no command. An issue that cannot be
-    read at all is an `error` for the task.
+    key> (task <parent>): <error>`, with no command. When the old Jira parent
+    cannot be read, it ends `; the tracker shows <key> under <new key>`. An
+    issue that cannot be read at all is an `error` for the task.
 
   A refresh records the parent the tracker showed; `--dry-run` records nothing.
 

@@ -240,7 +240,8 @@ never blocks anything.
   `--field 'tags=["a","b"]'`.
 - **No items.** An empty value, as in `--field tags=`, is an empty list.
 - **White space** at the ends of a plain value is cut, and of each part of a
-  split `tasks` value. Items of a JSON array are kept as written.
+  split `tasks` value. Items of a JSON array are kept as written; a blank one in
+  `paths` or `tasks` is refused (exit 2).
 - **An item that starts with `[`.** A value that starts with `[` is read as a
   JSON array, and is refused (exit 2) if it is not one. Put such an item inside
   an array: `--field 'tags=["[draft] title"]'`.
@@ -629,7 +630,10 @@ Init changes no config. It prints the next steps: point rig at the file by
 adding `"repos": {"<repoKey>": {"workflow": "<path>"}}` to `~/.rig/config.json`
 by hand (or, with no origin, the top-level `"workflow": "<path>"`, which applies
 to every repository), then run `rig workflow show` and `rig task new --slug <s>
---title <t>`. With `--json` it prints `{"template", "path", "next"}`.
+--title <t>`. When `"repos"` already has a section for the repository, under
+origin's name or one that differs only in case, the first step is instead `set
+"workflow": "<path>" by hand in the section "<name>" that "repos" in
+~/.rig/config.json already has`. With `--json` it prints `{"template", "path", "next"}`.
 
 ## Checking a workflow
 
