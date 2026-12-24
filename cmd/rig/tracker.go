@@ -843,7 +843,7 @@ func (a *app) parentDrift(ctx context.Context, w *work, tr tracker.Tracker, spec
 					return nil
 				}
 			case err != nil:
-				notChecked(err)
+				notChecked(fmt.Errorf("%w; the tracker shows %s under %s", err, t.External.Key, under))
 				return nil
 			}
 		}

@@ -114,7 +114,15 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 		return a.fail(cmd, "%v", err)
 	}
 	hint := "add \"workflow\": " + string(encPath) + " to ~/.rig/config.json by hand; it applies to all repositories"
-	if key := a.repoKey(ctx); key != "" {
+	remote, key := a.originKey(ctx)
+	if section, ok := a.repoSection(remote); ok {
+		// Another spelling of the name would hide the section's other keys.
+		encSection, err := json.Marshal(section)
+		if err != nil {
+			return a.fail(cmd, "%v", err)
+		}
+		hint = "set \"workflow\": " + string(encPath) + " by hand in the section " + string(encSection) + " that \"repos\" in ~/.rig/config.json already has"
+	} else if key != "" {
 		encKey, err := json.Marshal(key)
 		if err != nil {
 			return a.fail(cmd, "%v", err)
@@ -145,22 +153,32 @@ func (a *app) initCmd(ctx context.Context, args []string) int {
 	return 0
 }
 
-// repoKey is the repo key of the current repository's origin, or "" when
+// originKey is the current repository's origin and its repo key, both "" when
 // there is no repository, no origin or the origin has no key.
-func (a *app) repoKey(ctx context.Context) string {
+func (a *app) originKey(ctx context.Context) (remote, key string) {
 	main, err := a.mainCheckout(ctx, "")
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	remote, err := main.RemoteURL(ctx, "origin")
+	remote, err = main.RemoteURL(ctx, "origin")
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	key, err := config.RepoKey(remote)
+	key, err = config.RepoKey(remote)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return key
+	return remote, key
+}
+
+// repoSection is the global file's repos section in use for remote, false when
+// there is none or the file cannot be read as config.
+func (a *app) repoSection(remote string) (string, bool) {
+	layers, err := config.Open(config.Options{Home: a.homeDir, Remote: remote})
+	if err != nil {
+		return "", false
+	}
+	return layers.RepoSection()
 }
 
 // underLocalDir reports path relative to <root>/.rig when path lies under it,
