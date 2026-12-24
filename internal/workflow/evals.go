@@ -25,6 +25,12 @@ type Stage struct {
 	// with a verdict in Pass.
 	Criteria  bool     `json:"criteria,omitempty"`
 	FailSkips []string `json:"failSkips,omitempty"`
+	// SpecField names the task field a record's spec must equal. A pointer
+	// keeps an empty name apart from no key.
+	SpecField *string `json:"specField,omitempty"`
+	// CriteriaField names the task field listing the exact criterion IDs a
+	// record must pass. It includes the Criteria rule.
+	CriteriaField *string `json:"criteriaField,omitempty"`
 }
 
 // EvalActor is an actor allowed to record a stage. With Evidence set, it is
@@ -82,6 +88,8 @@ type StageResult struct {
 	Superseded int `json:"superseded,omitempty"`
 	// Reason says why a fail failed.
 	Reason string `json:"reason,omitempty"`
+	// Details is set when the spec or criteria check failed.
+	Details *Details `json:"details,omitempty"`
 }
 
 // Gap is one stage a gate found wanting.
@@ -90,6 +98,8 @@ type Gap struct {
 	// Sha is the stale record's commit, else the head.
 	Sha     string `json:"sha"`
 	Problem string `json:"problem"`
+	// Details is as in StageResult.
+	Details *Details `json:"details,omitempty"`
 
 	code errcode.Code
 }
@@ -130,20 +140,69 @@ func (w *Workflow) EvalAllowed(stage, actor, verdict string, evidence []string) 
 	return nil
 }
 
-// Passes reports whether record e passes stage: its verdict is in pass, the
-// criteria rule holds, no flake lacks a disposition and no skip reason is in
-// failSkips. An undeclared stage passes nothing.
-func (w *Workflow) Passes(stage string, e store.Eval) bool {
-	s, ok := w.Evals[stage]
-	return ok && s.failure(e) == ""
+// Details says how a record misses the task's spec revision and criteria.
+// A member is set only when its check fails.
+type Details struct {
+	Spec     *SpecDetails     `json:"spec,omitempty"`
+	Criteria *CriteriaDetails `json:"criteria,omitempty"`
 }
 
-// failure names the first rule e breaks, or "".
-func (s Stage) failure(e store.Eval) string {
+// SpecDetails is a failed specField check.
+type SpecDetails struct {
+	Field    string `json:"field"`
+	Expected string `json:"expected,omitempty"`
+	Recorded string `json:"recorded,omitempty"`
+	// FieldFault is "unset" or "type" when the task's field cannot be used.
+	FieldFault string `json:"fieldFault,omitempty"`
+}
+
+// CriteriaDetails is a failed criteriaField check. Lists are sorted by byte.
+type CriteriaDetails struct {
+	Field            string   `json:"field"`
+	FieldFault       string   `json:"fieldFault,omitempty"`
+	Missing          []string `json:"missing,omitempty"`
+	Unexpected       []string `json:"unexpected,omitempty"`
+	Failed           []string `json:"failed,omitempty"`
+	BlankRequired    int      `json:"blankRequired,omitempty"`
+	RepeatedRequired []string `json:"repeatedRequired,omitempty"`
+}
+
+const (
+	faultUnset = "unset"
+	faultType  = "type"
+)
+
+// failure says why record e does not pass for a task with fields, or "": the
+// first older rule it breaks, then every spec and criteria fault.
+func (s Stage) failure(e store.Eval, fields map[string]any) (string, *Details) {
+	var faults []string
+	if why := s.broken(e); why != "" {
+		faults = append(faults, why)
+	}
+	var d Details
+	if s.SpecField != nil {
+		var f []string
+		f, d.Spec = specFaults(*s.SpecField, fields[*s.SpecField], e.Spec)
+		faults = append(faults, f...)
+	}
+	if s.CriteriaField != nil {
+		var f []string
+		f, d.Criteria = s.criteriaFaults(fields[*s.CriteriaField], e.Criteria)
+		faults = append(faults, f...)
+	}
+	why := strings.Join(faults, ", ")
+	if d == (Details{}) {
+		return why, nil
+	}
+	return why, &d
+}
+
+// broken names the first rule on the record alone that e breaks, or "".
+func (s Stage) broken(e store.Eval) string {
 	if !slices.Contains(s.Pass, e.Verdict) {
 		return fmt.Sprintf("verdict %s", e.Verdict)
 	}
-	if s.Criteria {
+	if s.Criteria && s.CriteriaField == nil {
 		if len(e.Criteria) == 0 {
 			return "no criteria recorded"
 		}
@@ -164,6 +223,129 @@ func (s Stage) failure(e store.Eval) string {
 		}
 	}
 	return ""
+}
+
+// specFaults compares the recorded revision with the field's value.
+func specFaults(field string, value any, recorded string) ([]string, *SpecDetails) {
+	d := SpecDetails{Field: field}
+	var faults []string
+	if strings.TrimSpace(recorded) == "" {
+		faults = append(faults, "no spec recorded")
+	} else {
+		d.Recorded = recorded
+	}
+	want, ok := value.(string)
+	switch {
+	case value != nil && !ok:
+		d.FieldFault = faultType
+		faults = append(faults, fmt.Sprintf("field %s is not a string", field))
+	case strings.TrimSpace(want) == "":
+		d.FieldFault = faultUnset
+		faults = append(faults, fmt.Sprintf("field %s is not set", field))
+	default:
+		d.Expected = want
+		if d.Recorded != "" && d.Recorded != want {
+			faults = append(faults, fmt.Sprintf("recorded spec %q is not field %s %q", d.Recorded, field, want))
+		}
+	}
+	if len(faults) == 0 {
+		return nil, nil
+	}
+	return faults, &d
+}
+
+// criteriaFaults compares the recorded criteria with the IDs in the field's
+// value. Blank and repeated IDs do not stop the rest being compared.
+func (s Stage) criteriaFaults(value any, recorded map[string]string) ([]string, *CriteriaDetails) {
+	field := *s.CriteriaField
+	d := CriteriaDetails{Field: field}
+	var faults []string
+	ids, ok := stringList(value)
+	switch {
+	case !ok:
+		d.FieldFault = faultType
+		faults = append(faults, fmt.Sprintf("field %s is not a list of strings", field))
+	case len(ids) == 0:
+		d.FieldFault = faultUnset
+		faults = append(faults, fmt.Sprintf("field %s is not set", field))
+	}
+	required, repeated := map[string]bool{}, map[string]bool{}
+	for _, id := range ids {
+		switch {
+		case strings.TrimSpace(id) == "":
+			d.BlankRequired++
+		case required[id]:
+			repeated[id] = true
+		default:
+			required[id] = true
+		}
+	}
+	if d.FieldFault == "" {
+		for _, id := range sortedKeys(required) {
+			if _, ok := recorded[id]; !ok {
+				d.Missing = append(d.Missing, id)
+			}
+		}
+		for _, id := range sortedKeys(recorded) {
+			if !required[id] {
+				d.Unexpected = append(d.Unexpected, id)
+			}
+		}
+	}
+	for _, id := range sortedKeys(recorded) {
+		if !slices.Contains(s.Pass, recorded[id]) {
+			d.Failed = append(d.Failed, id)
+		}
+	}
+	d.RepeatedRequired = sortedKeys(repeated)
+	for _, c := range []struct {
+		what string
+		ids  []string
+	}{{"missing", d.Missing}, {"unexpected", d.Unexpected}, {"failed", d.Failed}} {
+		if len(c.ids) > 0 {
+			faults = append(faults, c.what+" criteria "+quoted(c.ids))
+		}
+	}
+	if d.BlankRequired > 0 {
+		faults = append(faults, fmt.Sprintf("field %s has a blank ID", field))
+	}
+	if len(repeated) > 0 {
+		faults = append(faults, fmt.Sprintf("field %s repeats %s", field, quoted(d.RepeatedRequired)))
+	}
+	if len(faults) == 0 {
+		return nil, nil
+	}
+	return faults, &d
+}
+
+// stringList reads a list field's value; no value is an empty list.
+func stringList(v any) ([]string, bool) {
+	switch l := v.(type) {
+	case nil:
+		return nil, true
+	case []string:
+		return l, true
+	case []any:
+		out := make([]string, len(l))
+		for i, e := range l {
+			s, ok := e.(string)
+			if !ok {
+				return nil, false
+			}
+			out[i] = s
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// quoted lists ids, each quoted.
+func quoted(ids []string) string {
+	q := make([]string, len(ids))
+	for i, id := range ids {
+		q[i] = fmt.Sprintf("%q", id)
+	}
+	return strings.Join(q, ", ")
 }
 
 // EvalsAt reports every declared stage, by name, at head. The newest record
@@ -197,8 +379,8 @@ func (w *Workflow) stageAt(name string, t store.Task, head string) StageResult {
 	case r.Record == nil:
 		r.Status, r.Record = EvalStale, newest
 	default:
-		if why := w.Evals[name].failure(*r.Record); why != "" {
-			r.Status, r.Reason = EvalFail, why
+		if why, d := w.Evals[name].failure(*r.Record, t.Fields); why != "" {
+			r.Status, r.Reason, r.Details = EvalFail, why, d
 		} else {
 			r.Status = EvalPass
 		}
@@ -235,7 +417,7 @@ func (w *Workflow) checkEvals(ctx context.Context, env Env, t store.Task, tr Tra
 			r.Evidence = append(r.Evidence, Gap{Stage: name, Sha: sr.Record.Sha, code: errcode.EvidenceStale,
 				Problem: fmt.Sprintf("newest record is at %s; head is %s", sr.Record.Sha, head)})
 		case EvalFail:
-			r.Evidence = append(r.Evidence, Gap{Stage: name, Sha: head, code: errcode.EvidenceFailed,
+			r.Evidence = append(r.Evidence, Gap{Stage: name, Sha: head, code: errcode.EvidenceFailed, Details: sr.Details,
 				Problem: fmt.Sprintf("record at head %s fails: %s", head, sr.Reason)})
 		}
 	}
@@ -280,7 +462,7 @@ func checkClaim(gate string, t store.Task, args Args) GateResult {
 }
 
 // validateEvals checks the stage table.
-func (w *Workflow) validateEvals(add func(path, format string, v ...any)) {
+func (w *Workflow) validateEvals(add addFunc, suggest suggestFunc) {
 	for _, name := range sortedKeys(w.Evals) {
 		s := w.Evals[name]
 		p := "evals." + name
@@ -320,5 +502,37 @@ func (w *Workflow) validateEvals(add func(path, format string, v ...any)) {
 				add(fmt.Sprintf("%s.failSkips[%d]", p, i), "is empty")
 			}
 		}
+		if s.SpecField != nil {
+			w.validateStageField(add, suggest, p+".specField", *s.SpecField, TypeString)
+		}
+		if s.CriteriaField != nil {
+			w.validateStageField(add, suggest, p+".criteriaField", *s.CriteriaField, TypeList)
+		}
 	}
+}
+
+// validateStageField checks that name is a declared task field of type typ.
+func (w *Workflow) validateStageField(add addFunc, suggest suggestFunc, path, name, typ string) {
+	builtin := func(n string) bool { return n == "title" || n == "body" }
+	f, ok := w.Fields[name]
+	switch {
+	case name == "":
+		add(path, "is empty")
+		return
+	case builtin(name):
+		add(path, "%q is a built-in task field; want a declared field of type %q", name, typ)
+	case !ok:
+		add(path, "field %q is not declared", name)
+	case f.Type != typ:
+		add(path, "field %q is of type %q; want %q", name, f.Type, typ)
+	default:
+		return
+	}
+	var cands []string
+	for _, n := range sortedKeys(w.Fields) {
+		if w.Fields[n].Type == typ && !builtin(n) {
+			cands = append(cands, n)
+		}
+	}
+	suggest(name, cands)
 }

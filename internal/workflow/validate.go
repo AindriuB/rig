@@ -207,7 +207,7 @@ func (w *Workflow) validate() ([]Problem, []hint) {
 	validateFields(add, suggest, "findings.fields", w.Findings.Fields, false)
 
 	w.validateTracker(add)
-	w.validateEvals(add)
+	w.validateEvals(add, suggest)
 
 	// Transitions.
 	for i, tr := range w.AllTransitions {

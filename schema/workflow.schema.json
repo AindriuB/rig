@@ -157,7 +157,9 @@
         "pass": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The verdicts that pass; a subset of verdicts." },
         "fenced": { "type": "boolean", "description": "Recording needs the task's current claim, when it has one." },
         "criteria": { "type": "boolean", "description": "A record passes only with criteria, each with a verdict in pass." },
-        "failSkips": { "type": "array", "items": { "type": "string" }, "description": "Skip reasons that stop a record passing." }
+        "failSkips": { "type": "array", "items": { "type": "string" }, "description": "Skip reasons that stop a record passing." },
+        "specField": { "type": "string", "description": "A task field of type string; a record passes only if its spec equals it." },
+        "criteriaField": { "type": "string", "description": "A task field of type list; a record passes only with exactly those criteria, each with a verdict in pass." }
       }
     },
     "field": {

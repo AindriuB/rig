@@ -182,9 +182,6 @@ func TestEvalPassesRules(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := w.Passes("build", c.e); got != c.ok {
-				t.Errorf("Passes = %v, want %v", got, c.ok)
-			}
 			task := store.Task{State: "implementing", Evals: []store.Eval{c.e}}
 			r := firstResult(t, w, headEnv(shaHead), task, "implementing", Args{})
 			if r.OK != c.ok {
