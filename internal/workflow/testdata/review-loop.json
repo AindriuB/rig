@@ -45,6 +45,6 @@
   },
   "counters": ["rounds"],
   "hooks": [
-    { "on": "enter:stopped", "run": ["notify-user", "{short}", "{reason}"] }
+    { "on": "enter:stopped", "run": ["notify-user", "{short}", "--", "{reason}"] }
   ]
 }

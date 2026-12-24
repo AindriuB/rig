@@ -255,7 +255,7 @@ func TestWalkReviewLoop(t *testing.T) {
 	// Stop, with a hook, and come back to the state before.
 	h.refused(ref, "stopped", Args{}, "takes a reason")
 	h.must(ref, "stopped", Args{Reason: "wait; for 'ops'"})
-	if len(h.ran) != 1 || strings.Join(h.ran[0], "|") != "notify-user|"+main.Short+"|wait; for 'ops'" {
+	if len(h.ran) != 1 || strings.Join(h.ran[0], "|") != "notify-user|"+main.Short+"|--|wait; for 'ops'" {
 		t.Fatalf("hooks ran %q", h.ran)
 	}
 	h.must(ref, "ready", Args{})

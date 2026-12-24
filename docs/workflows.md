@@ -310,7 +310,7 @@ the budgets, and `rig task situation` shows what is spent and left.
 ### Hooks
 
 ```json
-{ "on": "enter:stopped", "run": ["notify-user", "{short}", "{reason}"] }
+{ "on": "enter:stopped", "run": ["notify-user", "{short}", "--", "{reason}"] }
 ```
 
 A hook is a program rig runs after it has written an event. `on` is a selector
@@ -673,7 +673,7 @@ uses it keeps its own copy.
   },
   "counters": ["rounds"],
   "hooks": [
-    { "on": "enter:stopped", "run": ["notify-user", "{short}", "{reason}"] }
+    { "on": "enter:stopped", "run": ["notify-user", "{short}", "--", "{reason}"] }
   ]
 }
 ```

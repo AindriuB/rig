@@ -15,7 +15,7 @@ never from a repository. This page is the full reference. It describes rig
 ```json
 "hooks": [
   { "name": "chat-stopped", "on": "enter:stopped",
-    "run": ["notify-chat", "{short}", "{reason}"] },
+    "run": ["notify-chat", "{short}", "--", "{reason}"] },
   { "name": "preview", "on": ["enter:pr_open", "final"],
     "env": ["GH_TOKEN"], "timeout": "20s", "run": ["preview-env", "{id}", "{state}"] }
 ]
@@ -55,6 +55,14 @@ stopped lists both: `["final", "enter:stopped"]`.
 `{state}` is the task's state after the event, for every kind. `{reason}` and
 `{sha}` mean something only for a `transition`; a hook that uses one with a
 selector that can fire for another kind is refused when the workflow loads.
+
+A reason may start with `-`, and a program may then read it as an option, so put
+`--` before `{reason}`. The program must accept `--`; a script that reads its
+arguments by position sees it as one of them. rig's own commands take no `--`
+(except `rig hooks start`, before the program it starts), so in a hook that runs
+`rig`, pass the reason as an option's value: `["rig", "note", "add", "{short}",
+"--kind", "note", "--text", "{reason}"]`. A task made by an older rig may have a
+slug that starts with `-`; `{short}` never does.
 
 ### When hooks run
 
@@ -211,7 +219,7 @@ Each recipe is one `hooks` entry. The programs named are yours.
 **Ping chat when a task stops or is ready.**
 
 ```json
-{ "name": "chat", "on": ["enter:stopped", "enter:ready"], "run": ["notify-chat", "{short}", "{state}", "{reason}"] }
+{ "name": "chat", "on": ["enter:stopped", "enter:ready"], "run": ["notify-chat", "{short}", "{state}", "--", "{reason}"] }
 ```
 
 `{reason}` is empty for a transition that has none. A slow chat call delays
