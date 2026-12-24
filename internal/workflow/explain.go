@@ -84,6 +84,9 @@ func (w *Workflow) Explain() Explanation {
 		var clauses []string
 		for _, g := range tr.Gates {
 			s := gateSentence(g)
+			if g.Kind == GateEvals {
+				s += w.evalRequirements(g.Stages)
+			}
 			m.Gates = append(m.Gates, ExplainGate{Kind: g.Kind, Sentence: s})
 			clauses = append(clauses, s)
 		}
@@ -131,6 +134,27 @@ func (w *Workflow) Explain() Explanation {
 			Sentence: fmt.Sprintf("counter %s may be spent %d times; a move that counts it is refused after that", c, w.BudgetCaps[c])})
 	}
 	return ex
+}
+
+// evalRequirements says what the stages ask beyond a passing record, or "".
+func (w *Workflow) evalRequirements(stages []string) string {
+	var parts []string
+	for _, name := range stages {
+		var needs []string
+		if f := w.Evals[name].SpecField; f != nil {
+			needs = append(needs, "spec equal to field "+*f)
+		}
+		if f := w.Evals[name].CriteriaField; f != nil {
+			needs = append(needs, "criteria exactly the IDs in field "+*f)
+		}
+		if len(needs) > 0 {
+			parts = append(parts, name+": "+strings.Join(needs, ", "))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, "; ") + ")"
 }
 
 // gateSentence says what a gate needs, in plain words.

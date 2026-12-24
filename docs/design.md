@@ -219,8 +219,9 @@ does not compare versions: `error-codes` (the failure document above),
 `evals` (the workflow `evals` key and gate, `rig eval`), `head-awareness`
 (`--sha` on findings, notes and evals, and stale marks), `claims` (`rig task
 claim`, the `claim` gate, `--claim` fencing), `budgets` (the `budgets` key,
-`rig task spend`), `situation` (`rig task situation`) and `wait-commit`
-(`rig pr wait --commit`).
+`rig task spend`), `situation` (`rig task situation`), `wait-commit`
+(`rig pr wait --commit`) and `eval-requirements` (a stage's `specField` and
+`criteriaField`, with `reason` and `details` on a failing stage).
 
 **Claims.** A claim names one holder, `<machine>/<pid>/<start>/<session>`, of
 a task's worker. Liveness is judged from that token, not from time: a claim

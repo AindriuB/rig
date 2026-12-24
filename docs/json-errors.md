@@ -16,7 +16,7 @@ as without `--json`. A caller reads `error.code` instead of parsing prose. Check
 | `code` | one of the top-level codes below |
 | `message` | the same text as on standard error |
 | `task` | the task's slug, when known (omitted otherwise) |
-| `gates` | only for a gate refusal: every gate's result, with `gate`, `ok`, `code` (failing results only) and `message`; an `evals` gate adds an `evidence` list of `stage`, `sha` and `problem` |
+| `gates` | only for a gate refusal: every gate's result, with `gate`, `ok`, `code` (failing results only) and `message`; an `evals` gate adds an `evidence` list of `stage`, `sha` and `problem`, with `details` when a stage's `specField` or `criteriaField` check fails ([the members](workflows.md#requiring-the-spec-revision-and-the-criteria); `rig features` lists `eval-requirements`) |
 | `details` | extra facts, when there are any (omitted otherwise): `ambiguous-task` has `ref` and `matches`; a refused `rig task claim` has `holder` and `judgement` |
 
 ## Top-level codes

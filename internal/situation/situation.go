@@ -97,6 +97,9 @@ type EvalDoc struct {
 	Superseded int        `json:"superseded"`
 	// StaleReason is why the record's commit is not the head, else absent.
 	StaleReason string `json:"staleReason,omitempty"`
+	// Reason and Details say why the stage fails.
+	Reason  string            `json:"reason,omitempty"`
+	Details *workflow.Details `json:"details,omitempty"`
 }
 
 // FindingsDoc counts open findings and groups the blocking ones by route.
@@ -148,7 +151,8 @@ func Build(ctx context.Context, in Input) (Doc, error) {
 	}
 	d.Evals = []EvalDoc{}
 	for _, r := range in.WF.EvalsAt(t, in.Head) {
-		e := EvalDoc{Stage: r.Stage, Status: r.Status, Superseded: r.Superseded}
+		e := EvalDoc{Stage: r.Stage, Status: r.Status, Superseded: r.Superseded,
+			Reason: r.Reason, Details: r.Details}
 		if r.Record != nil {
 			e.Record = &RecordDoc{ID: r.Record.ID, Verdict: r.Record.Verdict, Sha: r.Record.Sha, Actor: r.Record.Actor, Time: r.Record.Created}
 			st, err := head.Resolve(ctx, in.Repo, r.Record.Sha, in.Head)

@@ -9,6 +9,7 @@ var names = []string{
 	"budgets",
 	"claims",
 	"error-codes",
+	"eval-requirements",
 	"evals",
 	"head-awareness",
 	"situation",

@@ -290,6 +290,8 @@ passing record at the head.
 | `fenced` | `true`: recording needs the current `--claim` when the task has a claim. |
 | `criteria` | `true`: a record passes only with one or more `--criterion <id>=<verdict>`, each verdict in `pass`. |
 | `failSkips` | Skip reasons (`--skip <reason>=<n>`) that stop a record passing. |
+| `specField` | A declared task field of type `string`. A record passes only if the field and the record's `--spec` both hold a revision that is not blank, and the two are equal byte for byte. |
+| `criteriaField` | A declared task field of type `list`. A record passes only if the field holds one or more IDs, none blank or repeated, the record's `--criterion` IDs are the same set, and each has a verdict in `pass`. It includes the `criteria` rule; giving both is allowed. |
 
 A record passes when its verdict is in `pass`, the `criteria` rule holds, no
 `--flake` has an empty disposition, and no skip reason is in `failSkips`.
@@ -307,6 +309,102 @@ superseded. A stage fails with:
 
 The message names the stage and the commit. A record whose commit is not in
 this repository is stale, never an error.
+
+#### Requiring the spec revision and the criteria
+
+Without `specField` and `criteriaField`, a passing record counts for any
+revision of the requirements, and for whatever criteria the evaluator sent.
+This workflow requires both. The task's `specRev` names the revision and its
+`requiredCriteria` lists the IDs:
+
+```json
+{
+  "name": "eval-binding",
+  "version": 1,
+  "initial": "open",
+  "onNewCommit": "open",
+  "branch": "task/{slug}",
+  "states": {
+    "open": { "action": "verify" },
+    "verified": { "action": "finish", "shaBound": true },
+    "done": { "final": true }
+  },
+  "fields": {
+    "specRev": { "type": "string" },
+    "requiredCriteria": { "type": "list" }
+  },
+  "evals": {
+    "acceptance": {
+      "actors": ["acceptance"],
+      "verdicts": ["pass", "fail"],
+      "pass": ["pass"],
+      "specField": "specRev",
+      "criteriaField": "requiredCriteria"
+    }
+  },
+  "transitions": [
+    { "from": "open", "to": "verified", "takes": "sha", "gates": [{ "evals": ["acceptance"] }] },
+    { "from": "verified", "to": "done", "gates": [{ "evals": ["acceptance"] }] }
+  ]
+}
+```
+
+Load refuses, at `evals.<stage>.<key>`, an empty name, an undeclared field,
+`title`, `body` and a field of another type. `null` is the same as no key.
+Nothing is trimmed or case-folded, and blank means only white space. The field's
+value is checked when the gate runs, not when it is written.
+
+The newest record at the head decides, judged against the task's fields as they
+are now; rig never looks back for an older record that would pass.
+`evidence-missing` and `evidence-stale` are decided first. A record that fails
+has the code `evidence-failed`, and every fault is reported at once: first the
+older rule that broke, then the spec, then the criteria, joined with `, `.
+
+| Fault | Text in the reason | In `details` |
+|---|---|---|
+| revisions differ | `recorded spec "A" is not field specRev "B"` | `spec.expected`, `spec.recorded` |
+| the record has none | `no spec recorded` | `spec.recorded` left out |
+| field without a value, blank, or with no items | `field specRev is not set` | `fieldFault: "unset"`; for the spec, `spec.expected` left out |
+| value of another type | `field specRev is not a string`, `field requiredCriteria is not a list of strings` | `fieldFault: "type"` |
+| required ID not recorded | `missing criteria "AC2"` | `criteria.missing` |
+| recorded ID not required | `unexpected criteria "AC3"` | `criteria.unexpected` |
+| recorded verdict not in `pass` | `failed criteria "AC2"` | `criteria.failed` |
+| blank or repeated ID in the field | `field requiredCriteria has a blank ID`, `field requiredCriteria repeats "AC1"` | `criteria.blankRequired` (a count), `criteria.repeatedRequired` |
+
+With `fieldFault` on the criteria, `missing` and `unexpected` are left out. With
+blank or repeated IDs, the rest of the list is still compared. Lists are sorted
+by byte.
+
+```text
+acceptance: record at head <sha> fails: recorded spec "A" is not field specRev "B", missing criteria "AC2"
+```
+
+`rig task move --json` puts `details` on the stage's `evidence` entry, and `rig
+task situation` on the stage, beside `reason`:
+
+```json
+"details": {
+  "spec": {"field": "specRev", "expected": "B", "recorded": "A"},
+  "criteria": {"field": "requiredCriteria", "missing": ["AC2"]}
+}
+```
+
+`spec` and `criteria` appear only when that check fails, and empty members are
+left out.
+
+Before you use these keys:
+
+- A revision is an identifier, such as a content hash, not a path whose
+  contents can change.
+- A sha-bound state does not notice a changed revision or criterion list: the
+  task stays `verified`. Repeat the `evals` gate on every later move that must
+  be fenced, as `verified` to `done` does above.
+- rig does not limit who sets a field. The caller protects both fields, also
+  from `tracker.map`.
+- A criterion ID cannot hold `=`, because `--criterion` is cut at the first one.
+- A task without the fields is refused as soon as the keys are on.
+- rig 1.3.0 and older refuse the whole file. Check `rig features` for
+  `eval-requirements` first.
 
 ### Claim gate
 

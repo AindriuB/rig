@@ -371,3 +371,15 @@ func TestFeaturesListEvals(t *testing.T) {
 		}
 	}
 }
+
+// Without the new keys, a task's requiredCriteria changes nothing: criteria
+// asks only that those recorded pass.
+func TestEvalLegacyCriteria(t *testing.T) {
+	e := ebEnv(t, func(s map[string]any) {
+		delete(s, ebSpec)
+		delete(s, ebCriteria)
+		s["criteria"] = true
+	})
+	ebRecord(t, e, e.tip, "", []string{"AC1=pass"})
+	ebMove(t, e, "verified", e.tip, ebPass)
+}
