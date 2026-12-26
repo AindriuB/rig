@@ -23,7 +23,7 @@ as without `--json`. A caller reads `error.code` instead of parsing prose. Check
 
 | Code | Exit | Meaning |
 |---|---|---|
-| `usage` | 2 | bad arguments, including bad argument values (a `--sha` that is not 40 or 64 hex characters) |
+| `usage` | 2 | bad arguments, including bad argument values (a `--sha` that is not 40 or 64 hex characters; on `rig finding set`, a blank `--reason`, or `--sha` or `--reason` with `--status open`) |
 | `unknown-task` | 2 | a reference matches no task |
 | `unknown-finding` | 2 | the task exists but the finding id matches none of its findings |
 | `unknown-note` | 2 | the task exists but the note id matches none of its notes (reserved: no command takes a note id yet) |
@@ -38,7 +38,7 @@ as without `--json`. A caller reads `error.code` instead of parsing prose. Check
 | `claim-superseded` | 1 | the given claim id is not the current claim |
 | `holder-invalid` | 1 | no pid, a pid that is not a number or is below 1, no running process for it, or a session containing `/` |
 | `eval-refused` | 1 | the stage is not in `evals`, or the actor or verdict is not allowed for it |
-| `sha-unknown` | 1 | a well-formed `--sha` that is not a commit in this repository |
+| `sha-unknown` | 1 | a well-formed `--sha` that is not a commit in this repository; on `rig finding set` it is the commit claimed to fix the finding |
 | `error` | 1 or 2 | a refusal with no code of its own (for example `rig task unlink` of an unlinked task) is exit 1; anything else is exit 2 |
 
 Exit 1 is a refusal, with nothing written, and includes `error` when a

@@ -311,6 +311,7 @@ comparing version strings.
 | `head-awareness` | `--sha` on findings and notes, and stale marks against the branch head |
 | `claims` | `rig task claim`, `release`, `take-over`, the `claim` gate and `--claim` fencing |
 | `budgets` | the workflow `budgets` key, the implicit cap check and `rig task spend` |
+| `finding-resolution` | `rig finding set --sha` and `--reason`, which record the commit claimed to fix a finding and why it was closed; no gate reads them |
 | `situation` | `rig task situation` |
 | `eval-stats` | `rig eval stats`, what each eval stage rejects and which others had passed, see [docs/workflows.md](docs/workflows.md#what-each-stage-catches) |
 | `wait-commit` | `rig pr wait --commit`, which waits for a commit's CI run to appear and then for it to finish (GitHub needs `--workflow`, GitLab takes none; `--event` and `--branch` narrow it) |

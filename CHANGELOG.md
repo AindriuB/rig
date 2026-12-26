@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rig finding set` takes `--sha`, the commit claimed to fix the finding, and `--reason`. A later call adds to them. `finding list` and `task show --findings` show them with who closed the finding and who added to it, and `--json` gains `resolution`. It is a record: no gate reads it and a bare close still works. `rig features` lists `finding-resolution`. An older rig reading the same log can show a finding as closed after it was reopened, when the addition sorts after the reopen.
 - `rig eval stats` shows, for each eval stage, how many commits it rejected and which other stages had already passed them. It takes `--since`, `--ignore <verdict>` and `--json`, and `rig features` lists `eval-stats`. See [docs/workflows.md](docs/workflows.md#what-each-stage-catches).
 - `rig task situation` gains `head.worktree`, the path of the worktree that has the task's branch checked out (`""` when there is none).
 - Each eval's deciding record in `rig task situation` gains `spec`, `run` and `evidence`, each when it was recorded.
