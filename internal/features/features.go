@@ -10,6 +10,7 @@ var names = []string{
 	"claims",
 	"error-codes",
 	"eval-requirements",
+	"eval-stats",
 	"evals",
 	"head-awareness",
 	"situation",

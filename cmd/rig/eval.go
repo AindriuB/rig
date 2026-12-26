@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AindriuB/rig/internal/eval"
 	"github.com/AindriuB/rig/internal/store"
@@ -15,9 +18,10 @@ import (
 const evalUsage = `usage: rig eval add <task> --stage <s> --verdict <v> --sha <full sha> [--claim <id>] [--evidence <ref>]... [--base <sha>]
            [--mode full|incremental] [--range <a>..<b>] [--spec <rev>] [--run <id>] [--criterion <id>=<verdict>]...
            [--flake <test>[=<disposition>]]... [--skip <reason>=<n>]... [--actor <name>] [--once <k>] [--json] [--repo <dir>]
-       rig eval list <task> [--stage <s>] [--json] [--repo <dir>]`
+       rig eval list <task> [--stage <s>] [--json] [--repo <dir>]
+       rig eval stats [--since <when>] [--ignore <verdict>]... [--json] [--repo <dir>]`
 
-// evalCmd implements `rig eval add|list`.
+// evalCmd implements `rig eval add|list|stats`.
 func (a *app) evalCmd(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		ctx = withCmd(ctx, "eval "+args[0])
@@ -30,6 +34,8 @@ func (a *app) evalCmd(ctx context.Context, args []string) int {
 		return a.evalAdd(ctx, args[1:])
 	case "list":
 		return a.evalList(ctx, args[1:])
+	case "stats":
+		return a.evalStats(ctx, args[1:])
 	}
 	return a.groupHelp("eval", args[0])
 }
@@ -160,4 +166,81 @@ func (a *app) evalList(ctx context.Context, args []string) int {
 		_, _ = fmt.Fprintln(a.stdout, line)
 	}
 	return 0
+}
+
+// evalStats reports what each declared stage rejected, over every task. It
+// reads the store and the workflow only. Exit 0: reported. Exit 2: any error.
+func (a *app) evalStats(ctx context.Context, args []string) int {
+	const cmd = "eval stats"
+	args, rep, err := takeRepeated(args, []string{"--ignore"}, []string{"--since", "--repo"})
+	if err != nil {
+		return a.failUsage(cmd, "%v", err)
+	}
+	fs := newFlags()
+	repoFlag, jsonOut, sinceFlag := fs.str("--repo"), fs.boolean("--json"), fs.str("--since")
+	pos, err := fs.parse(args)
+	if err != nil || len(pos) != 0 {
+		return a.fail(cmd, "%s", evalUsage)
+	}
+	var since *time.Time
+	if slices.Contains(fs.given, "--since") {
+		at, err := time.Parse(time.DateOnly, *sinceFlag)
+		if err != nil {
+			at, err = time.Parse(time.RFC3339, *sinceFlag)
+		}
+		if err != nil {
+			return a.failUsage(cmd, "--since must be YYYY-MM-DD or an RFC 3339 time, not %q", *sinceFlag)
+		}
+		since = &at
+	}
+	ignore := rep["--ignore"]
+	for _, v := range ignore {
+		if strings.TrimSpace(v) == "" {
+			return a.failUsage(cmd, "--ignore must not be empty")
+		}
+	}
+	w, err := a.openWorkPlain(ctx, *repoFlag, true)
+	if err != nil {
+		return a.storeFail(cmd, err)
+	}
+	tasks, err := w.st.Tasks(ctx, store.TaskFilter{})
+	if err != nil {
+		return a.storeFail(cmd, err)
+	}
+	s := eval.Stats(w.wf, tasks, since, ignore)
+	if *jsonOut {
+		return a.printJSON(s)
+	}
+	a.printStats(s)
+	return 0
+}
+
+// printStats writes the table, then the undeclared records if there are any.
+func (a *app) printStats(s eval.Statistics) {
+	counts := func(m map[string]int, none string) string {
+		var parts []string
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			parts = append(parts, fmt.Sprintf("%s %d", k, m[k]))
+		}
+		if len(parts) == 0 {
+			return none
+		}
+		return strings.Join(parts, ", ")
+	}
+	if len(s.Stages) == 0 {
+		_, _ = fmt.Fprintln(a.stdout, "the workflow declares no eval stages")
+	} else {
+		width := len("stage")
+		for _, st := range s.Stages {
+			width = max(width, len(st.Stage))
+		}
+		_, _ = fmt.Fprintf(a.stdout, "%-*s  records  tasks  ignored  rejected  had passed\n", width, "stage")
+		for _, st := range s.Stages {
+			_, _ = fmt.Fprintf(a.stdout, "%-*s  %7d  %5d  %7d  %8d  %s\n",
+				width, st.Stage, st.Records, st.Tasks, st.Ignored, st.Rejected, counts(st.HadPassed, "-"))
+		}
+	}
+	if len(s.Undeclared) > 0 {
+		_, _ = fmt.Fprintf(a.stdout, "undeclared: %s\n", counts(s.Undeclared, ""))
+	}
 }
