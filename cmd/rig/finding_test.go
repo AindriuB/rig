@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AindriuB/rig/internal/features"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/memstore"
 	"github.com/AindriuB/rig/internal/workflow"
@@ -616,4 +617,200 @@ func TestFindingAddAuditF1RepeatedEmptyListField(t *testing.T) {
 		t.Fatalf("add: %d %s", code, e)
 	}
 	wantFields(t, mustFindings(t, st, task.ID)[0].Fields, `{"repro":[]}`)
+}
+
+// closing is an app on a task with one open finding, and the branch head.
+func closing(t *testing.T) (a *app, st store.Store, task store.Task, id, head string) {
+	t.Helper()
+	a, st, task, _, head = staleApp(t)
+	if code, _, e := runIn(a, "finding", "add", task.Short, "--severity", "P1", "--summary", "boom"); code != 0 {
+		t.Fatalf("add: %d %s", code, e)
+	}
+	return a, st, task, mustFindings(t, st, task.ID)[0].ID, head
+}
+
+// statusData is the payloads of the task's finding-status events, with their ids.
+func statusData(t *testing.T, st store.Store, ref string) (data []store.FindingStatusData, ids []string) {
+	t.Helper()
+	evs, err := st.Events(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range evs {
+		if e.Kind != store.KindFindingStatus {
+			continue
+		}
+		var d store.FindingStatusData
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			t.Fatal(err)
+		}
+		data, ids = append(data, d), append(ids, e.ID)
+	}
+	return data, ids
+}
+
+func TestFindingSetResolution(t *testing.T) {
+	a, st, task, id, head := closing(t)
+	code, out, e := runIn(a, "finding", "set", task.Short, id, "--status", "fixed", "--sha", head, "--reason", "added the owner check", "--actor", "ann", "--json")
+	var got store.Finding
+	if code != 0 || json.Unmarshal([]byte(out), &got) != nil {
+		t.Fatalf("set: %d %s %s", code, out, e)
+	}
+	if r := got.Resolution; r == nil || r.Sha != head || r.Reason != "added the owner check" || r.Actor != "ann" || r.Amended != nil {
+		t.Fatalf("resolution %+v", got.Resolution)
+	}
+	_, out, _ = runIn(a, "finding", "list", task.Short, "--status", "fixed", "--json")
+	var rows []store.Finding
+	if json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 1 || rows[0].Resolution == nil || rows[0].Resolution.Sha != head {
+		t.Fatalf("list json: %s", out)
+	}
+	_, out, _ = runIn(a, "finding", "list", task.Short, "--status", "fixed")
+	want := "    claimed at " + head[:12] + "  closed by ann\n    reason: added the owner check\n"
+	if !strings.HasSuffix(out, want) {
+		t.Errorf("list text %q, want suffix %q", out, want)
+	}
+	if code, _, e := runIn(a, "finding", "set", task.Short, id, "--status", "fixed", "--reason", "and a test", "--actor", "bob"); code != 0 {
+		t.Fatalf("amend: %d %s", code, e)
+	}
+	_, out, _ = runIn(a, "finding", "list", task.Short, "--status", "fixed")
+	want = "    claimed at " + head[:12] + "  closed by ann  amended by bob\n    reason: and a test\n"
+	if !strings.HasSuffix(out, want) {
+		t.Errorf("amended list text %q, want suffix %q", out, want)
+	}
+	// A close without a commit says who closed it and why.
+	runIn(a, "finding", "add", task.Short, "--severity", "P2", "--summary", "other")
+	other := mustFindings(t, st, task.ID)[1].ID
+	runIn(a, "finding", "set", task.Short, other, "--status", "wontfix", "--reason", "by design", "--actor", "ann")
+	_, out, _ = runIn(a, "finding", "list", task.Short, "--status", "wontfix")
+	if !strings.HasSuffix(out, "\n    closed by ann\n    reason: by design\n") || strings.Contains(out, "claimed") {
+		t.Errorf("no commit: %q", out)
+	}
+	if !slices.Contains(features.List(), "finding-resolution") {
+		t.Errorf("features %v", features.List())
+	}
+}
+
+func TestFindingSetResolutionRefusals(t *testing.T) {
+	a, st, task, id, head := closing(t)
+	for name, tc := range map[string]struct {
+		status string
+		flags  []string
+		code   int
+		want   string
+	}{
+		"short sha":        {"fixed", []string{"--sha", "abc123"}, 2, "usage"},
+		"upper sha":        {"fixed", []string{"--sha", strings.ToUpper(head)}, 2, "usage"},
+		"empty sha":        {"fixed", []string{"--sha", ""}, 2, "usage"},
+		"blank reason":     {"fixed", []string{"--reason", " \t"}, 2, "usage"},
+		"empty reason":     {"fixed", []string{"--reason="}, 2, "usage"},
+		"sha with open":    {"open", []string{"--sha", head}, 2, "usage"},
+		"reason with open": {"open", []string{"--reason", "r"}, 2, "usage"},
+		"unknown commit":   {"fixed", []string{"--sha", strings.Repeat("a", 40), "--reason", "r"}, 1, "sha-unknown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := append([]string{"finding", "set", task.Short, id, "--status", tc.status, "--json"}, tc.flags...)
+			code, out, e := runIn(a, args...)
+			if code != tc.code || !strings.Contains(out, `"code":"`+tc.want+`"`) {
+				t.Errorf("exit %d, %s %s", code, out, e)
+			}
+		})
+	}
+	if n := eventCount(t, st, task.ID, store.KindFindingStatus); n != 0 {
+		t.Errorf("%d events after refusals, want 0", n)
+	}
+}
+
+func TestFindingSetResolutionAmend(t *testing.T) {
+	a, st, task, id, head := closing(t)
+	set := func(args ...string) {
+		t.Helper()
+		if code, _, e := runIn(a, append([]string{"finding", "set", task.Short, id}, args...)...); code != 0 {
+			t.Fatalf("set %v: %d %s", args, code, e)
+		}
+	}
+	count := func() int { return eventCount(t, st, task.ID, store.KindFindingStatus) }
+
+	set("--status", "fixed") // bare
+	set("--status", "fixed") // adds nothing
+	if n := count(); n != 1 {
+		t.Fatalf("%d events, want 1", n)
+	}
+	set("--status", "fixed", "--sha", head) // adds to a bare close
+	set("--status", "fixed", "--sha", head) // equals the stored value
+	set("--status", "fixed", "--reason", "why", "--sha", head)
+	data, ids := statusData(t, st, task.ID)
+	want := []store.FindingStatusData{
+		{Finding: id, Status: "fixed"},
+		{Finding: id, Status: "fixed", Sha: head, Amends: ids[0]},
+		{Finding: id, Status: "fixed", Reason: "why", Amends: ids[0]},
+	}
+	if !slices.Equal(data, want) {
+		t.Fatalf("events %+v, want %+v", data, want)
+	}
+	if r := mustFindings(t, st, task.ID)[0].Resolution; r == nil || r.Sha != head || r.Reason != "why" {
+		t.Fatalf("resolution %+v", r)
+	}
+
+	// Another status is a close of its own, not an amendment.
+	set("--status", "deferred", "--reason", "later")
+	data, _ = statusData(t, st, task.ID)
+	if got := data[len(data)-1]; got != (store.FindingStatusData{Finding: id, Status: "deferred", Reason: "later"}) {
+		t.Fatalf("new status wrote %+v", got)
+	}
+	if r := mustFindings(t, st, task.ID)[0].Resolution; r == nil || r.Sha != "" || r.Reason != "later" {
+		t.Fatalf("resolution %+v", r)
+	}
+}
+
+func TestFindingSetResolutionOnce(t *testing.T) {
+	a, st, task, id, _ := closing(t)
+	for _, reason := range []string{"first", "first", "second"} {
+		if code, _, e := runIn(a, "finding", "set", task.Short, id, "--status", "fixed", "--reason", reason, "--once", "k"); code != 0 {
+			t.Fatalf("set: %d %s", code, e)
+		}
+	}
+	if n := eventCount(t, st, task.ID, store.KindFindingStatus); n != 1 {
+		t.Errorf("%d events, want 1", n)
+	}
+	if r := mustFindings(t, st, task.ID)[0].Resolution; r == nil || r.Reason != "first" {
+		t.Errorf("resolution %+v", r)
+	}
+}
+
+func TestFindingSetResolutionHook(t *testing.T) {
+	e := newHookEnv(t, kindHooks("finding-status"))
+	short := e.newTask("h")
+	e.mustRig("finding", "add", short, "--severity", "P1", "--summary", "s")
+	var added []store.Finding
+	if err := json.Unmarshal([]byte(e.mustRig("finding", "list", short, "--json").out), &added); err != nil {
+		t.Fatal(err)
+	}
+	id := added[0].ID
+	e.mustRig("finding", "set", short, id, "--status", "fixed")
+	e.mustRig("finding", "set", short, id, "--status", "fixed", "--reason", "why")
+	e.mustRig("finding", "set", short, id, "--status", "fixed", "--reason", "why")
+	got := e.delivered()
+	if len(got) != 2 {
+		t.Fatalf("delivered %d, want 2: %v", len(got), got)
+	}
+	data, _ := got[1]["event"].(map[string]any)["data"].(map[string]any)
+	if data["reason"] != "why" || data["amends"] != got[0]["event"].(map[string]any)["id"] {
+		t.Errorf("hook saw %v", data)
+	}
+}
+
+// A resolution is a record: the findings gate answers the same with or without.
+func TestFindingResolutionChangesNoGate(t *testing.T) {
+	for name, flags := range map[string][]string{"bare": nil, "with resolution": {"--reason", "r"}} {
+		t.Run(name, func(t *testing.T) {
+			a, _, task, id, _ := closing(t)
+			if code, _, _ := runIn(a, "task", "move", task.Short, "reviewed"); code != 1 {
+				t.Fatalf("move with an open finding: %d", code)
+			}
+			runIn(a, append([]string{"finding", "set", task.Short, id, "--status", "fixed"}, flags...)...)
+			if code, out, e := runIn(a, "task", "move", task.Short, "reviewed"); code != 0 {
+				t.Errorf("move: %d %s %s", code, out, e)
+			}
+		})
+	}
 }
