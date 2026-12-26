@@ -12,6 +12,7 @@ var names = []string{
 	"eval-requirements",
 	"eval-stats",
 	"evals",
+	"finding-resolution",
 	"head-awareness",
 	"situation",
 	"wait-commit",

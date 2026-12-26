@@ -45,6 +45,10 @@ type External = eventlog.External
 // Finding is one review finding on a task.
 type Finding = eventlog.Finding
 
+// Resolution is how a finding was closed. Its Sha is the commit the closer
+// claims fixes it.
+type Resolution = eventlog.Resolution
+
 // Note is an append-only record: a decision, what landed. Task is empty for
 // a note that belongs to the repository.
 type Note = eventlog.Note

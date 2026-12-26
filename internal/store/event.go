@@ -105,7 +105,8 @@ type CountData = eventlog.CountData
 type FindingData = eventlog.FindingData
 
 // FindingStatusData sets a finding's status. Finding is the finding's id; the
-// store accepts its short id and writes the full one.
+// store accepts its short id and writes the full one. A close may carry the
+// claimed commit and a reason; Amends names the close they are added to.
 type FindingStatusData = eventlog.FindingStatusData
 
 // NoteData records a note. The store fills ID and Short when they are empty.

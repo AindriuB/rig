@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -649,39 +650,49 @@ func statusData(t *testing.T, st store.Store, ref string) (data []store.FindingS
 	return data, ids
 }
 
+// Actors and once keys come from the real store, so this and the once test run
+// on a repository.
 func TestFindingSetResolution(t *testing.T) {
-	a, st, task, id, head := closing(t)
-	code, out, e := runIn(a, "finding", "set", task.Short, id, "--status", "fixed", "--sha", head, "--reason", "added the owner check", "--actor", "ann", "--json")
+	e := newHookEnv(t, kindHooks("count"))
+	task := e.newTask("r")
+	head := gitc(t, e.repo, "rev-parse", "HEAD")
+	add := func(summary string) string {
+		e.mustRig("finding", "add", task, "--severity", "P1", "--summary", summary)
+		var fl []store.Finding
+		if err := json.Unmarshal([]byte(e.mustRig("finding", "list", task, "--json").out), &fl); err != nil || len(fl) != 1 {
+			t.Fatalf("list: %v %v", fl, err)
+		}
+		return fl[0].ID
+	}
+	id := add("boom")
+	out := e.mustRig("finding", "set", task, id, "--status", "fixed", "--sha", head, "--reason", "added the owner check", "--actor", "ann", "--json").out
 	var got store.Finding
-	if code != 0 || json.Unmarshal([]byte(out), &got) != nil {
-		t.Fatalf("set: %d %s %s", code, out, e)
+	if json.Unmarshal([]byte(out), &got) != nil {
+		t.Fatalf("set: %s", out)
 	}
 	if r := got.Resolution; r == nil || r.Sha != head || r.Reason != "added the owner check" || r.Actor != "ann" || r.Amended != nil {
 		t.Fatalf("resolution %+v", got.Resolution)
 	}
-	_, out, _ = runIn(a, "finding", "list", task.Short, "--status", "fixed", "--json")
+	out = e.mustRig("finding", "list", task, "--status", "fixed", "--json").out
 	var rows []store.Finding
 	if json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 1 || rows[0].Resolution == nil || rows[0].Resolution.Sha != head {
 		t.Fatalf("list json: %s", out)
 	}
-	_, out, _ = runIn(a, "finding", "list", task.Short, "--status", "fixed")
+	out = e.mustRig("finding", "list", task, "--status", "fixed").out
 	want := "    claimed at " + head[:12] + "  closed by ann\n    reason: added the owner check\n"
 	if !strings.HasSuffix(out, want) {
 		t.Errorf("list text %q, want suffix %q", out, want)
 	}
-	if code, _, e := runIn(a, "finding", "set", task.Short, id, "--status", "fixed", "--reason", "and a test", "--actor", "bob"); code != 0 {
-		t.Fatalf("amend: %d %s", code, e)
-	}
-	_, out, _ = runIn(a, "finding", "list", task.Short, "--status", "fixed")
+	e.mustRig("finding", "set", task, id, "--status", "fixed", "--reason", "and a test", "--actor", "bob")
+	out = e.mustRig("finding", "list", task, "--status", "fixed").out
 	want = "    claimed at " + head[:12] + "  closed by ann  amended by bob\n    reason: and a test\n"
 	if !strings.HasSuffix(out, want) {
 		t.Errorf("amended list text %q, want suffix %q", out, want)
 	}
 	// A close without a commit says who closed it and why.
-	runIn(a, "finding", "add", task.Short, "--severity", "P2", "--summary", "other")
-	other := mustFindings(t, st, task.ID)[1].ID
-	runIn(a, "finding", "set", task.Short, other, "--status", "wontfix", "--reason", "by design", "--actor", "ann")
-	_, out, _ = runIn(a, "finding", "list", task.Short, "--status", "wontfix")
+	other := add("other")
+	e.mustRig("finding", "set", task, other, "--status", "wontfix", "--reason", "by design", "--actor", "ann")
+	out = e.mustRig("finding", "list", task, "--status", "wontfix").out
 	if !strings.HasSuffix(out, "\n    closed by ann\n    reason: by design\n") || strings.Contains(out, "claimed") {
 		t.Errorf("no commit: %q", out)
 	}
@@ -763,17 +774,25 @@ func TestFindingSetResolutionAmend(t *testing.T) {
 }
 
 func TestFindingSetResolutionOnce(t *testing.T) {
-	a, st, task, id, _ := closing(t)
+	e := newHookEnv(t, kindHooks("count"))
+	task := e.newTask("o")
+	e.mustRig("finding", "add", task, "--severity", "P1", "--summary", "s")
+	var fl []store.Finding
+	if err := json.Unmarshal([]byte(e.mustRig("finding", "list", task, "--json").out), &fl); err != nil {
+		t.Fatal(err)
+	}
 	for _, reason := range []string{"first", "first", "second"} {
-		if code, _, e := runIn(a, "finding", "set", task.Short, id, "--status", "fixed", "--reason", reason, "--once", "k"); code != 0 {
-			t.Fatalf("set: %d %s", code, e)
+		e.mustRig("finding", "set", task, fl[0].ID, "--status", "fixed", "--reason", reason, "--once", "k")
+	}
+	n := 0
+	for _, ev := range e.events(task) {
+		if ev.Kind == store.KindFindingStatus {
+			n++
 		}
 	}
-	if n := eventCount(t, st, task.ID, store.KindFindingStatus); n != 1 {
-		t.Errorf("%d events, want 1", n)
-	}
-	if r := mustFindings(t, st, task.ID)[0].Resolution; r == nil || r.Reason != "first" {
-		t.Errorf("resolution %+v", r)
+	out := e.mustRig("finding", "list", task, "--status", "fixed").out
+	if n != 1 || !strings.Contains(out, "reason: first\n") {
+		t.Errorf("%d events, %q", n, out)
 	}
 }
 
