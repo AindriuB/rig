@@ -170,6 +170,7 @@ anything in the tables below raises the major version.
 | `rig task situation <task> [--pid <n>] [--session <id>] [--offline] [--json] [--repo <dir>]` | 0 reported; 2 on any error, including an unknown or ambiguous task |
 | `rig eval add <task> --stage <s> --verdict <v> --sha <sha> [--claim <id>] [--evidence <ref>]… [--base <sha>] [--mode full\|incremental] [--range <a>..<b>] [--spec <rev>] [--run <id>] [--criterion <id>=<verdict>]… [--flake <test>[=<disposition>]]… [--skip <reason>=<n>]… [--once <k>] [--json] [--repo <dir>]` | 0 recorded; 1 `eval-refused`, `sha-unknown`, `claim-held` or `claim-superseded`, nothing written; 2 on any error, including a `--sha` that is not 40 or 64 hex characters |
 | `rig eval list <task> [--stage <s>] [--json] [--repo <dir>]` | 0, also for a record whose commit is missing (listed stale); 2 on any error |
+| `rig eval stats [--since <when>] [--ignore <verdict>]… [--json] [--repo <dir>]` | 0 reported, also when a task log cannot be read (named on stderr, left out); 2 on any error, including a malformed `--since` or a blank `--ignore`. `--json` is `{"since", "stages": [{"stage", "records", "tasks", "rejected", "ignored", "hadPassed"}], "undeclared"}` |
 | `rig features [--json]` | 0; 2 on any error |
 | `rig task is <task> <state> [--repo <dir>]` | 0 the effective state is `<state>`; 1 it is not; 2 on any error |
 | `rig task landed <task> [--sha <sha>] [--online] [--json] [--repo <dir>]` | 0 landed; 1 not landed; 2 usage or any other error, including an unknown default branch, an unreachable forge under `--online`, and a `--sha` that is not a full commit id |
@@ -219,8 +220,8 @@ does not compare versions: `error-codes` (the failure document above),
 `evals` (the workflow `evals` key and gate, `rig eval`), `head-awareness`
 (`--sha` on findings, notes and evals, and stale marks), `claims` (`rig task
 claim`, the `claim` gate, `--claim` fencing), `budgets` (the `budgets` key,
-`rig task spend`), `situation` (`rig task situation`), `wait-commit`
-(`rig pr wait --commit`) and `eval-requirements` (a stage's `specField` and
+`rig task spend`), `situation` (`rig task situation`), `eval-stats` (`rig eval
+stats`), `wait-commit` (`rig pr wait --commit`) and `eval-requirements` (a stage's `specField` and
 `criteriaField`, with `reason` and `details` on a failing stage).
 
 **Claims.** A claim names one holder, `<machine>/<pid>/<start>/<session>`, of

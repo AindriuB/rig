@@ -120,6 +120,8 @@ rig eval add <task>                       Record an evaluator's verdict, bound t
     [--actor <name>] [--once <k>] [--json] [--repo <dir>]
 rig eval list <task>                      List a task's evaluator verdicts, flagging stale ones
     [--stage <s>] [--json] [--repo <dir>]
+rig eval stats                            Show what each eval stage rejects and others had passed
+    [--since <when>] [--ignore <verdict>]... [--json] [--repo <dir>]
 rig note add [<task>]                     Add a note to a task
     --kind <k> --text <text> [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
 rig note list [<task>]                    List notes
@@ -131,6 +133,7 @@ rig note list [<task>]                    List notes
 | `rig finding`, `rig note` | Create and read findings and notes. `rig note add` with an empty task argument (`""`) is refused; leave it out for a repository note. | as `rig task` |
 | `rig finding add --sha`, `rig note add --sha` | Records the commit the finding or note was made at. A `sha` that is not a full commit id here is refused (`sha-unknown`, exit 1; malformed is a usage error, exit 2). `finding list` and `note list` then show `stale: <reason>` (`--json`: `stale`, `staleReason`) when that commit is not the task's branch head. Staleness changes no status: a stale open finding still blocks. | as `rig finding`, `rig note`, and 1 for `sha-unknown` |
 | `rig eval add <task>`, `rig eval list <task>` | `add` records an evaluator's verdict for a workflow stage (the `evals` key), bound to a full commit id with `--sha`, so a gate can tell a result at the head from a stale one. `list` shows every record with `superseded` and `stale` (`older`, `missing` or `no-head`). A fenced stage needs `--claim` when the task is claimed. A stage with `specField` or `criteriaField` passes a record only if its `--spec` and `--criterion` IDs match the task's fields; `add` stores an incomplete one, and the gate and `rig task situation` give `reason` and `details`. `rig features` lists this as `eval-requirements`. See [workflows.md](workflows.md#evals). | 0; 1 refused (`eval-refused`, `sha-unknown`, `claim-held`, `claim-superseded`), nothing written; 2 on any error, including a `--sha` that is not 40 or 64 hex characters |
+| `rig eval stats` | For each declared stage: its records, the tasks they are on, those set aside by `--ignore`, the commits it rejected and which other stages had already passed them. It reads every task, final ones included, judges by the workflow in effect now, and writes nothing. `--since` takes `YYYY-MM-DD` (UTC) or an RFC 3339 time. `rig features` lists this as `eval-stats`. The rules and what the numbers do not say are in [workflows.md](workflows.md#what-each-stage-catches). | 0; 2 on any error. A task log that cannot be read is named on stderr and left out |
 
 ## Planning
 
