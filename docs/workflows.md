@@ -311,6 +311,44 @@ superseded. A stage fails with:
 The message names the stage and the commit. A record whose commit is not in
 this repository is stale, never an error.
 
+#### What each stage catches
+
+`rig eval stats [--since <when>] [--ignore <verdict>]... [--json]` reads every
+task, final ones included, and judges each record by the workflow in effect now.
+
+```text
+stage        records  tasks  ignored  rejected  had passed
+acceptance        43     36        0         2  build 2, code-review 2
+build            109     36        0         0  -
+code-review      107     36        0        59  build 59, test 1
+```
+
+- A record **rejects** when its verdict is declared for the stage and is not in
+  `pass`. Rejections count once for each stage, task and commit, and stay
+  counted when a later record there passes.
+- A record **passes** when it would satisfy the gate on its own: verdict,
+  criteria, flakes and `failSkips`. `specField` and `criteriaField` are not
+  compared with the task, whose fields may have changed; a stage with either
+  `criteria` or `criteriaField` needs one or more criteria, each passing.
+- Another stage **had passed** a rejected commit when its newest record there
+  before the stage's first rejection of it, in log order, passes.
+- `--ignore <verdict>` sets records with that verdict aside, as if not in the
+  log, for a verdict that means "could not judge". It can be repeated.
+- `--since` limits which records, tasks and rejections are counted, by time. A
+  rejection counts if the stage's first one of that commit is at or after it.
+  Earlier passes still count for "had passed".
+- A record whose stage or verdict is no longer declared is counted only under
+  `undeclared`, by stage.
+
+The numbers have three limits:
+
+- They count rejected commits, not defects. One rejection can hold five findings.
+- "Had passed" is not always a miss. A `build` stage may only say the work was
+  finished, and a test run cannot see a design fault. Stages that run side by
+  side are in the order they were written.
+- Only the same commit counts. A fault that a later stage finds after a merge
+  from main is not set against the earlier stage.
+
 #### Requiring the spec revision and the criteria
 
 Without `specField` and `criteriaField`, a passing record counts for any

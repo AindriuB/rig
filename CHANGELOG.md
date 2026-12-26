@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rig eval stats` shows, for each eval stage, how many commits it rejected and which other stages had already passed them. It takes `--since`, `--ignore <verdict>` and `--json`, and `rig features` lists `eval-stats`. See [docs/workflows.md](docs/workflows.md#what-each-stage-catches).
 - `rig task situation` gains `head.worktree`, the path of the worktree that has the task's branch checked out (`""` when there is none).
 - Each eval's deciding record in `rig task situation` gains `spec`, `run` and `evidence`, each when it was recorded.
 

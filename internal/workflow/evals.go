@@ -197,6 +197,15 @@ func (s Stage) failure(e store.Eval, fields map[string]any) (string, *Details) {
 	return why, &d
 }
 
+// PassesAlone reports whether e passes on the record alone, without the task's
+// fields. A criteriaField stage asks only that the recorded criteria pass.
+func (s Stage) PassesAlone(e store.Eval) bool {
+	if s.CriteriaField != nil {
+		s.Criteria, s.CriteriaField = true, nil
+	}
+	return s.broken(e) == ""
+}
+
 // broken names the first rule on the record alone that e breaks, or "".
 func (s Stage) broken(e store.Eval) string {
 	if !slices.Contains(s.Pass, e.Verdict) {

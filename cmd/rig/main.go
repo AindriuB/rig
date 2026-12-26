@@ -142,6 +142,8 @@ Findings and notes:
       [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig eval list <task>                      List a task's evaluator verdicts, flagging stale ones
       [--stage <s>] [--json] [--repo <dir>]
+  rig eval stats                            Show what each eval stage rejects and others had passed
+      [--since <when>] [--ignore <verdict>]... [--json] [--repo <dir>]
   rig note add [<task>]                     Add a note to a task
       --kind <k> --text <text> [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig note list [<task>]                    List notes

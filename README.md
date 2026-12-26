@@ -290,7 +290,7 @@ JSON document and writes nothing:
 |---|---|
 | `task` | `id`, `short`, `slug` |
 | `state` | `recorded` and `effective` |
-| `head` | `branch`, `sha` (`""` with no branch) and `worktree`: the absolute path of the worktree (the main checkout counts) that has the branch checked out, the first git lists whose folder exists; `""` when there is none, or during a rebase or bisect in it |
+| `head` | `branch`, `sha` (`""` with no branch) and `worktree`: the absolute path of the worktree (the main checkout counts) that has the branch checked out, the first git lists whose folder exists and holds a `.git` entry; `""` when there is none, or during a rebase or bisect in it |
 | `shas` | per state with a recorded sha: `sha`, `atHead`, `staleReason` |
 | `evals` | per stage of the workflow's `evals`: `stage`, `status` (`pass`, `fail`, `stale`, `missing`), the deciding `record` (with its `spec`, `run` and `evidence`, each left out when it has none), `superseded`; a failing stage adds `reason`, and `details` when its `specField` or `criteriaField` check fails |
 | `findings` | `open` count, and `blocking`: open findings of a blocking severity by their `route` field (`none` when unset), as short ids |
@@ -312,6 +312,7 @@ comparing version strings.
 | `claims` | `rig task claim`, `release`, `take-over`, the `claim` gate and `--claim` fencing |
 | `budgets` | the workflow `budgets` key, the implicit cap check and `rig task spend` |
 | `situation` | `rig task situation` |
+| `eval-stats` | `rig eval stats`, what each eval stage rejects and which others had passed, see [docs/workflows.md](docs/workflows.md#what-each-stage-catches) |
 | `wait-commit` | `rig pr wait --commit`, which waits for a commit's CI run to appear and then for it to finish (GitHub needs `--workflow`, GitLab takes none; `--event` and `--branch` narrow it) |
 | `eval-requirements` | a stage's `specField` and `criteriaField`, which require a record's spec revision and exact criteria to match the task's fields, with `reason` and `details` on a failing stage |
 
