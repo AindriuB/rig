@@ -213,8 +213,8 @@ func Build(ctx context.Context, in Input) (Doc, error) {
 	return d, nil
 }
 
-// worktreeOf is the first worktree with branch whose folder exists. git's
-// prunable mark is not enough: it is never set on a locked worktree.
+// worktreeOf is the first worktree with branch whose folder has a .git entry.
+// git's prunable mark is not enough: it is never set on a locked worktree.
 func worktreeOf(wts []Worktree, branch string) string {
 	if branch == "" {
 		return ""
@@ -224,7 +224,7 @@ func worktreeOf(wts []Worktree, branch string) string {
 			continue
 		}
 		p := filepath.FromSlash(w.Path)
-		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+		if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
 			return p
 		}
 	}

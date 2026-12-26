@@ -12,7 +12,14 @@ import (
 )
 
 func TestBuildWorktree(t *testing.T) {
-	dir, second := t.TempDir(), t.TempDir()
+	dir, second, plain := t.TempDir(), t.TempDir(), t.TempDir()
+	// A checkout has a .git folder (main) or a .git file (linked worktree).
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(second, ".git"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	gone := filepath.Join(dir, "gone")
 	file := filepath.Join(dir, "file")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
@@ -26,6 +33,7 @@ func TestBuildWorktree(t *testing.T) {
 		"match":                   {"b", []Worktree{{Path: second, Branch: "other"}, {Path: dir, Branch: "b"}}, dir},
 		"first of two":            {"b", []Worktree{{Path: dir, Branch: "b"}, {Path: second, Branch: "b"}}, dir},
 		"missing folder skipped":  {"b", []Worktree{{Path: gone, Branch: "b"}, {Path: second, Branch: "b"}}, second},
+		"no .git entry skipped":   {"b", []Worktree{{Path: plain, Branch: "b"}, {Path: second, Branch: "b"}}, second},
 		"a file is no folder":     {"b", []Worktree{{Path: file, Branch: "b"}}, ""},
 		"separators":              {"b", []Worktree{{Path: filepath.ToSlash(dir), Branch: "b"}}, dir},
 		"detached without branch": {"", []Worktree{{Path: dir}}, ""},

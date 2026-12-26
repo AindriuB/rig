@@ -389,6 +389,15 @@ func TestSituationWorktreeEmpty(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"folder made again without .git": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
+			if err := os.RemoveAll(e.wt); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(e.wt, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"locked and deleted": func(t *testing.T, e *cleanEnv) {
 			t.Helper()
 			gitc(t, e.repo, "worktree", "lock", e.wt)
