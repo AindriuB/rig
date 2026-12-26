@@ -375,18 +375,22 @@ func TestSituationWorktree(t *testing.T) {
 func TestSituationWorktreeEmpty(t *testing.T) {
 	cases := map[string]func(t *testing.T, e *cleanEnv){
 		"no branch": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
 			gitc(t, e.repo, "worktree", "remove", "--force", e.wt)
 			gitc(t, e.repo, "branch", "-q", "-D", "task/x")
 		},
 		"checked out nowhere": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
 			gitc(t, e.repo, "worktree", "remove", "--force", e.wt)
 		},
 		"folder deleted": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
 			if err := os.RemoveAll(e.wt); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"locked and deleted": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
 			gitc(t, e.repo, "worktree", "lock", e.wt)
 			if err := os.RemoveAll(e.wt); err != nil {
 				t.Fatal(err)
