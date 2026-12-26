@@ -5,6 +5,8 @@ package situation
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -24,6 +26,12 @@ type PRFacts struct {
 	HeadSHA string
 }
 
+// Worktree is one entry of the repository's worktree list.
+type Worktree struct {
+	Path   string
+	Branch string // "" when detached or bare
+}
+
 // Input is everything Build reads.
 type Input struct {
 	Task     store.Task
@@ -31,6 +39,8 @@ type Input struct {
 	Head     string // branch head, "" when the branch does not exist
 	Findings []store.Finding
 	Repo     head.Commits
+	// Worktrees is git's list, in git's order.
+	Worktrees []Worktree
 	// Asker is the asking holder; nil when the caller gave no pid.
 	Asker *claim.Holder
 	// Machine is this machine's id, used to judge a claim without an Asker.
@@ -71,6 +81,8 @@ type StateDoc struct {
 type HeadDoc struct {
 	Branch string `json:"branch"`
 	Sha    string `json:"sha"`
+	// Worktree is the folder that has the branch checked out, or "".
+	Worktree string `json:"worktree"`
 }
 
 // ShaDoc is one state's recorded sha judged against the head.
@@ -87,6 +99,10 @@ type RecordDoc struct {
 	Sha     string    `json:"sha"`
 	Actor   string    `json:"actor"`
 	Time    time.Time `json:"time"`
+	// Spec, Run and Evidence are as the record holds them.
+	Spec     string   `json:"spec,omitempty"`
+	Run      string   `json:"run,omitempty"`
+	Evidence []string `json:"evidence,omitempty"`
 }
 
 // EvalDoc is one declared stage.
@@ -135,7 +151,7 @@ func Build(ctx context.Context, in Input) (Doc, error) {
 	d := Doc{
 		Task:    TaskID{ID: v.ID, Short: v.Short, Slug: v.Slug},
 		State:   StateDoc{Recorded: v.RecordedState, Effective: v.State},
-		Head:    HeadDoc{Branch: v.Branch, Sha: in.Head},
+		Head:    HeadDoc{Branch: v.Branch, Sha: in.Head, Worktree: worktreeOf(in.Worktrees, v.Branch)},
 		Shas:    map[string]ShaDoc{},
 		Budgets: in.WF.Budgets(t),
 	}
@@ -154,7 +170,8 @@ func Build(ctx context.Context, in Input) (Doc, error) {
 		e := EvalDoc{Stage: r.Stage, Status: r.Status, Superseded: r.Superseded,
 			Reason: r.Reason, Details: r.Details}
 		if r.Record != nil {
-			e.Record = &RecordDoc{ID: r.Record.ID, Verdict: r.Record.Verdict, Sha: r.Record.Sha, Actor: r.Record.Actor, Time: r.Record.Created}
+			e.Record = &RecordDoc{ID: r.Record.ID, Verdict: r.Record.Verdict, Sha: r.Record.Sha, Actor: r.Record.Actor, Time: r.Record.Created,
+				Spec: r.Record.Spec, Run: r.Record.Run, Evidence: r.Record.Evidence}
 			st, err := head.Resolve(ctx, in.Repo, r.Record.Sha, in.Head)
 			if err != nil {
 				return Doc{}, err
@@ -194,6 +211,24 @@ func Build(ctx context.Context, in Input) (Doc, error) {
 		d.PR = in.pr(ctx, t)
 	}
 	return d, nil
+}
+
+// worktreeOf is the first worktree with branch whose folder has a .git entry.
+// git's prunable mark is not enough: it is never set on a locked worktree.
+func worktreeOf(wts []Worktree, branch string) string {
+	if branch == "" {
+		return ""
+	}
+	for _, w := range wts {
+		if w.Branch != branch {
+			continue
+		}
+		p := filepath.FromSlash(w.Path)
+		if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+			return p
+		}
+	}
+	return ""
 }
 
 func (in Input) pr(ctx context.Context, t store.Task) *PRDoc {

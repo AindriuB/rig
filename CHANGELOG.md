@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `rig task situation` gains `head.worktree`, the path of the worktree that has the task's branch checked out (`""` when there is none).
+- Each eval's deciding record in `rig task situation` gains `spec`, `run` and `evidence`, each when it was recorded.
+
 ## [1.4.0] - 2026-12-24
 
 ### Before you upgrade

@@ -53,6 +53,13 @@ func (a *app) taskSituation(ctx context.Context, args []string) int {
 	if in.Head, err = w.head(ctx, t); err != nil {
 		return a.fail(cmd, "%v", err)
 	}
+	wts, err := w.repo.Worktrees(ctx)
+	if err != nil {
+		return a.fail(cmd, "%v", err)
+	}
+	for _, wt := range wts {
+		in.Worktrees = append(in.Worktrees, situation.Worktree{Path: wt.Path, Branch: wt.Branch})
+	}
 	in.Task, in.WF, in.Repo = t, w.wf, w.repo
 	if !*offline {
 		in.PR = func(ctx context.Context, n int) (situation.PRFacts, error) {

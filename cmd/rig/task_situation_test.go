@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -319,5 +321,149 @@ func TestSituationUsageAndUnknownTask(t *testing.T) {
 func TestSituationIsAFeature(t *testing.T) {
 	if r := rig(t, t.TempDir(), nil, nil, "features"); !strings.Contains(r.out, "situation") {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// worktreeOf runs `task situation` for task from dir and returns
+// head.worktree, which must be present.
+func (e *cleanEnv) worktreeOf(t *testing.T, dir, task string) string {
+	t.Helper()
+	r := rig(t, dir, nil, e.env, "task", "situation", task, "--offline")
+	if r.code != 0 {
+		t.Fatalf("situation %s: %+v", task, r)
+	}
+	h, _ := oneDoc(t, r.out)["head"].(map[string]any)
+	got, ok := h["worktree"].(string)
+	if !ok {
+		t.Fatalf("no head.worktree in %v", h)
+	}
+	return got
+}
+
+func samePath(t *testing.T, got, want string) {
+	t.Helper()
+	g, gerr := filepath.EvalSymlinks(got)
+	w, werr := filepath.EvalSymlinks(want)
+	if gerr != nil || werr != nil || g != w || !filepath.IsAbs(got) || got != filepath.Clean(got) {
+		t.Errorf("head.worktree = %q, want %q (%v, %v)", got, want, gerr, werr)
+	}
+}
+
+// 160 AC1: the worktree of `task start`, and the main checkout.
+func TestSituationWorktree(t *testing.T) {
+	e := sitEnv(t)
+	e.mustRig(t, "task", "new", "--slug", "z", "--title", "Z")
+	out := e.mustRig(t, "task", "start", "z", "--task-file", "docs/plan/tasks/07-foo.md").out
+	var started string
+	for _, line := range strings.Split(out, "\n") {
+		if p, ok := strings.CutPrefix(line, "WORKTREE:"); ok {
+			started = strings.TrimSpace(p)
+		}
+	}
+	if started == "" {
+		t.Fatalf("no WORKTREE in %q", out)
+	}
+	samePath(t, e.worktreeOf(t, e.repo, "z"), started)
+
+	gitc(t, e.repo, "worktree", "remove", "--force", e.wt)
+	gitc(t, e.repo, "checkout", "-q", "task/x")
+	samePath(t, e.worktreeOf(t, e.repo, "x"), e.repo)
+}
+
+// 160 AC2: empty with no branch, a branch checked out nowhere, and a
+// worktree whose folder is gone, locked or not.
+func TestSituationWorktreeEmpty(t *testing.T) {
+	cases := map[string]func(t *testing.T, e *cleanEnv){
+		"no branch": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
+			gitc(t, e.repo, "worktree", "remove", "--force", e.wt)
+			gitc(t, e.repo, "branch", "-q", "-D", "task/x")
+		},
+		"checked out nowhere": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
+			gitc(t, e.repo, "worktree", "remove", "--force", e.wt)
+		},
+		"folder deleted": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
+			if err := os.RemoveAll(e.wt); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"folder made again without .git": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
+			if err := os.RemoveAll(e.wt); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(e.wt, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"locked and deleted": func(t *testing.T, e *cleanEnv) {
+			t.Helper()
+			gitc(t, e.repo, "worktree", "lock", e.wt)
+			if err := os.RemoveAll(e.wt); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := sitEnv(t)
+			setup(t, e)
+			if got := e.worktreeOf(t, e.repo, "x"); got != "" {
+				t.Errorf("head.worktree = %q, want empty", got)
+			}
+		})
+	}
+}
+
+// 160 AC3: the same answer from every worktree.
+func TestSituationWorktreeFromAnywhere(t *testing.T) {
+	e := sitEnv(t)
+	other := filepath.Join(filepath.Dir(e.repo), "wt-other")
+	gitc(t, e.repo, "worktree", "add", "-q", "--detach", other)
+	for _, dir := range []string{e.repo, e.wt, other} {
+		samePath(t, e.worktreeOf(t, dir, "x"), e.wt)
+	}
+}
+
+// 160 AC4 to AC6: spec, run and evidence are the deciding record's own.
+func TestSituationRecordEvidence(t *testing.T) {
+	e := sitEnv(t)
+	add := func(actor, stage, verdict string, extra ...string) {
+		t.Helper()
+		args := append([]string{"eval", "add", "x", "--stage", stage, "--verdict", verdict, "--sha", e.tip}, extra...)
+		if r := e.as(t, actor, args...); r.code != 0 {
+			t.Fatalf("eval add %s: %+v", stage, r)
+		}
+	}
+	check := func(stage, status string, want map[string]any) {
+		t.Helper()
+		row := evalByStage(t, e.mustSit(t), stage)
+		rec, _ := row["record"].(map[string]any)
+		if row["status"] != status || rec == nil {
+			t.Fatalf("%s = %v", stage, row)
+		}
+		for _, k := range []string{"spec", "run", "evidence"} {
+			got, ok := rec[k]
+			if w, has := want[k]; ok != has || !reflect.DeepEqual(got, w) {
+				t.Errorf("%s %s = %v (present %t), want %v", stage, k, got, ok, w)
+			}
+		}
+	}
+	old := map[string]any{"spec": "A", "run": "r-1", "evidence": []any{"log:a", "log:b"}}
+	add("tester", "tester", "pass", "--spec", "A", "--run", "r-1", "--evidence", "log:a", "--evidence", "log:b")
+	add("implementer", "build", "done")
+	check("tester", "pass", old)
+	check("build", "pass", map[string]any{})
+
+	add("tester", "tester", "fail", "--spec", "B", "--run", "r-2", "--evidence", "log:c")
+	newer := map[string]any{"spec": "B", "run": "r-2", "evidence": []any{"log:c"}}
+	check("tester", "fail", newer)
+
+	commitIn(t, e.wt, "g.txt", "g\n")
+	check("tester", "stale", newer)
+	if s := evalByStage(t, e.mustSit(t), "code-review"); s["status"] != "missing" || s["record"] != nil {
+		t.Errorf("code-review = %v", s)
 	}
 }

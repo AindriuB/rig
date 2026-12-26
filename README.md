@@ -290,9 +290,9 @@ JSON document and writes nothing:
 |---|---|
 | `task` | `id`, `short`, `slug` |
 | `state` | `recorded` and `effective` |
-| `head` | `branch` and `sha` (`""` with no branch) |
+| `head` | `branch`, `sha` (`""` with no branch) and `worktree`: the absolute path of the worktree (the main checkout counts) that has the branch checked out, the first git lists whose folder exists; `""` when there is none, or during a rebase or bisect in it |
 | `shas` | per state with a recorded sha: `sha`, `atHead`, `staleReason` |
-| `evals` | per stage of the workflow's `evals`: `stage`, `status` (`pass`, `fail`, `stale`, `missing`), the deciding `record`, `superseded`; a failing stage adds `reason`, and `details` when its `specField` or `criteriaField` check fails |
+| `evals` | per stage of the workflow's `evals`: `stage`, `status` (`pass`, `fail`, `stale`, `missing`), the deciding `record` (with its `spec`, `run` and `evidence`, each left out when it has none), `superseded`; a failing stage adds `reason`, and `details` when its `specField` or `criteriaField` check fails |
 | `findings` | `open` count, and `blocking`: open findings of a blocking severity by their `route` field (`none` when unset), as short ids |
 | `claim` | null, or `id`, `holder`, `since`, `sha`, `judgement` (without a pid: `live`, `dead` or `unknown`, never `own`) |
 | `budgets` | per budgeted counter: `counter`, `spent`, `cap`, `left` |
