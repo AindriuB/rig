@@ -177,7 +177,7 @@ anything in the tables below raises the major version.
 | `rig task log <task> [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]… [--sha <sha>] [--json] [--repo <dir>]` | 0, also for a duplicate; 1 `sha-unknown`, nothing written; 2 on any other error, including a malformed `--sha`. A plain `paths` value that reads like several items is stored as one, with a warning on stderr and the same exit code (see [workflows.md](workflows.md#fields-severities-and-counters)) |
 | `rig finding list <task> [--status <s>]… [--blocking] [--json] [--repo <dir>]` | 0; 2 on any error |
-| `rig finding set <task> <finding> --status <s> [--json] [--repo <dir>]` | 0; 2 on any error |
+| `rig finding set <task> <finding> --status <s> [--sha <sha>] [--reason <text>] [--json] [--repo <dir>]` | 0, also when nothing is added; 1 `sha-unknown`, nothing written; 2 on any other error, including a malformed `--sha`, a blank `--reason` and either flag with `--status open`. `--sha` is the commit claimed to fix the finding: no gate reads it |
 | `rig note add [<task>] --kind <k> --text <text> [--sha <sha>] [--json] [--repo <dir>]` | 0; 1 `sha-unknown`, nothing written; 2 on any other error, including an empty `<task>`, a malformed `--sha` and `--sha` with no task |
 | `rig note list [<task>] [--kind <k>] [--limit <n>] [--json] [--repo <dir>]` | 0; 2 on any error |
 | `rig workflow show [--tree \| --graph \| --json] [--repo <dir>]` | 0; 2 on any error, including more than one of `--tree`, `--graph` and `--json` |
@@ -222,7 +222,16 @@ does not compare versions: `error-codes` (the failure document above),
 claim`, the `claim` gate, `--claim` fencing), `budgets` (the `budgets` key,
 `rig task spend`), `situation` (`rig task situation`), `eval-stats` (`rig eval
 stats`), `wait-commit` (`rig pr wait --commit`) and `eval-requirements` (a stage's `specField` and
-`criteriaField`, with `reason` and `details` on a failing stage).
+`criteriaField`, with `reason` and `details` on a failing stage) and
+`finding-resolution` (`--sha` and `--reason` on `rig finding set`).
+
+**Resolutions.** A close may record the commit claimed to fix a finding and a
+reason, in the finding's `resolution`, with who closed it, when, and who last
+added to it. Adding to a close writes a `finding-status` event that names it in
+`amends`, so an addition made while another clone reopens the finding does not
+close it again. An older rig ignores `amends` and can show such a finding as
+closed. The commit is the closer's claim: the review evals at the head still
+decide.
 
 **Claims.** A claim names one holder, `<machine>/<pid>/<start>/<session>`, of
 a task's worker. Liveness is judged from that token, not from time: a claim
@@ -703,7 +712,10 @@ single-line value has its line breaks turned into one space.
   `> ` (an empty line is `>`). So a task body, which may come from a tracker,
   cannot open a heading, a fence or an HTML block of its own. `Fields` and
   `Counters` are `- name: value` lines sorted by name. A finding is
-  `- <short> [<severity>] <status>: <summary> (<path>)`; a note is
+  `- <short> [<severity>] <status>: <summary> (<path>)`, followed for a finding
+  with a `resolution` by the nested items `- claimed at <short commit>, closed
+  by <actor>, amended by <actor>` and `- reason: <text>`, each part only when
+  there is one; a note is
   `- <time> [<kind>] <text>`.
 - `rig task list`: `# Tasks`, then a bullet per task,
   `- <short> [<state>] <title> (<slug>)`, followed by ` — <key>` for a linked

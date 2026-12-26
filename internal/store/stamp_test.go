@@ -233,3 +233,36 @@ func TestStampFillsEvalAndClaimIDs(t *testing.T) {
 		t.Fatalf("eval %+v, claim %+v", e, c)
 	}
 }
+
+// A finding-status event's sha is empty or a full commit id, whoever writes it.
+func TestStampFindingStatusSha(t *testing.T) {
+	o := Options{Now: func() time.Time { return t0 }}
+	log := sampleLog(t)
+	added, err := o.Stamp(log, []Event{{Kind: KindFinding, Data: mustJSON(t, FindingData{ID: "f1", Severity: "P1", Summary: "s"})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log = append(log, added...)
+	for name, tc := range map[string]struct {
+		sha string
+		ok  bool
+	}{
+		"none":    {"", true},
+		"sha-1":   {strings.Repeat("a", 40), true},
+		"sha-256": {strings.Repeat("a", 64), true},
+		"short":   {"abc123", false},
+		"upper":   {strings.Repeat("A", 40), false},
+		"non-hex": {strings.Repeat("g", 40), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := FindingStatusData{Finding: "f1", Status: StatusFixed, Sha: tc.sha}
+			out, err := o.Stamp(log, []Event{{Kind: KindFindingStatus, Data: mustJSON(t, d)}})
+			if tc.ok != (err == nil) {
+				t.Fatalf("err = %v, want ok=%v", err, tc.ok)
+			}
+			if tc.ok && !strings.Contains(string(out[0].Data), tc.sha) {
+				t.Errorf("stamped %s", out[0].Data)
+			}
+		})
+	}
+}

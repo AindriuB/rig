@@ -1250,3 +1250,32 @@ func TestAuditA6SlugMayNotStartWithDash(t *testing.T) {
 		}
 	}
 }
+
+// task show --findings prints a resolution in text and markdown, and a finding
+// without one as before.
+func TestTaskShowFindingResolution(t *testing.T) {
+	e := newTaskEnv(t)
+	e.newTask("tx")
+	for _, s := range []string{"first", "second"} {
+		if r := e.rig("finding", "add", "tx", "--severity", "P1", "--summary", s); r.code != 0 {
+			t.Fatal(r)
+		}
+	}
+	task, _ := e.st.Task(ctx, "tx")
+	fl := mustFindings(t, e.st, task.ID)
+	head := gitc(t, e.repo, "rev-parse", "HEAD")
+	if r := e.rig("finding", "set", "tx", fl[0].ID, "--status", "fixed", "--sha", head, "--reason", "one\ntwo"); r.code != 0 {
+		t.Fatal(r)
+	}
+	plain := "second (" + fl[1].Short + ")  P1  open\n"
+	text := e.rig("task", "show", "tx", "--findings").out
+	want := "first (" + fl[0].Short + ")  P1  fixed\n    claimed at " + head[:12] + "  closed by unknown\n    reason: one\ntwo\n" + plain
+	if !strings.HasSuffix(text, "## Findings\n\n"+want) {
+		t.Errorf("text %q, want %q", text, want)
+	}
+	md := e.rig("task", "show", "tx", "--findings", "--markdown").out
+	want = "- " + fl[0].Short + " [P1] fixed: first\n  - claimed at " + head[:12] + ", closed by unknown\n  - reason: one two\n- " + fl[1].Short + " [P1] open: second\n"
+	if !strings.Contains(md, want) {
+		t.Errorf("markdown %q, want %q", md, want)
+	}
+}

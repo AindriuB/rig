@@ -238,7 +238,7 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 					return fmt.Errorf("finding %q: %w", d.Finding, ErrNotFound)
 				}
 				d.Finding = findings[i].ID
-				return nil
+				return checkSha(d.Sha)
 			})
 		case KindNote:
 			e.Data, err = rewrite(e, func(d *NoteData) error {

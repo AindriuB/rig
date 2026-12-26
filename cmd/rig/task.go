@@ -327,7 +327,7 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 			if f.Path != "" {
 				loc = "  " + f.Path
 			}
-			_, _ = fmt.Fprintf(out, "%s  %s  %s%s\n%s", findingName(f.Summary, f.Short), f.Severity, f.Status, loc, findingFull(f.Summary))
+			_, _ = fmt.Fprintf(out, "%s  %s  %s%s\n%s%s", findingName(f.Summary, f.Short), f.Severity, f.Status, loc, findingFull(f.Summary), resolutionText(f.Resolution))
 		}
 		if len(fl) == 0 {
 			_, _ = fmt.Fprintln(out, "none")

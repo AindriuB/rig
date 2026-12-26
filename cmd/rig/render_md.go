@@ -140,6 +140,12 @@ func renderShowMD(s mdShow) string {
 				loc = " (" + mdLine(f.Path) + ")"
 			}
 			fmt.Fprintf(&b, "- %s [%s] %s: %s%s\n", f.Short, mdLine(f.Severity), f.Status, mdLine(f.Summary), loc)
+			if r := f.Resolution; r != nil {
+				b.WriteString("  - " + mdLine(strings.Join(resolutionParts(r), ", ")) + "\n")
+				if reason := strings.TrimSpace(r.Reason); reason != "" {
+					b.WriteString("  - reason: " + mdLine(reason) + "\n")
+				}
+			}
 		}
 		if len(s.Findings) == 0 {
 			b.WriteString("none\n")

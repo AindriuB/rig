@@ -121,7 +121,7 @@ type findingAdded struct {
 
 const findingUsage = `usage: rig finding add <task> --severity <sev> --summary <text> [--path <p[:line]>] [--key <k>] [--field <name>=<value>]... [--sha <sha>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
        rig finding list <task> [--status <s>]... [--blocking] [--json] [--repo <dir>]
-       rig finding set <task> <finding> --status <s> [--actor <name>] [--once <k>] [--json] [--repo <dir>]`
+       rig finding set <task> <finding> --status <s> [--sha <sha>] [--reason <text>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]`
 
 // finding implements `rig finding add|list|set`.
 func (a *app) finding(ctx context.Context, args []string) int {
@@ -343,9 +343,35 @@ func (a *app) findingList(ctx context.Context, args []string) int {
 		if f.Path != "" {
 			p = "  " + f.Path
 		}
-		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s%s%s\n%s", findingName(f.Summary, f.Short), f.Severity, f.Status, p, staleSuffix(sts[i]), findingFull(f.Summary))
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s%s%s\n%s%s", findingName(f.Summary, f.Short), f.Severity, f.Status, p, staleSuffix(sts[i]), findingFull(f.Summary), resolutionText(f.Resolution))
 	}
 	return 0
+}
+
+// resolutionParts says which commit is claimed to fix a finding, who closed it
+// and who added to that.
+func resolutionParts(r *store.Resolution) []string {
+	var parts []string
+	if r.Sha != "" {
+		parts = append(parts, "claimed at "+short(r.Sha))
+	}
+	parts = append(parts, "closed by "+r.Actor)
+	if r.Amended != nil {
+		parts = append(parts, "amended by "+r.Amended.Actor)
+	}
+	return parts
+}
+
+// resolutionText is the lines under a finding in text, or "" with no resolution.
+func resolutionText(r *store.Resolution) string {
+	if r == nil {
+		return ""
+	}
+	s := "    " + strings.Join(resolutionParts(r), "  ") + "\n"
+	if reason := strings.TrimSpace(r.Reason); reason != "" {
+		s += "    reason: " + reason + "\n"
+	}
+	return s
 }
 
 func validFindingStatus(s string) bool {
@@ -361,6 +387,7 @@ func (a *app) findingSet(ctx context.Context, args []string) int {
 	actorOK := a.actorFlags(fs)
 	onceOK := a.onceFlag(fs, "finding set", args)
 	repoFlag, jsonOut, status := fs.str("--repo"), fs.boolean("--json"), fs.str("--status")
+	sha, reason := fs.str("--sha"), fs.str("--reason")
 	pos, err := fs.parse(args)
 	if err != nil || len(pos) != 2 || *status == "" {
 		return a.fail("finding set", "%s", findingUsage)
@@ -374,9 +401,25 @@ func (a *app) findingSet(ctx context.Context, args []string) int {
 	if !validFindingStatus(*status) {
 		return a.failUsage("finding set", "status %q is not one of open, fixed, wontfix, deferred", *status)
 	}
+	hasSha, hasReason := slices.Contains(fs.given, "--sha"), slices.Contains(fs.given, "--reason")
+	if *status == store.StatusOpen && (hasSha || hasReason) {
+		return a.failUsage("finding set", "--sha and --reason say how a finding was closed: not with --status open")
+	}
+	if hasSha && *sha == "" {
+		return a.failUsage("finding set", "--sha must not be empty")
+	}
+	if hasReason && strings.TrimSpace(*reason) == "" {
+		return a.failUsage("finding set", "--reason must not be blank")
+	}
+	if code := a.checkShaFormat("finding set", *sha); code != 0 {
+		return code
+	}
 	w, err := a.openWork(ctx, *repoFlag, true)
 	if err != nil {
 		return a.storeFail("finding set", err)
+	}
+	if code, ok := a.checkShaCommit(ctx, "finding set", w, *sha); !ok {
+		return code
 	}
 	if err := w.checkOnce(ctx, pos[0]); err != nil {
 		return a.storeFail("finding set", err)
@@ -389,10 +432,25 @@ func (a *app) findingSet(ctx context.Context, args []string) int {
 			return nil, errcode.New(errcode.UnknownFinding, fmt.Errorf("finding %q: %w", pos[1], store.ErrNotFound))
 		}
 		id = cur[i].ID
+		d := store.FindingStatusData{Finding: id, Status: *status, Sha: *sha, Reason: *reason}
 		if cur[i].Status == *status {
-			return nil, nil
+			// Only what differs is added, to the current close.
+			var stored store.Resolution
+			if r := cur[i].Resolution; r != nil {
+				stored = *r
+			}
+			if d.Sha == stored.Sha {
+				d.Sha = ""
+			}
+			if d.Reason == stored.Reason {
+				d.Reason = ""
+			}
+			if d.Sha == "" && d.Reason == "" {
+				return nil, nil
+			}
+			d.Amends = cur[i].Closing.IDs[0]
 		}
-		ev, err := store.NewEvent(store.KindFindingStatus, store.FindingStatusData{Finding: cur[i].ID, Status: *status})
+		ev, err := store.NewEvent(store.KindFindingStatus, d)
 		return []store.Event{ev}, err
 	})
 	if err != nil {
