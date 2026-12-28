@@ -34,6 +34,12 @@ For maintainers. [docs/release.md](docs/release.md) is the runbook: the version
 bump, the tag, publishing, the checks afterwards, and
 [what each kind of release may change](docs/release.md#compatibility).
 
+Every release, patches included, also updates
+[rig-skill](https://github.com/AindriuB/rig-skill), and
+[rig-claude-plugin](https://github.com/AindriuB/rig-claude-plugin) when a
+command, flag or `--json` field it uses changed. The release is not finished
+until they are done.
+
 Pushing the tag starts `release.yml`, which builds a draft release. Publishing
 that draft by hand starts `site-dispatch.yml`, which rebuilds the website:
 

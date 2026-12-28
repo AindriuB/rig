@@ -17,6 +17,8 @@
 | GitHub release (draft, 5 binaries + SHA256SUMS + SHA256SUMS.sig) | tag push | `release.yml` | `RIG_SIGNING_KEY` (Ed25519 seed, base64; make with `go run ./tools/rigsign keygen <dir>`) |
 | GitHub release published | `gh release edit v<version> --draft=false --latest` | none (manual) | none |
 | rig-site rebuild | GitHub release published | `site-dispatch.yml` | `RIG_SITE_DISPATCH_TOKEN` |
+| [rig-skill](https://github.com/AindriuB/rig-skill) updated, on every release | by hand once the GitHub release is published: its README "Maintain" steps, by PR; done when `KNOWN_RIG` in `skills/rig/scripts/lib.sh` on its `main` is `<version>` | none (manual) | none |
+| [rig-claude-plugin](https://github.com/AindriuB/rig-claude-plugin) updated, when a command, flag or `--json` field it uses changed | by hand once the GitHub release is published, by PR | none (manual) | none |
 
 ## Verify the published state
 - `gh release view v<version> --json isDraft,assets --jq '.isDraft, [.assets[].name]'`
