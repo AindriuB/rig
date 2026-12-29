@@ -110,12 +110,12 @@ and each of these fields when it applies:
 |---|---|
 | `sha` | The full id of the commit claimed to fix the finding. rig does not check that it does. |
 | `reason` | Why the finding was closed. |
-| `amends` | The id of the `finding-status` event that closed the finding. This event only adds a `sha` or a `reason` to that close. |
+| `amends` | The id of the `finding-status` event that closed the finding. This event only sets the `sha`, the `reason` or both on that close, replacing an earlier value; one it leaves out is unchanged. |
 
 An event with `amends` is not a status change: `rig finding set` writes one when
-the finding already has that status and `--sha` or `--reason` adds something. Its
+the finding already has that status and `--sha` or `--reason` gives a new value. Its
 `status` repeats the one the finding had, so a hook that acts on `data.status`
-must skip events that have `amends`, or it takes the addition for a new close.
+must skip events that have `amends`, or it takes the change for a new close.
 
 The event's `v` stays 1 because the three fields are optional additions:
 `finding` and `status` keep their shape.
