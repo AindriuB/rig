@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-29
+
 ### Added
 
 - After a write to a repository's task store, rig records the repository in a small file under `~/.rig/repos`; the file stays on the machine and deleting it is safe.
@@ -363,7 +365,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/AindriuB/rig/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/AindriuB/rig/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/AindriuB/rig/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/AindriuB/rig/compare/v1.2.2...v1.3.0
