@@ -71,6 +71,7 @@ var hookKinds = []string{
 	store.KindCreated, store.KindTransition, store.KindField, store.KindCount,
 	store.KindFinding, store.KindFindingStatus, store.KindNote,
 	store.KindParent, store.KindExternal, store.KindTrackerSync, store.KindTrackerReport, store.KindTrackerPush,
+	store.KindUsage,
 }
 
 var fieldTypes = []string{TypeString, TypeText, TypeInt, TypeBool, TypeList, TypeEnum, TypePaths, TypeTasks}

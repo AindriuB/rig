@@ -42,8 +42,8 @@ func checkSlug(s string) error {
 	return nil
 }
 
-// task implements `rig task`: new, show, list, move, set, count, is, log and
-// edit. Exit codes: 0 done; 1 refused by a gate or the workflow (and, for
+// task implements `rig task`: new, show, list, move, set, count, usage, is,
+// log and edit. Exit codes: 0 done; 1 refused by a gate or the workflow (and, for
 // `is`, "not in that state"); 2 usage, a missing task or any other error.
 func (a *app) task(ctx context.Context, args []string) int {
 	if len(args) > 0 {
@@ -74,6 +74,8 @@ func (a *app) task(ctx context.Context, args []string) int {
 		return a.taskCount(ctx, rest)
 	case "spend":
 		return a.taskSpend(ctx, rest)
+	case "usage":
+		return a.taskUsage(ctx, rest)
 	case "situation":
 		return a.taskSituation(ctx, rest)
 	case "is":
@@ -315,6 +317,9 @@ func (a *app) taskShow(ctx context.Context, args []string) int {
 		for _, n := range sortedNames(v.Counters) {
 			_, _ = fmt.Fprintf(out, "- %s: %d\n", n, v.Counters[n])
 		}
+	}
+	if len(v.Usage) > 0 {
+		_, _ = fmt.Fprint(out, "\n## Usage\n\n"+usageText(v.Usage))
 	}
 	if *findings {
 		fl, err := w.st.Findings(ctx, t.ID)

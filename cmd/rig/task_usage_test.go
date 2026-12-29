@@ -79,7 +79,8 @@ func TestTaskUsageRefusals(t *testing.T) {
 			t.Errorf("%s: opened the store", name)
 			return a.openStore(context.Background(), e.repo)
 		}
-		code := a.run(context.Background(), append(slices.Clone(args), "--json", "--repo", e.repo))
+		// Ahead of args, so a flag left without a value stays last.
+		code := a.run(context.Background(), slices.Concat(args[:2], []string{"--json", "--repo", e.repo}, args[2:]))
 		var doc struct {
 			Error struct{ Code string }
 		}
@@ -245,15 +246,21 @@ func TestTaskUsageChangesNoGate(t *testing.T) {
 					}
 				}
 				r := e.rig(t, "task", "move", "x", to, "--json")
-				code := ""
+				said := to
 				if r.code != 0 {
-					code = claimErrCode(t, r)
+					// The code and each gate result; neither names the task.
+					d, _ := oneDoc(t, r.out)["error"].(map[string]any)
+					b, err := json.Marshal([]any{d["code"], d["gates"]})
+					if err != nil {
+						t.Fatal(err)
+					}
+					said += " " + string(b)
 				}
-				capped[i] = append(capped[i], to+" "+code)
+				capped[i] = append(capped[i], said)
 			}
 		}
 	}
-	if !reflect.DeepEqual(capped[0], capped[1]) || !slices.Contains(capped[0], "parked cap-reached") {
+	if !reflect.DeepEqual(capped[0], capped[1]) || !strings.Contains(strings.Join(capped[0], "\n"), "cap-reached") {
 		t.Fatalf("without usage %q\nwith usage %q", capped[0], capped[1])
 	}
 }
@@ -330,10 +337,10 @@ func TestTaskUsageShowCells(t *testing.T) {
 	r := e.rig("task", "show", "a")
 	const text = `## Usage
 
-model                                input  cache read  cache write  output                      total
+model                                 input  cache read  cache write  output                      total
 x|<b>&\\x1b\x0ay                          1           0            -       1                          2
-é                9,223,372,036,854,775,807           -            -       1  9,223,372,036,854,775,807
-total            9,223,372,036,854,775,807           0            -       2  9,223,372,036,854,775,807
+é                 9,223,372,036,854,775,807           -            -       1  9,223,372,036,854,775,807
+total             9,223,372,036,854,775,807           0            -       2  9,223,372,036,854,775,807
 `
 	if r.code != 0 || !strings.HasSuffix(r.out, "\n"+text) {
 		t.Fatalf("text:\n%s", r.out)
@@ -383,7 +390,7 @@ func TestTaskUsageOnce(t *testing.T) {
 	if r := e.rig(usageArgs("a", "--input", "99", "--once", "k")...); r.code != 0 || r.out != repeatLine {
 		t.Fatalf("repeat: %+v", r)
 	}
-	if r := e.rig(usageArgs("a", "--input", "99", "--once", "k", "--json")...); r.code != 0 || r.out != `{"repeat":true,"once":"k"}`+"\n" {
+	if r := e.rig(append(usageArgs("a", "--input", "99", "--once", "k"), "--json")...); r.code != 0 || r.out != `{"repeat":true,"once":"k"}`+"\n" {
 		t.Fatalf("json repeat: %+v", r)
 	}
 	if n() != 1 {
