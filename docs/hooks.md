@@ -101,6 +101,25 @@ Standard input is one JSON object:
 - For a repository note that belongs to no task (`kind:note`), `task` is
   `null` and `effective` is absent.
 
+### Findings that change status
+
+The `data` of a `finding-status` event has `finding` (the full id) and `status`,
+and each of these fields when it applies:
+
+| Field | Meaning |
+|---|---|
+| `sha` | The full id of the commit claimed to fix the finding. rig does not check that it does. |
+| `reason` | Why the finding was closed. |
+| `amends` | The id of the `finding-status` event that closed the finding. This event only sets the `sha`, the `reason` or both on that close, replacing an earlier value; one it leaves out is unchanged. |
+
+An event with `amends` is not a status change: `rig finding set` writes one when
+the finding already has that status and `--sha` or `--reason` gives a new value. Its
+`status` repeats the one the finding had, so a hook that acts on `data.status`
+must skip events that have `amends`, or it takes the change for a new close.
+
+The event's `v` stays 1 because the three fields are optional additions:
+`finding` and `status` keep their shape.
+
 ### The contract, and what may change
 
 - **New event kinds are additive.** A selector never matches a kind it does
