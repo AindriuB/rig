@@ -1,6 +1,6 @@
 # Release runbook
 
-<!-- Read by /ship. Keep the runbook sections above Compatibility under 30 lines: commands and checks, no prose. -->
+<!-- Read by /ship. Keep the runbook sections above Compatibility under 40 lines: commands and checks, no prose. -->
 ## Version bump
 - File: `cmd/rig/version.go` — set `version` to `<version>`.
 - Changelog: in the release commit, move `## [Unreleased]` entries of `CHANGELOG.md` under `## [<version>] - <date>` and add its compare link, before the tag.
@@ -9,6 +9,11 @@
 - Skip when `go run ./cmd/rig version` on `main` already prints `<version>`.
 
 ## Tag
+- After the merge, `git fetch origin main`, then find the commit the PR's CI tested. It is GitHub's test merge of the PR into `main`, not the PR's head:
+  `run=$(gh run list --workflow ci.yml --event pull_request --commit <PR head sha> --status success -L 1 --json databaseId --jq '.[0].databaseId')`
+  `tested=$(gh run view "$run" --log | grep -Eo '[0-9a-f]{40}:refs/remotes/pull/<PR number>/merge' | sort -u | cut -d: -f1)`
+- Compare the files: `gh api "repos/AindriuB/rig/git/commits/$tested" --jq .tree.sha` and `git rev-parse 'origin/main^{tree}'`.
+  Same hash: tag now, without waiting for CI on `main`. Different, or either is missing: wait until `ci.yml` is green on `main`'s head.
 - `git tag -a v<version> -m "<version>"` on `main`'s head, then `git push origin v<version>`; `release.yml` refuses a tag that does not match `rig version`.
 
 ## Publish targets
@@ -27,6 +32,11 @@
 - `go install github.com/AindriuB/rig/cmd/rig@v<version>` in a temp `GOBIN`, then `rig version` prints `<version>`.
 - `GOPROXY=https://proxy.golang.org GOPRIVATE= GONOPROXY= go list -m github.com/AindriuB/rig@v<version>` prints `github.com/AindriuB/rig v<version>` (no fallback to direct).
 - `gh run list -R AindriuB/rig-site --event repository_dispatch -L 1 --json workflowName,createdAt` shows a `pages` run created after the release was published.
+
+## Finish
+- Upgrade the installed rig, keeping the old one: `cp "$(command -v rig)" <dir>/rig-<old version>.bak`, then `rig update`; `rig version` prints `<version>`. To go back: `rig update --to <old version>`, or the `.bak` if the new rig does not run.
+- Check that machine's relays before and after the upgrade: on macOS `launchctl list | grep rig-relay` shows a process id for each, and `~/Library/Logs/rig-relay/*.log` has no new kind of warning or error. They call the installed rig, so they need no restart.
+- For an `x.y.0` release, write the after-action report (`/aar <version>`). It is not committed.
 
 ## If a step fails
 - Do not delete or move a pushed tag. Fix forward with `<version+patch>`.
