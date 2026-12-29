@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/AindriuB/rig/internal/git"
+	"github.com/AindriuB/rig/internal/repos"
 	"github.com/AindriuB/rig/internal/store"
 	"github.com/AindriuB/rig/internal/store/gitref"
 )
@@ -18,7 +20,7 @@ func (a *app) openStore(ctx context.Context, dir string) (store.Store, error) {
 	if _, err := repo.CommonDir(ctx); err != nil {
 		return nil, fmt.Errorf("open store: %s is not in a git repository: %w", dir, err)
 	}
-	opts := store.Options{Now: a.now, Actor: a.actor(ctx, dir), Once: a.onceKey, Damaged: a.reportDamaged}
+	opts := store.Options{Now: a.now, Actor: a.actor(ctx, dir), Once: a.onceKey, Damaged: a.reportDamaged, Wrote: a.recordRepo}
 	st, err := gitref.Open(repo, opts)
 	if err != nil {
 		return nil, err
@@ -27,6 +29,14 @@ func (a *app) openStore(ctx context.Context, dir string) (store.Store, error) {
 		return st, nil
 	}
 	return gitref.Open(repo, opts)
+}
+
+// recordRepo notes under ~/.rig/repos that the repository uses rig. The write
+// has already succeeded, so a failure here is dropped without a word.
+func (a *app) recordRepo(commonDir string) {
+	if home, err := a.homeDir(); err == nil {
+		_ = repos.Record(filepath.Join(home, ".rig"), commonDir)
+	}
 }
 
 // reported holds the damaged refs already named. One app is one command, so a
