@@ -80,3 +80,13 @@ func TestKnownOptionsHasOnce(t *testing.T) {
 		t.Fatal("--once is not in knownOptions")
 	}
 }
+
+// The counts may be registered from a table, which the scan above cannot see.
+func TestKnownOptionsHasUsageFlags(t *testing.T) {
+	for _, f := range []string{"--source", "--model", "--session", "--agent", "--agent-type", "--input", "--output",
+		"--cache-read", "--cache-write", "--cache-write-5m", "--cache-write-1h", "--reasoning"} {
+		if !knownOptions[f] {
+			t.Errorf("%s is not in knownOptions", f)
+		}
+	}
+}

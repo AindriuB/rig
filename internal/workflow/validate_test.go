@@ -363,3 +363,12 @@ func TestAuditA5UnreachedShaBoundStateReachesNothing(t *testing.T) {
 		t.Fatalf("unreachable = %v", got)
 	}
 }
+
+// A hook may select usage events.
+func TestHookKindUsage(t *testing.T) {
+	w := fixture(t)
+	w.Hooks = []Hook{{Name: "u", On: StateList{"kind:usage"}, Run: []string{"true"}}}
+	if ps := w.Validate(); len(ps) != 0 {
+		t.Fatalf("kind:usage: %v", ps)
+	}
+}

@@ -34,6 +34,7 @@ type TaskView struct {
 	Reason        string            `json:"reason,omitempty"`
 	Claim         *store.Claim      `json:"claim,omitempty"`
 	Counters      map[string]int    `json:"counters"`
+	Usage         []store.UsageData `json:"usage,omitempty"`
 	OpenFindings  int               `json:"openFindings"`
 	Created       time.Time         `json:"created"`
 	Updated       time.Time         `json:"updated"`
@@ -115,6 +116,7 @@ func (w *Workflow) View(t store.Task, headSha string) TaskView {
 		Reason:        t.Reason,
 		Claim:         t.Claim,
 		Counters:      t.Counters,
+		Usage:         t.Usage,
 		OpenFindings:  t.OpenFindings,
 		Created:       t.Created,
 		Updated:       t.Updated,

@@ -266,3 +266,50 @@ func TestStampFindingStatusSha(t *testing.T) {
 		})
 	}
 }
+
+// Stamp accepts a usage event ValidUsage accepts and refuses every other.
+func TestStampUsage(t *testing.T) {
+	log := sampleLog(t)
+	n := func(v int64) *int64 { return &v }
+	good := func() UsageData {
+		return UsageData{Source: "s", Model: "m", Session: "x", Tokens: UsageTokens{Input: n(1), Output: n(2), Reasoning: n(2)}}
+	}
+	cases := []struct {
+		name string
+		edit func(*UsageData)
+		raw  string
+		ok   bool
+	}{
+		{name: "well formed", edit: func(*UsageData) {}, ok: true},
+		{name: "zero counts", edit: func(d *UsageData) { d.Tokens = UsageTokens{Input: n(0), Output: n(0)} }, ok: true},
+		{name: "no source", edit: func(d *UsageData) { d.Source = "" }},
+		{name: "no model", edit: func(d *UsageData) { d.Model = "" }},
+		{name: "no session", edit: func(d *UsageData) { d.Session = "" }},
+		{name: "no input", edit: func(d *UsageData) { d.Tokens.Input = nil }},
+		{name: "no output", edit: func(d *UsageData) { d.Tokens.Output = nil }},
+		{name: "negative", edit: func(d *UsageData) { d.Tokens.CacheRead = n(-1) }},
+		{name: "reasoning above output", edit: func(d *UsageData) { d.Tokens.Reasoning = n(3) }},
+		{name: "not a payload", raw: `["m"]`},
+		{name: "torn", raw: `{"source":`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := json.RawMessage(tc.raw)
+			if tc.edit != nil {
+				d := good()
+				tc.edit(&d)
+				if ValidUsage(d) != tc.ok {
+					t.Fatalf("ValidUsage(%+v) = %v", d, !tc.ok)
+				}
+				raw = mustJSON(t, d)
+			}
+			out, err := Options{Now: func() time.Time { return t0 }}.Stamp(log, []Event{{Kind: KindUsage, Data: raw}})
+			if tc.ok != (err == nil) {
+				t.Fatalf("err = %v, want ok=%v", err, tc.ok)
+			}
+			if tc.ok && (len(out) != 1 || out[0].Kind != KindUsage || out[0].Seq != len(log)+1) {
+				t.Fatalf("stamped %+v", out)
+			}
+		})
+	}
+}

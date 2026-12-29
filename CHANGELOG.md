@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Before you upgrade
+
+- **Upgrade every reader before you record usage.** A rig that does not know the `usage` event counts it as unreadable and refuses every gated move on that task with "upgrade rig", `rig events` and queued hooks hold that log back, and an older rig-hq stops showing workflow checks for it. Upgrade rig-hq and run `rig-hq admin reproject` first, then every rig that shares the task logs, CI included, and only then record usage. Nothing records usage by itself, so upgrading rig alone is safe.
+- **The hook selector `kind:usage`:** an older rig refuses a whole workflow file that names it, so add it only after every rig that loads the file, CI included, is upgraded.
+
 ### Added
 
+- `rig task usage <task> --source <name> --model <id> --session <id> --input <n> --output <n>` records the tokens a task has used so far, with `--agent`, `--agent-type`, `--cache-read`, `--cache-write`, `--cache-write-5m`, `--cache-write-1h` and `--reasoning` when known. A later call with the same source, session, agent and model replaces the record; the same values write nothing. `--input` excludes cached tokens (subtract them first for a harness that counts them inside, such as Codex), and a writer of totals must put each request's tokens in exactly one record. `--once` records its key only when the run wrote. It needs no claim and no gate or budget reads it. `rig features` lists `usage`, and hooks can select `kind:usage`.
+- `rig task show` has a `Usage` section in text and Markdown, one row for each model and a total, with `-` for a count no record reported. Task JSON gains `usage`, the records, when there are any.
 - `rig finding set` takes `--sha`, the commit claimed to fix the finding, and `--reason`. A later call adds to them. `finding list` and `task show --findings` show them with who closed the finding and who added to it, and `--json` gains `resolution`. It is a record: no gate reads it and a bare close still works. `rig features` lists `finding-resolution`. An older rig reading the same log can show a finding as closed after it was reopened, when the addition sorts after the reopen.
 - `rig eval stats` shows, for each eval stage, how many commits it rejected and which other stages had already passed them. It takes `--since`, `--ignore <verdict>` and `--json`, and `rig features` lists `eval-stats`. See [docs/workflows.md](docs/workflows.md#what-each-stage-catches).
 - `rig task situation` gains `head.worktree`, the path of the worktree that has the task's branch checked out (`""` when there is none).

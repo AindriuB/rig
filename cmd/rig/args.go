@@ -57,6 +57,9 @@ var knownOptions = map[string]bool{
 	"--state": true, "--status": true, "--store": true, "--summary": true, "--task": true,
 	"--task-file": true, "--template": true, "--text": true, "--title": true, "--to": true,
 	"--token": true, "--tree": true, "--url": true, "--user": true, "--verdict": true,
+	"--agent": true, "--agent-type": true, "--cache-read": true, "--cache-write": true,
+	"--cache-write-1h": true, "--cache-write-5m": true, "--input": true, "--model": true,
+	"--output": true, "--reasoning": true, "--source": true,
 	"--version": true, "--who": true, "--workflow": true, "--worktree": true, "-h": true,
 }
 

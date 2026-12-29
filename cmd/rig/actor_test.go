@@ -109,6 +109,7 @@ func TestActorFlagStampsEveryWritingCommand(t *testing.T) {
 			{"finding set", []string{"finding", "set", x.Short, f.Finding.ID, "--status", "fixed"}, nil},
 			{"note add", []string{"note", "add", x.Short, "--kind", "decision", "--text", "t"}, nil},
 			{"tracker pull", []string{"tracker", "pull", "30"}, nil},
+			{"task usage", usageArgs(x.Short), nil},
 		}
 		for _, tc := range cases {
 			if tc.pre != nil {

@@ -15,6 +15,7 @@ var names = []string{
 	"finding-resolution",
 	"head-awareness",
 	"situation",
+	"usage",
 	"wait-commit",
 }
 

@@ -167,6 +167,7 @@ anything in the tables below raises the major version.
 | `rig task claim release <task> --claim <id> [--reason <text>] [--json] [--repo <dir>]` | 0 released; 1 `claim-superseded`, nothing written; 2 on any error |
 | `rig task claim take-over <task> --expect <claim id> [--pid <n>] [--session <id>] [--reason <text>] [--json] [--repo <dir>]` | 0 taken over; 1 `claim-held` (a live holder), `claim-superseded` or `holder-invalid`, nothing written; 2 on any error |
 | `rig task spend <task> <counter> --reason <text> [--claim <id>] [--once <k>] [--json] [--repo <dir>]` | 0 spent; 1 `cap-reached`, `claim-held` or `claim-superseded`, nothing written; 2 on any error, including no `--reason` |
+| `rig task usage <task> --source <name> --model <id> --session <id> [--agent <id>] [--agent-type <name>] --input <n> --output <n> [--cache-read <n>] [--cache-write <n>] [--cache-write-5m <n>] [--cache-write-1h <n>] [--reasoning <n>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]` | 0 recorded or already recorded; 2 on any error, never 1. See [Token usage](#token-usage) |
 | `rig task situation <task> [--pid <n>] [--session <id>] [--offline] [--json] [--repo <dir>]` | 0 reported; 2 on any error, including an unknown or ambiguous task |
 | `rig eval add <task> --stage <s> --verdict <v> --sha <sha> [--claim <id>] [--evidence <ref>]… [--base <sha>] [--mode full\|incremental] [--range <a>..<b>] [--spec <rev>] [--run <id>] [--criterion <id>=<verdict>]… [--flake <test>[=<disposition>]]… [--skip <reason>=<n>]… [--once <k>] [--json] [--repo <dir>]` | 0 recorded; 1 `eval-refused`, `sha-unknown`, `claim-held` or `claim-superseded`, nothing written; 2 on any error, including a `--sha` that is not 40 or 64 hex characters |
 | `rig eval list <task> [--stage <s>] [--json] [--repo <dir>]` | 0, also for a record whose commit is missing (listed stale); 2 on any error |
@@ -223,7 +224,8 @@ claim`, the `claim` gate, `--claim` fencing), `budgets` (the `budgets` key,
 `rig task spend`), `situation` (`rig task situation`), `eval-stats` (`rig eval
 stats`), `wait-commit` (`rig pr wait --commit`) and `eval-requirements` (a stage's `specField` and
 `criteriaField`, with `reason` and `details` on a failing stage) and
-`finding-resolution` (`--sha` and `--reason` on `rig finding set`).
+`finding-resolution` (`--sha` and `--reason` on `rig finding set`) and
+`usage` (`rig task usage`).
 
 **Resolutions.** A close may record the commit claimed to fix a finding and a
 reason, in the finding's `resolution`, with who closed it, when, and who last
@@ -523,6 +525,11 @@ there is none) and `external` (absent when the task is not linked):
 | `syncedAt`, `rev` | when the task was last synced, and the tracker's revision of the issue then |
 | `drift` | the owned fields whose local value differs from the last snapshot; `[]` when none |
 
+It also gains `usage` when the task has [token usage](#token-usage): the
+records as `{source, model, session, agent?, agentType?, tokens}`, where
+`tokens` has `input`, `output` and, when reported, `cacheRead`, `cacheWrite`,
+`cacheWrite5m`, `cacheWrite1h` and `reasoning`.
+
 `rig task show --children --json` is the task with a `children` array of tasks.
 
 **Tracker JSON.**
@@ -704,7 +711,8 @@ single-line value has its line breaks turned into one space.
 - `rig task show`: `# <title>`, then a bullet block with these labels in this
   order, each only when it has a value: `id`, `slug`, `state`, `recorded state`,
   `branch`, `pr`, `head`, `reason`, `parent`, `external`, `created`, `updated`.
-  Then H2 sections in this order: `Body`, `Fields`, `Counters`, `Findings`
+  Then H2 sections in this order: `Body`, `Fields`, `Counters`, `Usage` (a
+  table, left out when the task has none), `Findings`
   (with `--findings`), `Notes` (`--notes`), `History` (`--history`), `Children`
   (`--children`). `Body`, `Fields` and `Counters` are left out when empty; a
   requested section with nothing in it prints `none`.
@@ -728,6 +736,49 @@ single-line value has its line breaks turned into one space.
   `parent:` and `external:` rows for a task that has them. The budget is
   counted against the Markdown's own bytes; text and JSON are counted as
   before.
+
+### Token usage
+
+`rig task usage` writes a `usage` event: the total so far for one source,
+session, agent and model on a task. A later event with those four replaces the
+record whole, even when lower, and one that would change nothing is not
+written. rig records the numbers it is given and never reads a harness's files.
+No gate or budget reads them.
+
+- A count left out is "not reported", never 0. `--reasoning` is part of
+  `--output`.
+- `--input` excludes cached tokens. A harness that counts them inside its
+  input, such as Codex, must have them subtracted first.
+- A writer of totals must send each request's tokens in exactly one record.
+- `--once <k>` is recorded only by a run that wrote an event, so a run that
+  found the same values can later write under that key.
+- A name is stored as given. A blank one, one with a control, format or
+  line-separator character or invalid UTF-8, or one with a space at either end
+  is refused, as is a count that is not a whole number from 0 to 2^63-1.
+- Text output is one line: the task, source, model, the record's total, then
+  `recorded` or `already recorded`. `--json` is `{"task", "recorded",
+  "usage"}`.
+
+`rig task show` prints a `Usage` section when the task has usage:
+
+```
+model              input  cache read  cache write  output   total
+claude-haiku-5-5       8      29,785       10,765     349  40,907
+claude-sonnet-5-6      8      11,571        6,687     410  18,676
+total                 16      41,356       17,452     759  59,583
+```
+
+`cache write` sums the three cache write counts and `total` every count but
+`reasoning`. `-` marks a column no record of that model, or for the total row
+no record at all, reported; it counts as 0 in the totals.
+
+**Upgrade order.** A rig that does not know the event counts it as unreadable
+and refuses every gated move on that task with "upgrade rig", and an older
+rig-hq stops showing workflow checks for it. Upgrade rig-hq and run
+`rig-hq admin reproject` first, then every rig that shares the logs, CI
+included, and only then record usage. An older rig also refuses a whole
+workflow file that names `kind:usage`, so name it only after every rig that
+loads the file is upgraded.
 
 ## What `rig push` does and does not guarantee
 

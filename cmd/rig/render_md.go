@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AindriuB/rig/internal/store"
+	"github.com/AindriuB/rig/internal/task"
 	"github.com/AindriuB/rig/internal/workflow"
 )
 
@@ -130,6 +131,18 @@ func renderShowMD(s mdShow) string {
 		section("Counters")
 		for _, n := range sortedNames(v.Counters) {
 			b.WriteString("- " + mdLine(n) + ": " + strconv.Itoa(v.Counters[n]) + "\n")
+		}
+	}
+	if len(v.Usage) > 0 {
+		section("Usage")
+		// A model name may come from a fetched log: keep it inside its cell.
+		cell := strings.NewReplacer(`\`, `\\`, "|", `\|`, "&", "&amp;", "<", "&lt;", ">", "&gt;")
+		for i, row := range task.UsageRows(v.Usage) {
+			row[0] = cell.Replace(escapeControl(mdLine(row[0])))
+			b.WriteString("| " + strings.Join(row, " | ") + " |\n")
+			if i == 0 {
+				b.WriteString("| --- |" + strings.Repeat(" ---: |", len(row)-1) + "\n")
+			}
 		}
 	}
 	if s.ShowFind {

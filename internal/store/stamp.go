@@ -257,6 +257,13 @@ func (o Options) Stamp(log []Event, events []Event) ([]Event, error) {
 				noteShort[d.Short] = true
 				return nil
 			})
+		case KindUsage:
+			err = check(e, func(d *UsageData) error {
+				if !ValidUsage(*d) {
+					return errors.New("no source, model, session, input or output, a negative count, or more reasoning than output")
+				}
+				return nil
+			})
 		case KindEval:
 			e.Data, err = rewrite(e, func(d *EvalData) error {
 				if d.Stage == "" || d.Verdict == "" {

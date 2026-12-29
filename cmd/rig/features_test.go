@@ -14,6 +14,9 @@ func TestFeatures(t *testing.T) {
 	if r.code != 0 || !slices.Contains(lines, "error-codes") || !slices.IsSorted(lines) {
 		t.Fatalf("text: %+v", r)
 	}
+	if !slices.Contains(lines, "usage") {
+		t.Fatalf("no usage: %v", lines)
+	}
 	r = rig(t, t.TempDir(), nil, nil, "features", "--json")
 	var doc struct {
 		Features []string `json:"features"`

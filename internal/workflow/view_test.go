@@ -119,3 +119,23 @@ func TestViewDrift(t *testing.T) {
 		t.Errorf("unowned field drifts: %v", d)
 	}
 }
+
+// A task's usage is in its view under usage, with rig-eventlog's field names.
+func TestViewUsage(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	task := store.Task{ID: "01ABC", Short: "abc", State: "planned", Usage: []store.UsageData{
+		{Source: "s", Model: "m", Session: "x", Agent: "a", AgentType: "t", Tokens: store.UsageTokens{Input: n(1), Output: n(0)}},
+	}}
+	b, err := json.Marshal(fixture(t).View(task, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"source":"s","model":"m","session":"x","agent":"a","agentType":"t","tokens":{"input":1,"output":0}}]`
+	if string(m["usage"]) != want {
+		t.Fatalf("usage = %s, want %s", m["usage"], want)
+	}
+}
