@@ -250,3 +250,58 @@ func TestReadBlobsStartsOneProcess(t *testing.T) {
 		t.Fatalf("%d git processes:\n%s", n, log)
 	}
 }
+
+// Each ref resolves as ResolveRef resolves it, in one process.
+func TestResolveRefs(t *testing.T) {
+	r := plumbingRepo(t)
+	_, _, c := commitData(t, r, "one\n")
+	for _, ref := range []string{"refs/heads/main", "refs/heads/task/Foo"} {
+		if err := r.UpdateRef(ctx, ref, c, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// task/foo is found only on a case-insensitive disk; both ways must agree.
+	refs := []string{"refs/heads/main", "refs/heads/task/Foo", "refs/heads/task/foo",
+		"refs/heads/none", "refs/heads/with space", "refs/heads/a\nb"}
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE", trace)
+	got, err := r.ResolveRefs(ctx, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(log), "built-in: git"); n != 1 {
+		t.Fatalf("%d git processes:\n%s", n, log)
+	}
+	for _, ref := range refs[:len(refs)-1] {
+		want, _, err := r.ResolveRef(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[ref] != want {
+			t.Errorf("%q = %q, ResolveRef gives %q", ref, got[ref], want)
+		}
+	}
+	if got["refs/heads/main"] != c || got["refs/heads/a\nb"] != "" {
+		t.Errorf("heads = %q", got)
+	}
+
+	// No names, no process.
+	if err := os.Remove(trace); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.ResolveRefs(ctx, []string{"refs/heads/a\nb"}); err != nil || len(got) != 0 {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if log, err := os.ReadFile(trace); err == nil {
+		t.Fatalf("a process was started:\n%s", log)
+	}
+
+	// git failing is an error.
+	if _, err := (Repo{Dir: t.TempDir()}).ResolveRefs(ctx, []string{"refs/heads/main"}); err == nil {
+		t.Fatal("outside a repository: want an error")
+	}
+}

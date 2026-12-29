@@ -383,6 +383,37 @@ func TestReadingManyTasksIsFewProcesses(t *testing.T) {
 	}
 }
 
+// A snapshot, and every lookup in it, costs the same for 5 and 50 tasks.
+func TestSnapshotProcessCount(t *testing.T) {
+	count := func(n int) int64 {
+		repo := newRepo(t)
+		s := open(t, repo)
+		for i := 0; i < n; i++ {
+			newTask(t, s, fmt.Sprintf("s%d", i))
+		}
+		cg := &counting{Repo: repo}
+		snap, err := newStore(cg, store.Options{}).Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Tasks()) != n {
+			t.Fatalf("%d tasks, want %d", len(snap.Tasks()), n)
+		}
+		for _, task := range snap.Tasks() {
+			if _, err := snap.Task(task.Slug); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := snap.Findings(task.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return cg.n.Load()
+	}
+	if few, many := count(5), count(50); few != 2 || many != 2 {
+		t.Fatalf("5 tasks start %d git processes, 50 start %d; want 2", few, many)
+	}
+}
+
 // Changing what the store returned does not change what it returns next.
 func TestReturnedValuesAreCopies(t *testing.T) {
 	s := open(t, newRepo(t))

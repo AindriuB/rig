@@ -56,6 +56,46 @@ const actionUnknownState = "unknown-state"
 // unreachable is the distance of a state with no path to a final state.
 const unreachable = 1 << 30
 
+// nextReads is what next reads of the store and the branches.
+type nextReads struct {
+	tasks    []store.Task
+	task     func(ctx context.Context, ref string) (store.Task, error)
+	findings func(ctx context.Context, ref string) ([]store.Finding, error)
+	head     func(ctx context.Context, t store.Task) (string, error)
+}
+
+// onceReads reads the tasks once and their branch heads once, and answers
+// everything else from those, so one run shows one moment.
+func (w *work) onceReads(ctx context.Context) (nextReads, error) {
+	snap, err := w.st.Snapshot(ctx)
+	if err != nil {
+		return nextReads{}, err
+	}
+	// A dependency is one of the tasks, so its branch is asked for too.
+	var refs []string
+	seen := map[string]bool{}
+	for _, t := range snap.Tasks() {
+		if b := w.branch(t); b != "" && !seen[b] {
+			seen[b] = true
+			refs = append(refs, "refs/heads/"+b)
+		}
+	}
+	heads, err := w.repo.ResolveRefs(ctx, refs)
+	if err != nil {
+		return nextReads{}, fmt.Errorf("branch heads: %w", err)
+	}
+	return nextReads{
+		tasks: snap.Tasks(),
+		task:  func(_ context.Context, ref string) (store.Task, error) { return snap.Task(ref) },
+		findings: func(_ context.Context, ref string) ([]store.Finding, error) {
+			return snap.Findings(ref)
+		},
+		head: func(_ context.Context, t store.Task) (string, error) {
+			return heads["refs/heads/"+w.branch(t)], nil
+		},
+	}, nil
+}
+
 // next implements `rig next [--who agent|human] [--limit n] [--json]`. It
 // reads the store, the workflow and branch heads; it never calls the forge,
 // never writes and never runs a command gate.
@@ -85,28 +125,62 @@ func (a *app) next(ctx context.Context, args []string) int {
 	if err != nil {
 		return a.storeFail("next", err)
 	}
-	tasks, err := w.st.Tasks(ctx, store.TaskFilter{})
+	reads, err := w.onceReads(ctx)
 	if err != nil {
 		return a.storeFail("next", err)
 	}
+	out, err := w.nextItems(ctx, reads, *who)
+	if err != nil {
+		return a.storeFail("next", err)
+	}
+	if limit > 0 && len(out.Items) > limit {
+		out.Skipped += len(out.Items) - limit
+		out.Items = out.Items[:limit]
+	}
+
+	if *jsonOut {
+		return a.printJSON(out)
+	}
+	for _, it := range out.Items {
+		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s (%s)\n", taskName(it.Slug, it.Short), it.State, it.Action, it.Who)
+		for _, tr := range it.Transitions {
+			mark := "ok"
+			switch {
+			case tr.OK == nil:
+				mark = "not checked: command gate"
+			case !*tr.OK:
+				mark = fmt.Sprintf("blocked by %v", tr.Failing)
+			}
+			_, _ = fmt.Fprintf(a.stdout, "    -> %s: %s\n", tr.To, mark)
+		}
+	}
+	if len(out.Items) == 0 {
+		_, _ = fmt.Fprintln(a.stdout, "nothing to do")
+	}
+	return 0
+}
+
+// nextItems is every open task that who matches ("" is anyone), in order.
+func (w *work) nextItems(ctx context.Context, reads nextReads, who string) (nextOut, error) {
 	dist := w.distances()
 	env := w.env()
+	env.Task, env.HeadSha = reads.task, reads.head
 	env.Runner = nil // command gates are not run
 
 	out := nextOut{Items: []nextItem{}}
-	for _, t := range tasks {
-		head, err := w.head(ctx, t)
+	for _, t := range reads.tasks {
+		head, err := reads.head(ctx, t)
 		if err != nil {
-			return a.storeFail("next", err)
+			return nextOut{}, err
 		}
 		state := w.wf.Effective(t, head)
 		if w.wf.States[state].Final {
 			out.Skipped++
 			continue
 		}
-		findings, err := w.st.Findings(ctx, t.ID)
+		findings, err := reads.findings(ctx, t.ID)
 		if err != nil {
-			return a.storeFail("next", err)
+			return nextOut{}, err
 		}
 		item := nextItem{
 			Task: t.ID, Short: t.Short, Slug: t.Slug, State: state,
@@ -123,7 +197,7 @@ func (a *app) next(ctx context.Context, args []string) int {
 		if item.Who == "" {
 			item.Who = workflow.WhoAgent
 		}
-		if *who != "" && item.Who != *who {
+		if who != "" && item.Who != who {
 			out.Skipped++
 			continue
 		}
@@ -175,31 +249,7 @@ func (a *app) next(ctx context.Context, args []string) int {
 		}
 		return x.Task < y.Task
 	})
-	if limit > 0 && len(out.Items) > limit {
-		out.Skipped += len(out.Items) - limit
-		out.Items = out.Items[:limit]
-	}
-
-	if *jsonOut {
-		return a.printJSON(out)
-	}
-	for _, it := range out.Items {
-		_, _ = fmt.Fprintf(a.stdout, "%s  %s  %s (%s)\n", taskName(it.Slug, it.Short), it.State, it.Action, it.Who)
-		for _, tr := range it.Transitions {
-			mark := "ok"
-			switch {
-			case tr.OK == nil:
-				mark = "not checked: command gate"
-			case !*tr.OK:
-				mark = fmt.Sprintf("blocked by %v", tr.Failing)
-			}
-			_, _ = fmt.Fprintf(a.stdout, "    -> %s: %s\n", tr.To, mark)
-		}
-	}
-	if len(out.Items) == 0 {
-		_, _ = fmt.Fprintln(a.stdout, "nothing to do")
-	}
-	return 0
+	return out, nil
 }
 
 // distances returns, for each declared state with a path to a final state,

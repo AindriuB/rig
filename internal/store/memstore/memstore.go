@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -106,6 +107,25 @@ func (s *Store) Tasks(ctx context.Context, f store.TaskFilter) ([]store.Task, er
 		}
 	}
 	return out, nil
+}
+
+// Snapshot returns the tasks as they are now.
+func (s *Store) Snapshot(ctx context.Context) (*store.Snapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tasks := s.tasks()
+	// A write replaces a log's slice and never changes one, so this is enough.
+	logs := maps.Clone(s.logs)
+	return store.NewSnapshot(tasks, func(ref string) (store.Task, []store.Event, error) {
+		t, err := store.Resolve(ref, tasks)
+		if err != nil {
+			return store.Task{}, nil, err
+		}
+		return t, logs[t.ID], nil
+	}), nil
 }
 
 // Update appends the events next returns. Nothing is written if next, or
