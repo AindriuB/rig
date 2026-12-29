@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-29
+
 ### Before you upgrade
 
 - **Upgrade every reader before you record usage.** A rig that does not know the `usage` event counts it as unreadable and refuses every gated move on that task with "upgrade rig", `rig events` and queued hooks hold that log back, and an older rig-hq stops showing workflow checks for it. Upgrade rig-hq and run `rig-hq admin reproject` first, then every rig that shares the task logs, CI included, and only then record usage. Nothing records usage by itself, so upgrading rig alone is safe.
@@ -353,7 +355,8 @@ Tracker create and push have been tested against fakes only. A live check agains
 - `rig version`.
 - Optional `.claude/rig.json` with the keys `forge`, `host` and `pushPrefixes`.
 
-[Unreleased]: https://github.com/AindriuB/rig/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/AindriuB/rig/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/AindriuB/rig/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/AindriuB/rig/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/AindriuB/rig/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/AindriuB/rig/compare/v1.2.1...v1.2.2
