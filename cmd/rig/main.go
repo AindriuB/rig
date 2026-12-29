@@ -112,6 +112,10 @@ Tasks:
       [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig task spend <task> <counter>           Spend one unit of a counter's budget, with a reason
       --reason <text> [--claim <id>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
+  rig task usage <task>                     Record a task's token usage so far, by session and model
+      --source <name> --model <id> --session <id> [--agent <id>] [--agent-type <name>]
+      --input <n> --output <n> [--cache-read <n>] [--cache-write <n>] [--cache-write-5m <n>]
+      [--cache-write-1h <n>] [--reasoning <n>] [--actor <name>] [--once <k>] [--json] [--repo <dir>]
   rig task situation <task>                 Report a task's facts in one read
       [--pid <n>] [--session <id>] [--offline] [--json] [--repo <dir>]
   rig task start <task>                     Create the task's branch and worktree

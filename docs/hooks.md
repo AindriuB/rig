@@ -43,7 +43,7 @@ Hooks run in file order. `rig workflow validate` checks every key below.
 | `enter:<state>` | A transition whose target is `<state>`. The state must be declared. |
 | `leave:<state>` | A transition whose source is `<state>`. The state must be declared. |
 | `final` | A transition into a state marked `"final": true` (`merged` in the kit-loop workflow). |
-| `kind:<kind>` | An event of that kind. `<kind>` is one of `created`, `transition`, `field`, `count`, `finding`, `finding-status`, `note`, `parent`, `external`, `tracker-sync`, `tracker-report`, `tracker-push`. Only `rig events` and queued hooks see the three `tracker-*` kinds; `rig tracker` runs no inline hooks. |
+| `kind:<kind>` | An event of that kind. `<kind>` is one of `created`, `transition`, `field`, `count`, `finding`, `finding-status`, `note`, `parent`, `external`, `tracker-sync`, `tracker-report`, `tracker-push`, `usage`. An older rig refuses the whole workflow file that names `kind:usage`, so name it only after every rig that loads the file, CI included, is upgraded. Only `rig events` and queued hooks see the three `tracker-*` kinds; `rig tracker` runs no inline hooks. |
 | `kind:*` | Every event of every kind, bookkeeping kinds such as `count` and `field` included. |
 
 `on` may be a list, such as `["enter:pr_open", "final"]`. One hook then sees
@@ -93,7 +93,8 @@ Standard input is one JSON object:
   `cause` when a hook made the write.
 - `task` is the task as recorded right after that event. It is not the task
   now: a delayed `enter:pr_open` reports `pr_open`, not `merged`. It has the
-  same fields as `rig task show --json`.
+  same fields as `rig task show --json`, `usage` among them when `rig task
+  usage` has recorded any.
 - `effective` is the task's state after branch-head rules, which only the
   live command can know. It is in the payload of inline hooks only, and
   absent from `rig events`.
@@ -641,7 +642,10 @@ flag" is `--cursor`, `--cursor-file` or `--since`.
   once when the log becomes held. A held log stays held until it can be read:
   after you upgrade, the events are delivered and
   `rig events: <task> no longer held` is printed once. They are never skipped
-  silently. `rig hooks deliver` warns the same way, once for each hook.
+  silently. `rig hooks deliver` warns the same way, once for each hook. A rig
+  that does not know the `usage` event holds a log with one back in this way,
+  so upgrade every reader before you record usage
+  ([upgrade order](design.md#token-usage)).
 - **Order.** Every scan prints in global time order, compared as instants. Each
   task's events keep their write order. Equal times go to the log whose ref
   sorts first in byte order.
@@ -673,7 +677,8 @@ the same key on a later command for that task is not a repeat. A key must not be
 empty or contain control characters.
 
 - **Commands that take it:** `rig task new`, `edit`, `parent`, `link`, `unlink`,
-  `move`, `set` and `count`; `rig finding add` and `set`; `rig note add`; and
+  `move`, `set`, `count` and `usage` (only a run that wrote records the key);
+  `rig finding add` and `set`; `rig note add`; and
   `rig tracker report`. `rig tracker pull`, `push` and `refresh` do not.
 - **Inside a hook,** with no `--once`, rig makes a key from the hook's name, the
   event id, the command and its arguments, so a hook that runs twice for one

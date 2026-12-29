@@ -313,9 +313,24 @@ comparing version strings.
 | `budgets` | the workflow `budgets` key, the implicit cap check and `rig task spend` |
 | `finding-resolution` | `rig finding set --sha` and `--reason`, which record the commit claimed to fix a finding and why it was closed; no gate reads them |
 | `situation` | `rig task situation` |
+| `usage` | `rig task usage`, which records the tokens a task has used by session, agent and model, shown by `rig task show` as a table with `-` for a count not reported, see [Token usage](#token-usage) |
 | `eval-stats` | `rig eval stats`, what each eval stage rejects and which others had passed, see [docs/workflows.md](docs/workflows.md#what-each-stage-catches) |
 | `wait-commit` | `rig pr wait --commit`, which waits for a commit's CI run to appear and then for it to finish (GitHub needs `--workflow`, GitLab takes none; `--event` and `--branch` narrow it) |
 | `eval-requirements` | a stage's `specField` and `criteriaField`, which require a record's spec revision and exact criteria to match the task's fields, with `reason` and `details` on a failing stage |
+
+## Token usage
+
+`rig task usage <task> --source <name> --model <id> --session <id> --input <n>
+--output <n>` records the total tokens used so far, and `rig task show` sums
+them by model. A `-` in the table is a count no record reported. `--input`
+excludes cached tokens (subtract them first for Codex), and each request's
+tokens belong in exactly one record. `--once` is recorded only by a run that
+wrote.
+
+Before you record any: upgrade rig-hq and run `rig-hq admin reproject`, then
+every rig that shares the task logs, CI included. An older rig refuses gated
+moves on a task with usage, and a workflow file that names `kind:usage`. See
+[docs/design.md](docs/design.md#token-usage).
 
 ## What `rig push` will push
 
