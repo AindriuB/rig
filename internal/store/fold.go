@@ -14,6 +14,9 @@ func Fold(events []Event) (Task, []Finding, []Note, int) { return eventlog.Fold(
 
 func validReport(d TrackerReportData) bool { return eventlog.ValidReport(d) }
 
+// ValidUsage reports whether d may be written.
+func ValidUsage(d UsageData) bool { return eventlog.ValidUsage(d) }
+
 func validPush(d TrackerPushData) bool { return eventlog.ValidPush(d) }
 
 func findFinding(findings []Finding, ref string) int { return eventlog.FindFinding(findings, ref) }

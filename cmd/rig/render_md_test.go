@@ -392,3 +392,15 @@ func TestContextMarkdownBudget(t *testing.T) {
 		t.Errorf("json used %d budget %d, text is %d bytes", o.Used, o.Budget, len(text))
 	}
 }
+
+// A task with no usage prints no usage in any format.
+func TestTaskShowNoUsage(t *testing.T) {
+	e := newTaskEnv(t)
+	e.newTask("a")
+	for _, f := range []string{"text", "markdown", "json"} {
+		r := e.rig("task", "show", "a", "--format", f)
+		if r.code != 0 || strings.Contains(r.out, "## Usage") || strings.Contains(r.out, `"usage"`) {
+			t.Errorf("%s: %+v", f, r)
+		}
+	}
+}

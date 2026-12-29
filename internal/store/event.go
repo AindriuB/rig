@@ -22,6 +22,7 @@ const (
 	KindTrackerPush   = eventlog.KindTrackerPush
 	KindEval          = eventlog.KindEval
 	KindClaim         = eventlog.KindClaim
+	KindUsage         = eventlog.KindUsage
 )
 
 // Event is one line of a task log. Events are ordered by (Seq, ID); Seq counts
@@ -138,3 +139,10 @@ type ClaimData = eventlog.ClaimData
 
 // Claim is a task's current claim.
 type Claim = eventlog.Claim
+
+// UsageData is the token usage of one model in one session or subagent, as a
+// total so far. Compare two with reflect.DeepEqual.
+type UsageData = eventlog.UsageData
+
+// UsageTokens counts tokens; nil means "not reported".
+type UsageTokens = eventlog.UsageTokens
