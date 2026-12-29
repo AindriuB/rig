@@ -53,6 +53,7 @@ type logWriter struct {
 }
 
 func newLogWriter(t *testing.T) *logWriter {
+	t.Helper()
 	return &logWriter{t: t, opts: store.Options{Now: tick(), Actor: "tester"}}
 }
 
