@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -45,7 +46,47 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	http.DefaultTransport = loopbackOnly{next: http.DefaultTransport}
-	os.Exit(m.Run())
+	cleanup, err := tempHome()
+	if err != nil {
+		_, _ = os.Stderr.WriteString("temporary home: " + err.Error() + "\n")
+		os.Exit(1)
+	}
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
+}
+
+// tempHome points the process at an empty home, so no test reads or writes the
+// real ~/.rig. A child test process keeps the home it was given.
+func tempHome() (func(), error) {
+	const marker = "RIG_TEST_HOME"
+	if os.Getenv(marker) != "" {
+		return func() {}, nil
+	}
+	// Exported first: their defaults are under the home, and go build needs them.
+	names := []string{"GOCACHE", "GOMODCACHE", "GOPATH", "GOENV"}
+	out, err := exec.CommandContext(context.Background(), "go", append([]string{"env"}, names...)...).Output()
+	if err != nil {
+		return nil, err
+	}
+	values := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(values) != len(names) {
+		return nil, errors.New("go env printed " + strconv.Itoa(len(values)) + " lines")
+	}
+	dir, err := os.MkdirTemp("", "rig-home-*")
+	if err != nil {
+		return nil, err
+	}
+	env := map[string]string{marker: "1", "HOME": dir, "USERPROFILE": dir}
+	for i, name := range names {
+		env[name] = strings.TrimSuffix(values[i], "\r")
+	}
+	for k, v := range env {
+		if err := os.Setenv(k, v); err != nil {
+			return nil, err
+		}
+	}
+	return func() { _ = os.RemoveAll(dir) }, nil
 }
 
 // loopbackOnly refuses every request that is not to a loopback host, so a
