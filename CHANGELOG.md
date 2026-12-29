@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- After a write to a repository's task store, rig records the repository in a small file under `~/.rig/repos`; the file stays on the machine and deleting it is safe.
+
 ### Changed
 
 - `rig next` reads the store and the branch heads once each, so it is much faster on a repository with many open tasks; its output is unchanged.
