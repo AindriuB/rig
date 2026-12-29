@@ -207,6 +207,9 @@ type Options struct {
 	// Damaged, when set, is told the ref of each log that cannot be read and
 	// so is left out. It may be told of one ref more than once.
 	Damaged func(ref string)
+	// Wrote, when set, is told the repository's git common dir after each
+	// write call that moved a ref, outside the store lock.
+	Wrote func(commonDir string)
 }
 
 // WithDefaults fills the zero fields of o.
@@ -219,6 +222,9 @@ func (o Options) WithDefaults() Options {
 	}
 	if o.Damaged == nil {
 		o.Damaged = func(string) {}
+	}
+	if o.Wrote == nil {
+		o.Wrote = func(string) {}
 	}
 	return o
 }

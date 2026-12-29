@@ -733,6 +733,85 @@ func TestUpdateCancelledHoldingLock(t *testing.T) {
 	}
 }
 
+// refusing is a repository whose refs cannot be moved.
+type refusing struct{ git.Repo }
+
+func (refusing) UpdateRef(context.Context, string, string, string) error {
+	return errors.New("refused")
+}
+
+// Wrote is called once for a write that moved a ref, outside the store lock.
+func TestWroteCallback(t *testing.T) {
+	repo := newRepo(t)
+	common, err := repo.CommonDir(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	var s *Store
+	opts := store.Options{Actor: "tester", Once: "k", Wrote: func(dir string) {
+		got = append(got, dir)
+		if _, err := os.Stat(lockFile(t, repo)); !os.IsNotExist(err) {
+			t.Errorf("lock file during the call: %v", err)
+		}
+		if !s.mu.TryLock() {
+			t.Error("the store's mutex is held during the call")
+			return
+		}
+		s.mu.Unlock()
+	}}
+	s = newStore(repo, opts)
+	wrote := func(what string, want int) {
+		t.Helper()
+		if len(got) != want || want > 0 && got[0] != common {
+			t.Fatalf("%s: calls %q, want %d of %q", what, got, want, common)
+		}
+		got = nil
+	}
+	count := func(store.Task, []store.Finding) ([]store.Event, error) {
+		return []store.Event{countEvent(t)}, nil
+	}
+
+	task := newTask(t, s, "a")
+	wrote("create", 1)
+	if _, err := s.CreateTask(ctx, store.NewTask{Slug: "b", Title: "B", Initial: "todo"}); !errors.Is(err, store.ErrRepeat) {
+		t.Fatalf("repeated create: %v", err)
+	}
+	wrote("a once repeat", 0)
+	s.opts.Once = ""
+
+	if _, err := s.AddNote(ctx, store.Note{Kind: "k", Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	wrote("note", 1)
+	if _, err := s.Update(ctx, task.ID, count); err != nil {
+		t.Fatal(err)
+	}
+	wrote("update", 1)
+	if _, err := s.Update(ctx, task.ID, func(store.Task, []store.Finding) ([]store.Event, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	wrote("an update with nothing to append", 0)
+	if _, err := s.Update(ctx, task.ID, func(store.Task, []store.Finding) ([]store.Event, error) { return nil, errors.New("no") }); err == nil {
+		t.Fatal("a refused update succeeded")
+	}
+	wrote("a refused write", 0)
+	if _, err := s.Events(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Tasks(ctx, store.TaskFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	wrote("reads", 0)
+
+	s = newStore(refusing{repo}, opts)
+	s.opts.Once = ""
+	if _, err := s.Update(ctx, task.ID, count); err == nil {
+		t.Fatal("the update succeeded")
+	}
+	wrote("a failed write", 0)
+}
+
 func TestOnce(t *testing.T) {
 	storetest.Once(t, func(t *testing.T, o store.Options) (store.Store, func(store.Options) store.Store) {
 		t.Helper()
