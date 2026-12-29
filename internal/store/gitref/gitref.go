@@ -70,6 +70,8 @@ type Store struct {
 	opts     store.Options
 	sleep    func(context.Context, time.Duration) error
 	lockPath string        // resolved on the first write
+	common   string        // the git common dir, resolved with lockPath
+	moved    bool          // the write holding mu moved a ref
 	lockWait time.Duration // how long a write waits for the lock
 }
 
@@ -367,6 +369,7 @@ func (s *Store) commit(ctx context.Context, log taskLog, events []store.Event, m
 	if err := s.git.UpdateRef(ctx, log.ref, c, log.tip); err != nil {
 		return fmt.Errorf("write %s: %w", log.ref, err)
 	}
+	s.moved = true
 	return nil
 }
 

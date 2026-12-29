@@ -387,6 +387,14 @@ start` stops with an error. Only the global file may point outside the
 checkout, with an absolute path. `tracker.url` has a trust rule of its own:
 see [docs/workflows.md](docs/workflows.md#linking-tasks-to-a-tracker).
 
+### `~/.rig/repos`
+
+After rig writes to a repository's task store, it leaves a small file in
+`~/.rig/repos` that holds the path of the repository's git directory, so the
+folder lists the repositories on this machine that use rig. The files stay on
+the machine. Deleting the folder is safe: the next write to a repository makes
+its file again.
+
 ### Behind a proxy
 
 rig has no proxy setting of its own. It reads the standard environment

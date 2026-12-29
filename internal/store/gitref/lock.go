@@ -27,7 +27,8 @@ const (
 )
 
 // lock takes the store-wide write lock, <git common dir>/rig/store.lock, and
-// returns the function that releases it. The lock file is created with
+// returns the function that releases it and then, if the write moved a ref,
+// calls Options.Wrote. The lock file is created with
 // O_EXCL and holds the pid and a random token; release removes it only if it
 // still holds that token. While another writer holds it, lock polls every
 // 2-10 ms for up to s.lockWait, then returns a wrapped ErrConflict. A lock
@@ -46,8 +47,13 @@ func (s *Store) lock(ctx context.Context) (func(), error) {
 		return nil, err
 	}
 	return func() {
+		moved, common := s.moved, s.common
+		s.moved = false
 		release()
 		s.mu.Unlock()
+		if moved {
+			s.opts.Wrote(common)
+		}
 	}, nil
 }
 
@@ -57,7 +63,7 @@ func (s *Store) lockFile(ctx context.Context) (func(), error) {
 		if err != nil {
 			return nil, fmt.Errorf("store lock: %w", err)
 		}
-		s.lockPath = filepath.Join(common, "rig", "store.lock")
+		s.common, s.lockPath = common, filepath.Join(common, "rig", "store.lock")
 	}
 	path := s.lockPath
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
