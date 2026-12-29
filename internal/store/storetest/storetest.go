@@ -52,6 +52,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		{"CreateAndNoteEvents", testCreateAndNoteEvents},
 		{"ConcurrentClaims", testConcurrentClaims},
 		{"TakeOverFences", testTakeOverFences},
+		{"Snapshot", testSnapshot},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, newStore(t)) })

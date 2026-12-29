@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `rig next` reads the store and the branch heads once each, so it is much faster on a repository with many open tasks; its output is unchanged.
+
 ## [1.5.0] - 2026-12-29
 
 ### Before you upgrade

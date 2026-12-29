@@ -233,6 +233,11 @@ func (s *Store) find(ctx context.Context, ref string) (store.Task, taskLog, erro
 		return store.Task{}, taskLog{}, err
 	}
 	tasks, byID := fold(logs)
+	return lookup(ref, tasks, byID, damaged)
+}
+
+// lookup is find over logs already read.
+func lookup(ref string, tasks []store.Task, byID map[string]taskLog, damaged []taskLog) (store.Task, taskLog, error) {
 	t, err := store.Resolve(ref, tasks)
 	if errors.Is(err, store.ErrNotFound) {
 		for _, l := range damaged {
@@ -495,6 +500,22 @@ func (s *Store) Tasks(ctx context.Context, f store.TaskFilter) ([]store.Task, er
 		}
 	}
 	return out, nil
+}
+
+// Snapshot reads every task once: two git processes however many there are.
+func (s *Store) Snapshot(ctx context.Context) (*store.Snapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	logs, damaged, err := s.readAll(ctx, TasksPrefix, nil)
+	if err != nil {
+		return nil, err
+	}
+	tasks, byID := fold(logs)
+	return store.NewSnapshot(tasks, func(ref string) (store.Task, []store.Event, error) {
+		t, l, err := lookup(ref, tasks, byID, damaged)
+		return t, l.events, err
+	}), nil
 }
 
 // Update appends the events next returns, given the task as it is now. If

@@ -175,6 +175,68 @@ func TestNextProcessCount(t *testing.T) {
 	}
 }
 
+// AC2: the same bytes as reading the store and the head for each task.
+func TestNextSameAsPerTaskReads(t *testing.T) {
+	isolate(t)
+	env := readsEnv(t)
+	repo, _ := newRepo(t)
+	w := newLogWriter(t)
+	w.add(readsID(1), "moved", "open", nil)
+	w.add(readsID(2), "found", "open", nil, "P1", "P2")
+	w.add(readsID(3), "nobranch", "verified", nil)
+	w.add(readsID(4), "waits", "open", map[string]any{"depends": []any{"moved", "nobranch"}})
+	w.add(readsID(5), "broken", "open", map[string]any{"depends": []any{readsID(9)}})
+	w.add(readsID(6), "closed", "done", nil)
+	w.raw(readsID(9), "not a log\n")
+	w.write(repo)
+
+	// moved is bound to its branch's head, then the branch moves on.
+	gitc(t, repo, "branch", "task/moved")
+	head := gitc(t, repo, "rev-parse", "task/moved")
+	rigOK(t, repo, env, "eval", "add", "moved", "--stage", "acceptance", "--verdict", "pass", "--sha", head, "--actor", "acceptance")
+	rigOK(t, repo, env, "task", "move", "moved", "verified", "--sha", head)
+	gitc(t, repo, "switch", "-q", "task/moved")
+	commitIn(t, repo, "more.txt", "x\n")
+	gitc(t, repo, "switch", "-q", "main")
+	gitc(t, repo, "branch", "task/found")
+
+	got := rig(t, repo, nil, env, "next", "--json")
+	const damaged = "rig: refs/rig/tasks/01AAAAAAAAAAAAAAAAAAAA0009 cannot be read; it is left out\n"
+	if got.code != 0 || got.errOut != damaged {
+		t.Fatalf("next: %+v", got)
+	}
+	var out, errOut bytes.Buffer
+	a := &app{stdout: &out, stderr: &errOut, cwd: repo, getenv: func(k string) string { return env[k] }}
+	wk, err := a.openWork(ctx, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := wk.st.Tasks(ctx, store.TaskFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := wk.nextItems(ctx, nextReads{tasks: tasks, task: wk.st.Task, findings: wk.st.Findings, head: wk.head}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.printJSON(old) != 0 || out.String() != got.out {
+		t.Fatalf("per-task reads:\n%s\nnext:\n%s", out.String(), got.out)
+	}
+	// The comparison covers a moved head and every kind of gate.
+	for _, want := range []string{`moved is open`, `open finding(s)`, `newest record is at`, `cannot be read`, `branch does not exist`} {
+		if !strings.Contains(got.out, want) {
+			t.Errorf("output lacks %q:\n%s", want, got.out)
+		}
+	}
+}
+
+func rigOK(t *testing.T, repo string, env map[string]string, args ...string) {
+	t.Helper()
+	if r := rig(t, repo, nil, env, args...); r.code != 0 {
+		t.Fatalf("%v: %+v", args, r)
+	}
+}
+
 // AC3: the messages are those of the per-task reads.
 func TestNextDependencyMessages(t *testing.T) {
 	isolate(t)

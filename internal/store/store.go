@@ -102,6 +102,9 @@ type Store interface {
 	Task(ctx context.Context, ref string) (Task, error)
 	// Tasks lists tasks, newest first.
 	Tasks(ctx context.Context, filter TaskFilter) ([]Task, error)
+	// Snapshot reads every task once, for a command that asks many questions.
+	// It is not for deciding a write.
+	Snapshot(ctx context.Context) (*Snapshot, error)
 	// Update appends the events next returns, given the task as it is now.
 	// next returns events with Kind and Data set; the store fills V, ID, Seq,
 	// Time and Actor. If next returns an error, Update returns it and writes

@@ -137,6 +137,50 @@ func (r Repo) ResolveRef(ctx context.Context, ref string) (oid string, ok bool, 
 	return strings.TrimSpace(string(res.Stdout)), true, nil
 }
 
+// ResolveRefs is ResolveRef for many refs, with one git cat-file process. The
+// result holds the refs that exist. A name with a line break is not asked for.
+func (r Repo) ResolveRefs(ctx context.Context, refs []string) (map[string]string, error) {
+	var asked []string
+	var in strings.Builder
+	for _, ref := range refs {
+		if strings.ContainsRune(ref, 0) {
+			return nil, fmt.Errorf("git cat-file: invalid ref %q", ref)
+		}
+		if !strings.ContainsAny(ref, "\r\n") {
+			asked = append(asked, ref)
+			in.WriteString(ref + "\n")
+		}
+	}
+	if len(asked) == 0 {
+		return nil, nil
+	}
+	args := []string{"cat-file", "--batch-check"}
+	res, err := r.runOpts(ctx, proc.Options{AllStdout: true}, []byte(in.String()), nil, args...)
+	if err != nil {
+		return nil, wrap(args, res, err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(res.Stdout), "\n"), "\n")
+	if len(lines) != len(asked) {
+		return nil, fmt.Errorf("git cat-file: %d answers for %d refs", len(lines), len(asked))
+	}
+	oids := map[string]string{}
+	for i, line := range lines {
+		// A name may hold spaces, so this is checked before splitting.
+		if line == asked[i]+" missing" {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) != 3 {
+			return nil, fmt.Errorf("git cat-file: %q: unexpected answer %q", asked[i], line)
+		}
+		if _, err := strconv.Atoi(f[2]); err != nil {
+			return nil, fmt.Errorf("git cat-file: %q: unexpected answer %q", asked[i], line)
+		}
+		oids[asked[i]] = f[0]
+	}
+	return oids, nil
+}
+
 // Ref is a ref name and the object id it points at.
 type Ref struct {
 	Name string

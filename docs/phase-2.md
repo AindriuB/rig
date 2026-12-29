@@ -435,7 +435,9 @@ existing finding comes back with `"duplicate": true`, exit 0.
 
 `rig next [--who agent|human] [--limit <n>] [--json]` reads the store, the
 workflow and the branch heads and lists what each open task needs. It never
-calls the forge and never writes.
+calls the forge and never writes. It reads the store once and the branch heads
+once, so one run shows one moment and the number of git processes does not
+grow with the number of tasks.
 
 For each task: its effective state's `action` and `who`, the transitions out
 of that state, and for each whether its gates pass now
